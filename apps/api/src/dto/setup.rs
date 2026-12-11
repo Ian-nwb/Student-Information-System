@@ -3,7 +3,7 @@ use serde::Deserialize;
 use validator::Validate;
 
 /// 1,000,000,000.00 pesos, far above any school fee.
-const MAX_CENTAVOS: i64 = 100_000_000_000;
+pub const MAX_CENTAVOS: i64 = 100_000_000_000;
 
 #[derive(Deserialize, Validate)]
 pub struct SchoolYear {

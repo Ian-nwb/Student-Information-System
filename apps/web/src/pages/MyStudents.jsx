@@ -1,5 +1,6 @@
+import { A } from '@solidjs/router'
 import { createResource, createSignal, For, Show } from 'solid-js'
-import { Async, Badge, createAction, Field, Message } from '../components/ui'
+import { Async, Badge, createAction, Field, Message, peso } from '../components/ui'
 import { api } from '../lib/api'
 import { STATUSES, STRANDS, statusTone } from '../lib/enrollment'
 
@@ -63,6 +64,17 @@ export default function MyStudents() {
                         </div>
                         <Show when={e.status === 'registered'}>
                           <p class="mt-2 text-muted">The slot is reserved. Pay the downpayment before the enrollment period closes to complete enrollment.</p>
+                        </Show>
+                        <Show when={e.balance_centavos != null}>
+                          <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                              Balance <span class="font-medium tabular-nums">{peso(e.balance_centavos)}</span>
+                              <Show when={e.past_due_centavos > 0}>
+                                <span class="text-danger">, {peso(e.past_due_centavos)} past due</span>
+                              </Show>
+                            </span>
+                            <A href={`/statements/${e.id}`} class="btn">{e.balance_centavos > 0 ? 'View and pay' : 'View statement'}</A>
+                          </div>
                         </Show>
                         <Show when={e.rejection_reason}>
                           <p class="mt-2 text-muted">Reason: {e.rejection_reason}</p>

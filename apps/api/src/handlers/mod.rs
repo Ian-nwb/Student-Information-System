@@ -12,6 +12,7 @@ use crate::{
 };
 
 mod auth;
+mod billing;
 mod enrollment;
 mod notifications;
 mod settings;
@@ -71,6 +72,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
         .route("/notifications/read", web::post().to(notifications::read));
     setup::configure(cfg);
     enrollment::configure(cfg);
+    billing::configure(cfg);
     // The auth bypass does not exist at all outside development.
     if development {
         cfg.route("/dev/login-as", web::post().to(auth::login_as));

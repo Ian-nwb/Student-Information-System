@@ -77,5 +77,6 @@ pub struct LoginAs {
     pub role: String,
 }
 
+pub mod billing;
 pub mod enrollment;
 pub mod setup;

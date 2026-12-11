@@ -190,6 +190,37 @@ pub async fn read_upload(mut form: actix_multipart::Multipart) -> Result<Vec<u8>
     Ok(bytes)
 }
 
+/// Reads a multipart form with short text fields and at most one file, named "file".
+pub async fn read_form(
+    mut form: actix_multipart::Multipart,
+) -> Result<(std::collections::HashMap<String, String>, Option<Vec<u8>>)> {
+    use futures_util::TryStreamExt;
+    let unreadable = || AppError::BadRequest("The form could not be read".into());
+    let mut fields = std::collections::HashMap::new();
+    let mut file = None;
+    while let Some(mut field) = form.try_next().await.map_err(|_| unreadable())? {
+        let name = field.name().unwrap_or_default().to_owned();
+        let limit = if name == "file" { MAX_BYTES } else { 1000 };
+        let mut bytes = Vec::new();
+        while let Some(chunk) = field.try_next().await.map_err(|_| unreadable())? {
+            if bytes.len() + chunk.len() > limit {
+                return Err(AppError::BadRequest(if name == "file" {
+                    "Files must be 10 MB or smaller".into()
+                } else {
+                    format!("The {name} field is too long")
+                }));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if name == "file" {
+            file = Some(bytes);
+        } else {
+            fields.insert(name, String::from_utf8(bytes).map_err(|_| unreadable())?);
+        }
+    }
+    Ok((fields, file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

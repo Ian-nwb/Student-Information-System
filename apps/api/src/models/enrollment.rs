@@ -125,6 +125,11 @@ pub struct MyEnrollment {
     pub section: Option<String>,
     pub status: String,
     pub rejection_reason: String,
+    /// Set for registered and enrolled students.
+    #[sqlx(skip)]
+    pub balance_centavos: Option<i64>,
+    #[sqlx(skip)]
+    pub past_due_centavos: Option<i64>,
 }
 
 #[derive(Serialize)]

@@ -32,8 +32,12 @@ pub struct Auth {
 }
 
 impl Auth {
+    pub fn can(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|p| p == permission)
+    }
+
     pub fn require(&self, permission: &str) -> Result<()> {
-        if self.permissions.iter().any(|p| p == permission) {
+        if self.can(permission) {
             Ok(())
         } else {
             Err(AppError::Forbidden("You do not have access to this"))

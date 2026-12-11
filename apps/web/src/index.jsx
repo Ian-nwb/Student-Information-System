@@ -30,6 +30,12 @@ const Rooms = lazy(() => import('./pages/setup/Rooms'))
 const Fees = lazy(() => import('./pages/setup/Fees'))
 const Enrollments = lazy(() => import('./pages/enrollment/Enrollments'))
 const EnrollmentDetail = lazy(() => import('./pages/enrollment/EnrollmentDetail'))
+const Payments = lazy(() => import('./pages/billing/Payments'))
+const Statements = lazy(() => import('./pages/billing/Statements'))
+const Statement = lazy(() => import('./pages/billing/Statement'))
+const DueDates = lazy(() => import('./pages/billing/DueDates'))
+const PaymentDetails = lazy(() => import('./pages/billing/PaymentDetails'))
+const Receipt = lazy(() => import('./pages/billing/Receipt'))
 const Apply = lazy(() => import('./pages/Apply'))
 const ApplyDocuments = lazy(() => import('./pages/ApplyDocuments'))
 
@@ -103,6 +109,12 @@ function App() {
         <Route path="/setup/subjects" component={guard(Subjects, 'setup.view')} />
         <Route path="/setup/rooms" component={guard(Rooms, 'setup.view')} />
         <Route path="/setup/fees" component={guard(Fees, 'setup.view')} />
+        <Route path="/billing/payments" component={guard(Payments, 'billing.view')} />
+        <Route path="/billing/statements" component={guard(Statements, 'billing.view')} />
+        <Route path="/billing/due-dates" component={guard(DueDates, 'billing.schedule')} />
+        <Route path="/billing/payment-details" component={guard(PaymentDetails, 'settings.manage')} />
+        <Route path="/statements/:id" component={guard(Statement)} />
+        <Route path="/receipts/:id" component={guard(Receipt)} />
         <Route path="*" component={NotFound} />
       </Router>
     </Show>

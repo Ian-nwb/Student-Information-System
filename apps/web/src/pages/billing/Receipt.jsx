@@ -1,0 +1,64 @@
+import { A, useParams } from '@solidjs/router'
+import { ChevronLeft, Printer } from 'lucide-solid'
+import { createResource, For, Show } from 'solid-js'
+import School from '../../components/School'
+import { peso, when } from '../../components/ui'
+import { api } from '../../lib/api'
+import { METHODS, orNumber, soa } from '../../lib/billing'
+import { school } from '../../lib/session'
+
+/** A printable official receipt. "Save as PDF" in the print dialog makes the PDF copy. */
+export default function Receipt() {
+  const params = useParams()
+  const [p] = createResource(() => params.id, (id) => api(`/payments/${id}`))
+  return (
+    <Show when={!p.error} fallback={<p class="panel p-4 text-danger" role="alert">{p.error.message}</p>}>
+      <Show when={p.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <div class="mb-3 flex items-center justify-between gap-3 print:hidden">
+          <A href={`/statements/${p.latest.enrollment_id}`} class="inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0">
+            <ChevronLeft size={16} /> Statement of account
+          </A>
+          <button class="btn" onClick={() => window.print()} disabled={!p.latest.receipt_number}><Printer size={16} /> Print or save as PDF</button>
+        </div>
+        <Show when={p.latest.receipt_number} fallback={<p class="panel p-4">This payment has no official receipt because it is not posted.</p>}>
+          <article class="panel mx-auto max-w-xl p-6 print:border-0 print:p-0">
+            <header class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
+              <div>
+                <School />
+                <Show when={school().address}><p class="mt-1 text-sm text-muted">{school().address}</p></Show>
+              </div>
+              <div class="text-right">
+                <p class="text-sm font-semibold tracking-wide uppercase">Official receipt</p>
+                <p class="font-mono text-lg tabular-nums">No. {orNumber(p.latest.receipt_number)}</p>
+                <p class="text-sm text-muted">{when(p.latest.decided_at)}</p>
+              </div>
+            </header>
+            <dl class="space-y-2 text-sm">
+              <For
+                each={[
+                  ['Received for', `${p.latest.student_name}${p.latest.student_number ? `, ${p.latest.student_number}` : ''}`],
+                  ['Account', `${soa(p.latest.enrollment_id)}, ${p.latest.grade_level}, ${p.latest.school_year}`],
+                  ['Payment for', 'School fees'],
+                  ['Method', METHODS[p.latest.method]],
+                  ['Reference', p.latest.reference || 'None'],
+                ]}
+              >
+                {([label, value]) => (
+                  <div class="grid grid-cols-[8rem_1fr] gap-3">
+                    <dt class="text-muted">{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                )}
+              </For>
+            </dl>
+            <div class="mt-6 flex items-baseline justify-between border-t border-line pt-4">
+              <span class="text-sm text-muted">Amount received</span>
+              <span class="text-2xl font-semibold tabular-nums">{peso(p.latest.amount_centavos)}</span>
+            </div>
+            <p class="mt-8 text-sm">Received by {p.latest.decided_by}, Cashier</p>
+          </article>
+        </Show>
+      </Show>
+    </Show>
+  )
+}

@@ -1,0 +1,566 @@
+use chrono::NaiveDate;
+
+use crate::{
+    App,
+    dto::billing as dto,
+    error::{AppError, Result},
+    middleware::Auth,
+    models::{
+        User,
+        billing::{Installment, Payment, PaymentDetails, Statement},
+    },
+    repositories::{audit, billing as repo, notifications},
+    services::{email, storage},
+};
+
+fn bad(message: impl Into<String>) -> AppError {
+    AppError::BadRequest(message.into())
+}
+
+/// 1250050 as "PHP 12,500.50". Plain text, for emails and messages.
+pub fn peso(centavos: i64) -> String {
+    let whole = (centavos / 100).to_string();
+    let mut grouped = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    format!("PHP {grouped}.{:02}", centavos % 100)
+}
+
+pub fn today() -> NaiveDate {
+    (chrono::Utc::now() + chrono::Duration::hours(8)).date_naive()
+}
+
+/// The downpayment, then the rest split evenly across the due dates, with
+/// payments applied to the earliest installment first. Any centavos left over
+/// from the split go on the last installment.
+pub fn installments(
+    total: i64,
+    downpayment: i64,
+    downpayment_due: Option<NaiveDate>,
+    due_dates: &[NaiveDate],
+    paid: i64,
+    today: NaiveDate,
+) -> Vec<Installment> {
+    let downpayment = downpayment.min(total);
+    let rest = total - downpayment;
+    let mut plan = vec![("Downpayment".to_owned(), downpayment_due, downpayment)];
+    if rest > 0 && due_dates.is_empty() {
+        plan.push(("Balance".to_owned(), None, rest));
+    } else if rest > 0 {
+        let n = due_dates.len() as i64;
+        for (i, due) in due_dates.iter().enumerate() {
+            let extra = if i as i64 == n - 1 { rest % n } else { 0 };
+            plan.push((
+                format!("Installment {}", i + 1),
+                Some(*due),
+                rest / n + extra,
+            ));
+        }
+    }
+    let mut left = paid;
+    plan.into_iter()
+        .map(|(label, due_on, amount)| {
+            let applied = left.min(amount);
+            left -= applied;
+            Installment {
+                label,
+                due_on,
+                amount_centavos: amount,
+                paid_centavos: applied,
+                past_due: applied < amount && due_on.is_some_and(|d| d < today),
+            }
+        })
+        .collect()
+}
+
+// Access
+
+/// Staff with billing access, or the student and guardians on the statement.
+pub async fn check_access(app: &App, auth: &Auth, enrollment_id: i64) -> Result<()> {
+    if auth.can("billing.view") || repo::is_family(&app.db, auth.user.id, enrollment_id).await? {
+        Ok(())
+    } else {
+        Err(AppError::NotFound)
+    }
+}
+
+pub async fn statement(app: &App, enrollment_id: i64) -> Result<Statement> {
+    let mut s = repo::statement(&app.db, enrollment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    s.fees = repo::fee_lines(&app.db, enrollment_id).await?;
+    s.payments = repo::statement_payments(&app.db, enrollment_id).await?;
+    s.total_centavos = s.fees.iter().map(|f| f.amount_centavos).sum();
+    let sum = |status: &str| {
+        s.payments
+            .iter()
+            .filter(|p| p.status == status)
+            .map(|p| p.amount_centavos)
+            .sum::<i64>()
+    };
+    s.paid_centavos = sum("posted");
+    s.pending_centavos = sum("pending");
+    s.balance_centavos = s.total_centavos - s.paid_centavos;
+    let due_dates = repo::statement_due_dates(&app.db, enrollment_id).await?;
+    s.installments = installments(
+        s.total_centavos,
+        s.downpayment_centavos,
+        s.enrollment_closes_on,
+        &due_dates,
+        s.paid_centavos,
+        today(),
+    );
+    s.past_due_centavos = s
+        .installments
+        .iter()
+        .filter(|i| i.past_due)
+        .map(|i| i.amount_centavos - i.paid_centavos)
+        .sum();
+    Ok(s)
+}
+
+pub async fn payment(app: &App, auth: &Auth, id: i64) -> Result<Payment> {
+    let p = repo::payment(&app.db, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    check_access(app, auth, p.enrollment_id).await?;
+    Ok(p)
+}
+
+// Due dates
+
+async fn check_due_date(app: &App, school_year_id: i64, due_on: NaiveDate) -> Result<()> {
+    let (starts, ends) = repo::school_year_range(&app.db, school_year_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if due_on < starts || due_on > ends {
+        return Err(bad("The due date must fall within the school year"));
+    }
+    Ok(())
+}
+
+pub async fn add_due_date(app: &App, actor: &User, d: dto::NewDueDate) -> Result<i64> {
+    check_due_date(app, d.school_year_id, d.due_on).await?;
+    let id = repo::insert_due_date(&app.db, d.school_year_id, d.due_on).await?;
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.due_date.add",
+        &d.due_on.to_string(),
+    )
+    .await?;
+    Ok(id)
+}
+
+pub async fn move_due_date(app: &App, actor: &User, id: i64, due_on: NaiveDate) -> Result<()> {
+    let year = repo::school_year_of_due_date(&app.db, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    check_due_date(app, year, due_on).await?;
+    repo::update_due_date(&app.db, id, due_on).await?;
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.due_date.move",
+        &format!("{id} to {due_on}"),
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn remove_due_date(app: &App, actor: &User, id: i64) -> Result<()> {
+    if repo::delete_due_date(&app.db, id).await? == 0 {
+        return Err(AppError::NotFound);
+    }
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.due_date.remove",
+        &id.to_string(),
+    )
+    .await?;
+    Ok(())
+}
+
+// Payments
+
+fn check_amount(amount: i64, account: &repo::Account) -> Result<()> {
+    if !(1..=crate::dto::setup::MAX_CENTAVOS).contains(&amount) {
+        return Err(bad("Enter an amount greater than zero"));
+    }
+    let open = account.total_centavos - account.paid_centavos - account.pending_centavos;
+    if amount > open {
+        let waiting = if account.pending_centavos > 0 {
+            format!(
+                ", with {} still waiting for verification",
+                peso(account.pending_centavos)
+            )
+        } else {
+            String::new()
+        };
+        return Err(bad(format!(
+            "This is more than the remaining balance of {}{waiting}",
+            peso(open.max(0))
+        )));
+    }
+    Ok(())
+}
+
+fn check_open(account: &repo::Account) -> Result<()> {
+    if !["registered", "enrolled"].contains(&account.status.as_str()) {
+        return Err(bad(
+            "This registration is no longer active. Contact the Registrar.",
+        ));
+    }
+    Ok(())
+}
+
+pub struct Upload {
+    pub method: String,
+    pub amount_centavos: i64,
+    pub reference: String,
+    pub file: Vec<u8>,
+}
+
+/// A family sends proof of a QR or bank payment for the Cashier to verify.
+pub async fn submit(app: &App, user: &User, enrollment_id: i64, u: Upload) -> Result<i64> {
+    if !["qr", "bank"].contains(&u.method.as_str()) {
+        return Err(bad("Choose QR or bank transfer"));
+    }
+    let reference = u.reference.trim();
+    if !(4..=60).contains(&reference.len()) {
+        return Err(bad("Enter the reference number from your receipt"));
+    }
+    // Check the amount before uploading so a mistake does not store a file.
+    let mut tx = app.db.begin().await?;
+    let account = repo::lock_account(&mut tx, enrollment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    check_open(&account)?;
+    check_amount(u.amount_centavos, &account)?;
+    tx.rollback().await?;
+
+    let file_id =
+        storage::put(app, u.file, &["application/pdf", "image/jpeg", "image/png"]).await?;
+    let mut tx = app.db.begin().await?;
+    let account = repo::lock_account(&mut tx, enrollment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    check_open(&account)?;
+    check_amount(u.amount_centavos, &account)?;
+    let id = repo::insert_payment(
+        &mut tx,
+        &repo::NewPayment {
+            enrollment_id,
+            method: &u.method,
+            amount_centavos: u.amount_centavos,
+            reference,
+            receipt_file_id: Some(file_id),
+            submitted_by: user.id,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Cashier posts a verified payment and issues the official receipt. Moves a
+/// Registered student to Enrolled once the downpayment is covered.
+pub async fn post(app: &App, actor: &User, id: i64) -> Result<i64> {
+    let mut tx = app.db.begin().await?;
+    let pending = repo::lock_pending(&mut tx, id)
+        .await?
+        .ok_or_else(|| bad("This payment was already verified or rejected"))?;
+    let account = repo::lock_account(&mut tx, pending.enrollment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    check_open(&account)?;
+    // It is already counted as pending, so take it out before checking the balance.
+    let without_self = repo::Account {
+        pending_centavos: account.pending_centavos - pending.amount_centavos,
+        ..account
+    };
+    check_amount(pending.amount_centavos, &without_self)?;
+    let number = repo::next_receipt_number(&mut tx).await?;
+    repo::post(&mut tx, id, actor.id, number).await?;
+    let enrolled = settle(
+        &mut tx,
+        pending.enrollment_id,
+        &without_self,
+        pending.amount_centavos,
+    )
+    .await?;
+    tx.commit().await?;
+    after_posting(
+        app,
+        actor,
+        pending.enrollment_id,
+        pending.amount_centavos,
+        number,
+        enrolled,
+    )
+    .await?;
+    Ok(number)
+}
+
+/// Cashier records cash paid at the window. Posted at once with a receipt.
+pub async fn record_onsite(
+    app: &App,
+    actor: &User,
+    enrollment_id: i64,
+    o: dto::Onsite,
+) -> Result<(i64, i64)> {
+    let mut tx = app.db.begin().await?;
+    let account = repo::lock_account(&mut tx, enrollment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    check_open(&account)?;
+    // Pending uploads are not counted: the family may be paying in person instead.
+    let cash = repo::Account {
+        pending_centavos: 0,
+        ..account
+    };
+    check_amount(o.amount_centavos, &cash)?;
+    let id = repo::insert_payment(
+        &mut tx,
+        &repo::NewPayment {
+            enrollment_id,
+            method: "onsite",
+            amount_centavos: o.amount_centavos,
+            reference: o.reference.trim(),
+            receipt_file_id: None,
+            submitted_by: actor.id,
+        },
+    )
+    .await?;
+    let number = repo::next_receipt_number(&mut tx).await?;
+    repo::post(&mut tx, id, actor.id, number).await?;
+    let enrolled = settle(&mut tx, enrollment_id, &cash, o.amount_centavos).await?;
+    tx.commit().await?;
+    after_posting(
+        app,
+        actor,
+        enrollment_id,
+        o.amount_centavos,
+        number,
+        enrolled,
+    )
+    .await?;
+    Ok((id, number))
+}
+
+async fn settle(
+    tx: &mut sqlx::PgConnection,
+    enrollment_id: i64,
+    before: &repo::Account,
+    amount: i64,
+) -> Result<bool> {
+    let covered =
+        before.paid_centavos + amount >= before.downpayment_centavos.min(before.total_centavos);
+    if before.status == "registered" && covered {
+        repo::mark_enrolled(tx, enrollment_id).await?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+async fn after_posting(
+    app: &App,
+    actor: &User,
+    enrollment_id: i64,
+    amount: i64,
+    number: i64,
+    enrolled: bool,
+) -> Result<()> {
+    let s = statement(app, enrollment_id).await?;
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.payment.post",
+        &format!("OR {number}: {} for {}", peso(amount), s.student_name),
+    )
+    .await?;
+    let mut text = format!(
+        "{} was received for {} ({}). Official receipt no. {number}. Remaining balance {}.",
+        peso(amount),
+        s.student_name,
+        s.school_year,
+        peso(s.balance_centavos)
+    );
+    if enrolled {
+        text += " The downpayment is complete and the student is now enrolled.";
+    }
+    notify(
+        app,
+        enrollment_id,
+        if enrolled {
+            "Enrolled"
+        } else {
+            "Payment posted"
+        },
+        &text,
+    )
+    .await?;
+    email::send(
+        app,
+        &s.guardian_email,
+        "Payment received",
+        format!("Hello {},\n\n{text}\n", s.guardian_name),
+    )
+    .await;
+    Ok(())
+}
+
+pub async fn reject(app: &App, actor: &User, id: i64, reason: &str) -> Result<()> {
+    let reason = reason.trim();
+    if repo::reject(&app.db, id, actor.id, reason).await? == 0 {
+        return Err(bad("This payment was already verified or rejected"));
+    }
+    let p = repo::payment(&app.db, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.payment.reject",
+        &format!("{id}: {reason}"),
+    )
+    .await?;
+    let text = format!(
+        "The {} payment for {} (reference {}) was not accepted. Reason: {reason}",
+        peso(p.amount_centavos),
+        p.student_name,
+        p.reference
+    );
+    notify(app, p.enrollment_id, "Payment not accepted", &text).await?;
+    let s = repo::statement(&app.db, p.enrollment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    email::send(
+        app,
+        &s.guardian_email,
+        "Payment not accepted",
+        format!("Hello {},\n\n{text}\n", s.guardian_name),
+    )
+    .await;
+    Ok(())
+}
+
+async fn notify(app: &App, enrollment_id: i64, title: &str, body: &str) -> Result<()> {
+    for user in repo::family_user_ids(&app.db, enrollment_id).await? {
+        notifications::insert(&app.db, user, title, body).await?;
+    }
+    Ok(())
+}
+
+pub async fn file(app: &App, auth: &Auth, payment_id: i64) -> Result<storage::File> {
+    let enrollment = repo::enrollment_of_payment(&app.db, payment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    check_access(app, auth, enrollment).await?;
+    let file_id = repo::payment_file_id(&app.db, payment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    storage::get(app, file_id).await
+}
+
+// Payment details
+
+pub async fn set_details(app: &App, actor: &User, d: dto::PaymentDetails) -> Result<()> {
+    repo::set_payment_details(
+        &app.db,
+        d.bank_name.trim(),
+        d.bank_account_name.trim(),
+        d.bank_account_number.trim(),
+    )
+    .await?;
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.payment_details",
+        d.bank_name.trim(),
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn set_qr(app: &App, actor: &User, bytes: Option<Vec<u8>>) -> Result<()> {
+    let id = match bytes {
+        Some(b) => Some(storage::put(app, b, &["image/jpeg", "image/png"]).await?),
+        None => None,
+    };
+    repo::set_qr(&app.db, id).await?;
+    let action = if id.is_some() {
+        "billing.qr.upload"
+    } else {
+        "billing.qr.remove"
+    };
+    audit::insert(&app.db, actor.id, action, "").await?;
+    Ok(())
+}
+
+pub async fn details(app: &App) -> Result<PaymentDetails> {
+    Ok(repo::payment_details(&app.db).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(s: &str) -> NaiveDate {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn peso_groups_thousands() {
+        assert_eq!(peso(0), "PHP 0.00");
+        assert_eq!(peso(7), "PHP 0.07");
+        assert_eq!(peso(500000), "PHP 5,000.00");
+        assert_eq!(peso(123456789), "PHP 1,234,567.89");
+    }
+
+    #[test]
+    fn splits_the_balance_and_applies_payments_in_order() {
+        let dates = [d("2026-08-15"), d("2026-10-15"), d("2026-12-15")];
+        // 25,000.50 total, 5,000 down: 20,000.50 over three dates.
+        let plan = installments(
+            2500050,
+            500000,
+            Some(d("2026-06-30")),
+            &dates,
+            0,
+            d("2026-07-01"),
+        );
+        let amounts: Vec<_> = plan.iter().map(|i| i.amount_centavos).collect();
+        assert_eq!(amounts, [500000, 666683, 666683, 666684]);
+        assert_eq!(amounts.iter().sum::<i64>(), 2500050);
+        assert!(plan[0].past_due, "downpayment unpaid after its due date");
+        assert!(!plan[1].past_due);
+
+        // 8,000 paid: the downpayment in full, then 3,000 toward the first installment.
+        let plan = installments(2500050, 500000, None, &dates, 800000, d("2026-09-01"));
+        assert_eq!(plan[0].paid_centavos, 500000);
+        assert_eq!(plan[1].paid_centavos, 300000);
+        assert!(plan[1].past_due);
+        assert_eq!(plan[2].paid_centavos, 0);
+        assert!(!plan[2].past_due);
+    }
+
+    #[test]
+    fn small_totals_and_missing_dates() {
+        let plan = installments(300000, 500000, None, &[], 0, d("2026-07-01"));
+        assert_eq!(
+            plan.len(),
+            1,
+            "a total under the downpayment is one payment"
+        );
+        assert_eq!(plan[0].amount_centavos, 300000);
+        let plan = installments(1000000, 500000, None, &[], 0, d("2026-07-01"));
+        assert_eq!(plan[1].label, "Balance");
+        assert_eq!(plan[1].due_on, None);
+    }
+}

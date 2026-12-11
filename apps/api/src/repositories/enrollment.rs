@@ -463,11 +463,13 @@ pub struct Dropped {
 }
 
 /// Drops everyone still Registered after their school year's enrollment period closed.
+/// A payment waiting for verification holds the slot until the Cashier decides.
 pub async fn drop_overdue(db: &PgPool) -> sqlx::Result<Vec<Dropped>> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE enrollments e SET status = 'dropped', decided_at = now(), decided_by = NULL \
          FROM school_years y, students s WHERE y.id = e.school_year_id AND s.id = e.student_id \
          AND e.status = 'registered' AND y.enrollment_closes_on < {TODAY} \
+         AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.enrollment_id = e.id AND p.status = 'pending') \
          RETURNING e.id, e.student_id, s.first_name || ' ' || s.last_name AS student_name, y.name AS school_year, e.guardian_email"
     )))
     .fetch_all(db)

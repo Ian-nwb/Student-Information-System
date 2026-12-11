@@ -1,4 +1,5 @@
 pub mod audit;
+pub mod billing;
 pub mod enrollment;
 pub mod notifications;
 pub mod settings;

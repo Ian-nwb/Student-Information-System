@@ -555,6 +555,32 @@ fn application(last_name: &str, grade: i32, guardian_email: &str) -> Value {
     })
 }
 
+/// Builds a multipart body from text fields and an optional file.
+fn multipart(fields: &[(&str, &str)], file: Option<&[u8]>) -> (String, Vec<u8>) {
+    let boundary = "XBOUNDARYX";
+    let mut body = Vec::new();
+    for (name, value) in fields {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    if let Some(bytes) = file {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
 /// A file upload with the applicant's token. Returns the status code.
 macro_rules! upload {
     ($srv:expr, $token:expr, $kind:expr, $bytes:expr) => {{
@@ -799,6 +825,19 @@ async fn enrollment_flow(db: PgPool) {
         204
     );
     let register = |section: i64| Some(json!({ "section_id": section }));
+    let (status, body, _) = call!(
+        srv,
+        POST,
+        &format!("/api/enrollments/{first_id}/register"),
+        registrar,
+        register(small)
+    );
+    assert!(
+        body["error"].as_str().unwrap().contains("fees"),
+        "{status} {body}"
+    );
+    let fee = json!({ "school_year_id": sy, "grade_level_id": 7, "name": "Tuition", "amount_centavos": 2000000 });
+    assert_eq!(call!(srv, POST, "/api/setup/fees", owner, Some(fee)).0, 201);
     assert_eq!(
         call!(
             srv,
@@ -1067,4 +1106,477 @@ async fn enrollment_flow(db: PgPool) {
         Some(application("Lim", 7, "lim@example.test"))
     );
     assert_eq!(status, 429);
+}
+
+#[sqlx::test]
+async fn billing_flow(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let registrar = invite!(srv, root, "registrar@example.test", "registrar");
+    let cashier = invite!(srv, root, "cashier@example.test", "cashier");
+    let admin = invite!(srv, root, "admin@example.test", "admin");
+    let faculty = invite!(srv, root, "faculty@example.test", "faculty");
+
+    // Setup: a school year with fees of 25,000.50 and a section.
+    let year = json!({ "name": "2026-2027", "starts_on": "2026-06-08", "ends_on": "2027-04-02", "downpayment_centavos": 500000 });
+    let sy = call!(srv, POST, "/api/setup/school-years", owner, Some(year)).1["id"]
+        .as_i64()
+        .unwrap();
+    for (name, amount) in [("Tuition", 2_000_000), ("Miscellaneous", 500_050)] {
+        let fee = json!({ "school_year_id": sy, "grade_level_id": 7, "name": name, "amount_centavos": amount });
+        assert_eq!(call!(srv, POST, "/api/setup/fees", owner, Some(fee)).0, 201);
+    }
+    let section = json!({ "school_year_id": sy, "grade_level_id": 7, "name": "Rizal", "strand": null, "capacity": 40, "adviser_id": null });
+    let section = call!(srv, POST, "/api/setup/sections", owner, Some(section)).1["id"]
+        .as_i64()
+        .unwrap();
+    let today = chrono::Utc::now().date_naive();
+    let period = json!({ "opens_on": today - chrono::Days::new(1), "closes_on": today + chrono::Days::new(10), "document_mode": "onsite" });
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &format!("/api/enrollment/periods/{sy}"),
+            registrar,
+            Some(period)
+        )
+        .0,
+        204
+    );
+
+    // Due dates belong to the Registrar and must fall within the school year.
+    let due = |date: &str| Some(json!({ "school_year_id": sy, "due_on": date }));
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            "/api/billing/due-dates",
+            cashier,
+            due("2026-08-15")
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            "/api/billing/due-dates",
+            registrar,
+            due("2027-05-01")
+        )
+        .0,
+        400
+    );
+    for date in ["2026-08-15", "2026-10-15", "2026-12-15"] {
+        assert_eq!(
+            call!(srv, POST, "/api/billing/due-dates", registrar, due(date)).0,
+            201
+        );
+    }
+
+    // Two applications, both registered.
+    let mut ids = Vec::new();
+    for (i, name) in ["Cruz", "Reyes"].iter().enumerate() {
+        let (status, body) = call_with!(
+            srv,
+            POST,
+            "/api/public/applications",
+            ("x-forwarded-for", format!("10.1.0.{i}")),
+            Some(application(
+                name,
+                7,
+                &format!("{}@example.test", name.to_lowercase())
+            ))
+        );
+        assert_eq!(status, 201, "{body}");
+        let id = body["reference"].as_str().unwrap()[4..]
+            .parse::<i64>()
+            .unwrap();
+        let (_, reg, _) = call!(
+            srv,
+            POST,
+            &format!("/api/enrollments/{id}/register"),
+            registrar,
+            Some(json!({ "section_id": section }))
+        );
+        let link = reg["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["account"].as_str().unwrap().starts_with("Parent"))
+            .unwrap();
+        let token = link["link"]
+            .as_str()
+            .unwrap()
+            .split('#')
+            .nth(1)
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            call!(
+                srv,
+                POST,
+                "/api/auth/set-password",
+                NONE,
+                Some(json!({ "token": token, "password": PASSWORD }))
+            )
+            .0,
+            204
+        );
+        ids.push(id);
+    }
+    let (cruz, reyes) = (ids[0], ids[1]);
+    let parent = sign_in!(srv, "cruz@example.test", PASSWORD);
+    let other_parent = sign_in!(srv, "reyes@example.test", PASSWORD);
+
+    // Later fee changes do not touch issued statements.
+    let fees = call!(
+        srv,
+        GET,
+        &format!("/api/setup/fees?school_year_id={sy}&grade_level_id=7"),
+        owner,
+        None::<Value>
+    )
+    .1;
+    let tuition = fees[0]["id"].as_i64().unwrap();
+    let raise = Some(json!({ "name": "Tuition", "amount_centavos": 9_000_000 }));
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &format!("/api/setup/fees/{tuition}"),
+            owner,
+            raise
+        )
+        .0,
+        204
+    );
+
+    let statement = format!("/api/statements/{cruz}");
+    let (_, soa, _) = call!(srv, GET, &statement, parent, None::<Value>);
+    assert_eq!(soa["total_centavos"], 2_500_050);
+    assert_eq!(soa["balance_centavos"], 2_500_050);
+    let amounts: Vec<_> = soa["installments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["amount_centavos"].as_i64().unwrap())
+        .collect();
+    assert_eq!(amounts, [500_000, 666_683, 666_683, 666_684]);
+    assert_eq!(
+        call!(srv, GET, &statement, other_parent, None::<Value>).0,
+        404
+    );
+    assert_eq!(call!(srv, GET, &statement, faculty, None::<Value>).0, 404);
+    assert_eq!(call!(srv, GET, &statement, admin, None::<Value>).0, 200);
+
+    // The parent uploads a bank receipt for the downpayment.
+    macro_rules! pay {
+        ($cookie:expr, $id:expr, $fields:expr, $file:expr) => {{
+            let (content_type, body) = multipart($fields, $file);
+            let req = test::TestRequest::post()
+                .uri(&format!("/api/statements/{}/payments", $id))
+                .cookie(Cookie::clone($cookie.as_ref().unwrap()))
+                .insert_header(("content-type", content_type))
+                .set_payload(body)
+                .to_request();
+            let res = test::call_service(&srv, req).await;
+            let status = res.status().as_u16();
+            let body: Value =
+                serde_json::from_slice(&test::read_body(res).await).unwrap_or(Value::Null);
+            (status, body)
+        }};
+    }
+    let pdf: &[u8] = b"%PDF-1.4 deposit slip";
+    let bank = |amount: &'static str| {
+        [
+            ("method", "bank"),
+            ("amount_centavos", amount),
+            ("reference", "BDO-778812"),
+        ]
+    };
+    assert_eq!(
+        pay!(other_parent, cruz, &bank("500000"), Some(pdf)).0,
+        404,
+        "not their child"
+    );
+    assert_eq!(
+        pay!(parent, cruz, &bank("500000"), None).0,
+        400,
+        "receipt required"
+    );
+    assert_eq!(pay!(parent, cruz, &bank("500000"), Some(b"<html>")).0, 400);
+    assert_eq!(
+        pay!(parent, cruz, &bank("9999999999"), Some(pdf)).0,
+        400,
+        "over the balance"
+    );
+    let (status, first) = pay!(parent, cruz, &bank("500000"), Some(pdf));
+    assert_eq!(status, 201, "{first}");
+    let first = first["id"].as_i64().unwrap();
+    assert_eq!(
+        pay!(parent, cruz, &bank("2100000"), Some(pdf)).0,
+        400,
+        "pending amount counts against the balance"
+    );
+
+    // The Cashier sees it in the queue, views the receipt, and posts it.
+    let (_, queue, _) = call!(
+        srv,
+        GET,
+        "/api/billing/payments?status=pending",
+        cashier,
+        None::<Value>
+    );
+    assert_eq!(queue["total"], 1);
+    let file = test::call_service(
+        &srv,
+        test::TestRequest::get()
+            .uri(&format!("/api/payments/{first}/file"))
+            .cookie(cashier.clone().unwrap())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(&test::read_body(file).await[..], pdf);
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/payments/{first}/post"),
+            admin,
+            None::<Value>
+        )
+        .0,
+        403,
+        "admin only views"
+    );
+    let (status, posted, _) = call!(
+        srv,
+        POST,
+        &format!("/api/payments/{first}/post"),
+        cashier,
+        None::<Value>
+    );
+    assert_eq!((status, posted["receipt_number"].as_i64()), (200, Some(1)));
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/payments/{first}/post"),
+            cashier,
+            None::<Value>
+        )
+        .0,
+        400,
+        "posted once"
+    );
+    let (_, detail, _) = call!(
+        srv,
+        GET,
+        &format!("/api/enrollments/{cruz}"),
+        registrar,
+        None::<Value>
+    );
+    assert_eq!(detail["status"], "enrolled", "downpayment complete");
+
+    // A wrong upload is rejected with a reason the family sees.
+    let (_, second) = pay!(
+        parent,
+        cruz,
+        &[
+            ("method", "qr"),
+            ("amount_centavos", "300000"),
+            ("reference", "GCASH-1234")
+        ],
+        Some(pdf)
+    );
+    let second = second["id"].as_i64().unwrap();
+    let reason = Some(json!({ "reason": "The reference number does not match our records." }));
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/payments/{second}/reject"),
+            cashier,
+            reason
+        )
+        .0,
+        204
+    );
+    let (_, notes, _) = call!(srv, GET, "/api/notifications", parent, None::<Value>);
+    assert!(
+        notes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["title"] == "Payment not accepted"),
+        "{notes}"
+    );
+
+    // Cash at the window goes to the first installment, with the next receipt number.
+    let onsite = |amount: i64| Some(json!({ "amount_centavos": amount, "reference": "" }));
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/statements/{cruz}/onsite"),
+            parent,
+            onsite(300000)
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/statements/{cruz}/onsite"),
+            cashier,
+            onsite(0)
+        )
+        .0,
+        400
+    );
+    let (_, cash, _) = call!(
+        srv,
+        POST,
+        &format!("/api/statements/{cruz}/onsite"),
+        cashier,
+        onsite(300000)
+    );
+    assert_eq!(cash["receipt_number"], 2);
+    let (_, soa, _) = call!(srv, GET, &statement, parent, None::<Value>);
+    assert_eq!(soa["paid_centavos"], 800_000);
+    assert_eq!(soa["installments"][1]["paid_centavos"], 300_000);
+    assert_eq!(soa["payments"].as_array().unwrap().len(), 3);
+    let (_, receipt, _) = call!(
+        srv,
+        GET,
+        &format!("/api/payments/{}", cash["id"]),
+        parent,
+        None::<Value>
+    );
+    assert_eq!(receipt["method"], "onsite");
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            &format!("/api/payments/{}", cash["id"]),
+            other_parent,
+            None::<Value>
+        )
+        .0,
+        404
+    );
+
+    // Moving a due date changes every statement.
+    let (_, dates, _) = call!(
+        srv,
+        GET,
+        &format!("/api/billing/due-dates?school_year_id={sy}"),
+        registrar,
+        None::<Value>
+    );
+    let last = dates[2]["id"].as_i64().unwrap();
+    assert_eq!(
+        call!(
+            srv,
+            DELETE,
+            &format!("/api/billing/due-dates/{last}"),
+            registrar,
+            None::<Value>
+        )
+        .0,
+        204
+    );
+    let (_, soa, _) = call!(srv, GET, &statement, parent, None::<Value>);
+    assert_eq!(soa["installments"].as_array().unwrap().len(), 3);
+    assert_eq!(soa["installments"][1]["amount_centavos"], 1_000_025);
+
+    // The family home shows the balance.
+    let (_, kids, _) = call!(srv, GET, "/api/my/students", parent, None::<Value>);
+    assert_eq!(kids[0]["enrollments"][0]["balance_centavos"], 1_700_050);
+
+    // Statements list for the Cashier.
+    let (_, list, _) = call!(
+        srv,
+        GET,
+        &format!("/api/billing/statements?school_year_id={sy}&unpaid=true"),
+        cashier,
+        None::<Value>
+    );
+    assert_eq!(list["total"], 2);
+
+    // When the period closes, a pending upload holds the slot; without one, the student is dropped.
+    let (status, _) = pay!(other_parent, reyes, &bank("500000"), Some(pdf));
+    assert_eq!(status, 201);
+    sqlx::query(
+        "UPDATE school_years SET enrollment_opens_on = $2, enrollment_closes_on = $2 WHERE id = $1",
+    )
+    .bind(sy)
+    .bind(today - chrono::Days::new(2))
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(services::enrollment::drop_overdue(&app).await.unwrap(), 0);
+    let (_, queue, _) = call!(
+        srv,
+        GET,
+        "/api/billing/payments?status=pending",
+        cashier,
+        None::<Value>
+    );
+    let held = queue["rows"][0]["id"].as_i64().unwrap();
+    let reason = Some(json!({ "reason": "No deposit with this reference." }));
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/payments/{held}/reject"),
+            cashier,
+            reason
+        )
+        .0,
+        204
+    );
+    assert_eq!(services::enrollment::drop_overdue(&app).await.unwrap(), 1);
+    assert_eq!(
+        pay!(other_parent, reyes, &bank("500000"), Some(pdf)).0,
+        400,
+        "dropped"
+    );
+
+    // Payment details: Admin sets them, everyone signed in can read them.
+    let details = Some(
+        json!({ "bank_name": "BDO", "bank_account_name": "Your School Name Inc.", "bank_account_number": "0012-3456-7890" }),
+    );
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/billing/payment-details",
+            cashier,
+            details.clone()
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(srv, PUT, "/api/billing/payment-details", admin, details).0,
+        204
+    );
+    let (_, read, _) = call!(
+        srv,
+        GET,
+        "/api/billing/payment-details",
+        parent,
+        None::<Value>
+    );
+    assert_eq!(
+        (read["bank_name"].as_str(), read["has_qr"].as_bool()),
+        (Some("BDO"), Some(false))
+    );
 }

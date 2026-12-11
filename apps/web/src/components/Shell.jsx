@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, ClipboardList, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { Banknote, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut } from '../lib/session'
 import DevSwitcher from './DevSwitcher'
@@ -11,12 +11,16 @@ const NAV = [
   { group: 'General', href: '/notifications', label: 'Notifications', icon: Bell },
   { group: 'General', href: '/my/schedule', label: 'My schedule', icon: CalendarClock, role: 'faculty' },
   { group: 'Registrar', href: '/enrollment', label: 'Enrollment', icon: ClipboardList, permission: 'enrollment.view', end: false },
+  { group: 'Registrar', href: '/billing/due-dates', label: 'Payment due dates', icon: CalendarDays, permission: 'billing.schedule' },
+  { group: 'Cashier', href: '/billing/payments', label: 'Payments', icon: Wallet, permission: 'billing.view' },
+  { group: 'Cashier', href: '/billing/statements', label: 'Statements of account', icon: ReceiptText, permission: 'billing.view' },
   { group: 'School setup', href: '/setup/school-years', label: 'School years', icon: CalendarRange, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/sections', label: 'Sections and schedules', icon: LayoutGrid, permission: 'setup.view', end: false },
   { group: 'School setup', href: '/setup/subjects', label: 'Subjects', icon: BookOpen, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/rooms', label: 'Rooms', icon: DoorOpen, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/fees', label: 'Fees', icon: Banknote, permission: 'setup.view' },
   { group: 'Administration', href: '/users', label: 'Users', icon: Users, permission: 'users.manage' },
+  { group: 'Administration', href: '/billing/payment-details', label: 'Payment details', icon: Landmark, permission: 'settings.manage' },
   { group: 'Administration', href: '/branding', label: 'School branding', icon: Palette, permission: 'settings.manage' },
   { group: 'System', href: '/audit-log', label: 'Audit log', icon: ScrollText, permission: 'audit.view' },
   { group: 'System', href: '/maintenance', label: 'Maintenance mode', icon: Wrench, permission: 'maintenance.manage' },
@@ -63,14 +67,14 @@ export default function Shell(props) {
   })
 
   return (
-    <div class="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr]">
-      <aside class="hidden border-r border-line bg-surface p-3 lg:sticky lg:top-0 lg:block lg:h-dvh lg:overflow-y-auto">
+    <div class="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr] print:block">
+      <aside class="hidden print:hidden border-r border-line bg-surface p-3 lg:sticky lg:top-0 lg:block lg:h-dvh lg:overflow-y-auto">
         <div class="mb-5 px-1"><School /></div>
         <Nav />
       </aside>
 
       <div class="min-w-0">
-        <header class="sticky top-0 z-10 flex min-h-14 items-center gap-2 border-b border-line bg-surface px-3 lg:px-6">
+        <header class="sticky top-0 z-10 flex print:hidden min-h-14 items-center gap-2 border-b border-line bg-surface px-3 lg:px-6">
           <button class="btn border-0 px-3 lg:hidden" aria-label="Open menu" onClick={() => setMenu(true)}>
             <Menu size={20} />
           </button>
@@ -91,7 +95,7 @@ export default function Shell(props) {
       <Show when={tabs()}>
         <nav
           aria-label="Quick"
-          class="fixed inset-x-0 bottom-0 grid grid-cols-3 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
+          class="fixed inset-x-0 bottom-0 grid grid-cols-3 print:hidden border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
         >
           <For each={NAV.slice(0, 2)}>
             {(item) => (

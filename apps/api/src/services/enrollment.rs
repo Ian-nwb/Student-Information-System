@@ -10,11 +10,11 @@ use crate::{
         enrollment::{ApplicantView, Application, MyStudent, NextEnrollment, Period},
     },
     repositories::{
-        audit,
+        audit, billing,
         enrollment::{self as repo, NewEnrollment, NewStudent},
         notifications, users,
     },
-    services::{auth, email, setup::STRANDS, storage, users as accounts},
+    services::{auth, billing as bills, email, setup::STRANDS, storage, users as accounts},
 };
 
 pub const DOCUMENTS: [&str; 4] = ["birth_certificate", "report_card", "good_moral", "photo"];
@@ -460,6 +460,12 @@ pub async fn register(app: &App, actor: &User, id: i64, section_id: i64) -> Resu
     if section.filled >= i64::from(section.capacity) {
         return Err(bad("That section is full"));
     }
+    if billing::assess(&mut tx, id).await? == 0 {
+        return Err(AppError::BadRequest(format!(
+            "Set the {} fees for {} under School setup first",
+            a.grade_level, a.school_year
+        )));
+    }
 
     // The guardian may already have an account, for example from an older sibling.
     let guardian = users::by_email(&app.db, &a.guardian_email).await?;
@@ -640,7 +646,15 @@ pub async fn my_students(app: &App, user: &User) -> Result<Vec<MyStudent>> {
     let period = repo::open_period(&app.db).await?;
     let mut out = Vec::new();
     for s in repo::my_students(&app.db, user.id).await? {
-        let enrollments = repo::student_enrollments(&app.db, s.id).await?;
+        let mut enrollments = repo::student_enrollments(&app.db, s.id).await?;
+        for e in enrollments
+            .iter_mut()
+            .filter(|e| ["registered", "enrolled"].contains(&e.status.as_str()))
+        {
+            let statement = bills::statement(app, e.id).await?;
+            e.balance_centavos = Some(statement.balance_centavos);
+            e.past_due_centavos = Some(statement.past_due_centavos);
+        }
         let can_enroll = match &period {
             Some(p) if !repo::has_active_enrollment(&app.db, s.id, p.id).await? => {
                 repo::last_enrolled(&app.db, s.id)
