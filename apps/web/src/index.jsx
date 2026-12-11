@@ -1,0 +1,90 @@
+import '@fontsource/ibm-plex-mono/latin-400.css'
+import '@fontsource/ibm-plex-sans/latin-400.css'
+import '@fontsource/ibm-plex-sans/latin-500.css'
+import '@fontsource/ibm-plex-sans/latin-600.css'
+import './app.css'
+
+import { A, Navigate, Route, Router, useLocation } from '@solidjs/router'
+import { createResource, lazy, Show, Suspense } from 'solid-js'
+import { render } from 'solid-js/web'
+import Shell from './components/Shell'
+import { boot, bootError, can, hasRole, me, school } from './lib/session'
+import Home from './pages/Home'
+import Landing from './pages/Landing'
+import Login from './pages/Login'
+import Maintenance from './pages/Maintenance'
+import SetPassword from './pages/SetPassword'
+
+// Staff screens load on demand to keep the phone bundle small.
+const AuditLog = lazy(() => import('./pages/AuditLog'))
+const Branding = lazy(() => import('./pages/Branding'))
+const MaintenanceMode = lazy(() => import('./pages/MaintenanceMode'))
+const Notifications = lazy(() => import('./pages/Notifications'))
+const Users = lazy(() => import('./pages/Users'))
+
+function Layout(props) {
+  const location = useLocation()
+  const open = () => ['/login', '/set-password'].includes(location.pathname)
+  const locked = () => school().maintenance_on && !hasRole('superadmin') && location.pathname !== '/login'
+  return (
+    <Show when={!locked()} fallback={<Maintenance />}>
+      <Show when={me() && !open()} fallback={props.children}>
+        <Shell>
+          <Suspense fallback={<p class="text-muted" role="status">Loading</p>}>{props.children}</Suspense>
+        </Shell>
+      </Show>
+    </Show>
+  )
+}
+
+/** Hides a page from users without the permission. The API enforces it too. */
+const guard = (Page, permission) => () => (
+  <Show when={me()} fallback={<Navigate href="/login" />}>
+    <Show when={!permission || can(permission)} fallback={<p class="panel p-4">You do not have access to this page.</p>}>
+      <Page />
+    </Show>
+  </Show>
+)
+
+function NotFound() {
+  return (
+    <div class="p-4">
+      <p class="mb-2">That page does not exist.</p>
+      <A href="/" class="underline">Go to the start page</A>
+    </div>
+  )
+}
+
+function App() {
+  const [ready, { refetch }] = createResource(async () => {
+    await boot()
+    return true
+  })
+  return (
+    <Show
+      when={ready() && !bootError()}
+      fallback={
+        <div class="p-6">
+          <Show when={bootError()} fallback={<p class="text-muted" role="status">Loading</p>}>
+            <p class="mb-3 text-danger" role="alert">{bootError()}</p>
+            <button class="btn" onClick={refetch}>Try again</button>
+          </Show>
+        </div>
+      }
+    >
+      <Router root={Layout}>
+        <Route path="/" component={() => <Show when={me()} fallback={<Landing />}><Home /></Show>} />
+        <Route path="/login" component={() => <Show when={!me()} fallback={<Navigate href="/" />}><Login /></Show>} />
+        <Route path="/set-password" component={SetPassword} />
+        <Route path="/notifications" component={guard(Notifications)} />
+        <Route path="/users" component={guard(Users, 'users.manage')} />
+        <Route path="/branding" component={guard(Branding, 'settings.manage')} />
+        <Route path="/audit-log" component={guard(AuditLog, 'audit.view')} />
+        <Route path="/maintenance" component={guard(MaintenanceMode, 'maintenance.manage')} />
+        <Route path="*" component={NotFound} />
+      </Router>
+    </Show>
+  )
+}
+
+render(() => <App />, document.getElementById('root'))

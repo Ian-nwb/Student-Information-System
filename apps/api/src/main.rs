@@ -1,0 +1,112 @@
+use actix_files::{Files, NamedFile};
+use actix_web::{
+    App as ActixApp, HttpServer,
+    dev::{HttpServiceFactory, ServiceRequest, ServiceResponse, fn_service},
+    middleware::{Compress, DefaultHeaders, Logger, from_fn},
+    web,
+};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+
+mod config;
+mod dto;
+mod error;
+mod handlers;
+mod middleware;
+mod models;
+mod repositories;
+mod services;
+#[cfg(test)]
+mod tests;
+
+pub struct App {
+    pub db: PgPool,
+    pub config: config::Config,
+    pub http: reqwest::Client,
+    pub mailer: Option<services::email::Mailer>,
+}
+
+impl App {
+    fn new(db: PgPool, config: config::Config) -> web::Data<App> {
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .expect("HTTP client");
+        let mailer = config.smtp.as_ref().map(services::email::mailer);
+        web::Data::new(App {
+            db,
+            config,
+            http,
+            mailer,
+        })
+    }
+}
+
+fn api(development: bool) -> impl HttpServiceFactory {
+    web::scope("/api")
+        .wrap(from_fn(middleware::maintenance))
+        .configure(move |c| handlers::configure(c, development))
+}
+
+fn security_headers() -> DefaultHeaders {
+    DefaultHeaders::new()
+        .add(("X-Content-Type-Options", "nosniff"))
+        .add(("X-Frame-Options", "DENY"))
+        .add(("Referrer-Policy", "same-origin"))
+}
+
+#[actix_web::main]
+async fn main() -> std::io::Result<()> {
+    dotenvy::dotenv().ok();
+    env_logger::init_from_env(env_logger::Env::default().default_filter_or("info"));
+    let config = config::Config::from_env();
+
+    let db = PgPoolOptions::new()
+        .max_connections(8)
+        .connect(&config.database_url)
+        .await
+        .expect("could not connect to the database");
+    sqlx::migrate!().run(&db).await.expect("migrations failed");
+
+    let (port, development, static_dir) =
+        (config.port, config.development, config.static_dir.clone());
+    // Development has an auth bypass, so it is never reachable from the network.
+    let host = if development { "127.0.0.1" } else { "0.0.0.0" };
+    let app = App::new(db, config);
+    services::users::bootstrap(&app)
+        .await
+        .expect("could not create the initial accounts");
+    log::info!(
+        "listening on http://{host}:{port}{}",
+        if development {
+            " (development mode)"
+        } else {
+            ""
+        }
+    );
+
+    HttpServer::new(move || {
+        let index = format!("{static_dir}/index.html");
+        ActixApp::new()
+            .app_data(app.clone())
+            .wrap(security_headers())
+            .wrap(Compress::default())
+            .wrap(Logger::default())
+            .service(api(development))
+            // Any other path is a client-side route, so serve the app shell.
+            .service(
+                Files::new("/", &static_dir)
+                    .index_file("index.html")
+                    .default_handler(fn_service(move |req: ServiceRequest| {
+                        let index = index.clone();
+                        async move {
+                            let (req, _) = req.into_parts();
+                            let response = NamedFile::open(index)?.into_response(&req);
+                            Ok(ServiceResponse::new(req, response))
+                        }
+                    })),
+            )
+    })
+    .bind((host, port))?
+    .run()
+    .await
+}

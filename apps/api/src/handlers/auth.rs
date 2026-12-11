@@ -1,0 +1,48 @@
+use actix_web::{HttpResponse, web};
+
+use super::{check, session_cookie};
+use crate::{
+    App, dto,
+    error::Result,
+    middleware::Auth,
+    services::auth::{self, Me},
+};
+
+pub async fn login(app: web::Data<App>, body: web::Json<dto::Login>) -> Result<HttpResponse> {
+    check(&body.0)?;
+    let user = auth::login(&app, body.0).await?;
+    let token = auth::sign(&app, &user)?;
+    Ok(HttpResponse::NoContent()
+        .cookie(session_cookie(&app, token))
+        .finish())
+}
+
+pub async fn login_as(app: web::Data<App>, body: web::Json<dto::LoginAs>) -> Result<HttpResponse> {
+    let user = auth::demo_user(&app, &body.role).await?;
+    let token = auth::sign(&app, &user)?;
+    Ok(HttpResponse::NoContent()
+        .cookie(session_cookie(&app, token))
+        .finish())
+}
+
+pub async fn logout(app: web::Data<App>) -> HttpResponse {
+    let mut cookie = session_cookie(&app, String::new());
+    cookie.make_removal();
+    HttpResponse::NoContent().cookie(cookie).finish()
+}
+
+pub async fn set_password(
+    app: web::Data<App>,
+    body: web::Json<dto::SetPassword>,
+) -> Result<HttpResponse> {
+    check(&body.0)?;
+    auth::set_password(&app, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn me(auth: Auth) -> web::Json<Me> {
+    web::Json(Me {
+        user: auth.user,
+        permissions: auth.permissions,
+    })
+}

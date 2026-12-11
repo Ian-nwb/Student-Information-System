@@ -1,0 +1,77 @@
+use serde::Deserialize;
+use validator::Validate;
+
+#[derive(Deserialize, Validate)]
+pub struct Login {
+    #[validate(length(min = 1, max = 254, message = "Enter your email"))]
+    pub email: String,
+    #[validate(length(min = 1, max = 72, message = "Enter your password"))]
+    pub password: String,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct SetPassword {
+    #[validate(length(equal = 64, message = "This link is not valid"))]
+    pub token: String,
+    // bcrypt ignores everything past 72 bytes.
+    #[validate(length(min = 10, max = 72, message = "Use 10 to 72 characters"))]
+    pub password: String,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct NewUser {
+    #[validate(email(message = "Enter a valid email"))]
+    pub email: String,
+    #[validate(length(min = 2, max = 120, message = "Enter the full name"))]
+    pub full_name: String,
+    #[validate(length(min = 1, message = "Choose at least one role"))]
+    pub roles: Vec<String>,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct UpdateUser {
+    #[validate(length(min = 2, max = 120, message = "Enter the full name"))]
+    pub full_name: String,
+    #[validate(length(min = 1, message = "Choose at least one role"))]
+    pub roles: Vec<String>,
+    pub active: bool,
+}
+
+#[derive(Deserialize)]
+pub struct UserQuery {
+    #[serde(default)]
+    pub q: String,
+    #[serde(default)]
+    pub role: String,
+    pub page: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct PageQuery {
+    pub page: Option<i64>,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct Branding {
+    #[validate(length(min = 2, max = 120, message = "Enter the school name"))]
+    pub school_name: String,
+    #[validate(length(max = 200, message = "Address is too long"))]
+    pub address: String,
+    #[validate(length(max = 254, message = "Contact email is too long"))]
+    pub contact_email: String,
+    #[validate(length(max = 40, message = "Contact number is too long"))]
+    pub contact_phone: String,
+    pub accent_color: String,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct Maintenance {
+    pub on: bool,
+    #[validate(length(max = 300, message = "Keep the message under 300 characters"))]
+    pub message: String,
+}
+
+#[derive(Deserialize)]
+pub struct LoginAs {
+    pub role: String,
+}

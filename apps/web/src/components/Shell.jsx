@@ -1,0 +1,110 @@
+import { A, useLocation } from '@solidjs/router'
+import { Bell, Ellipsis, House, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { createEffect, createSignal, For, Show } from 'solid-js'
+import { can, hasRole, me, signOut } from '../lib/session'
+import DevSwitcher from './DevSwitcher'
+import School from './School'
+import { Drawer } from './ui'
+
+const NAV = [
+  { group: 'General', href: '/', label: 'Home', icon: House },
+  { group: 'General', href: '/notifications', label: 'Notifications', icon: Bell },
+  { group: 'Administration', href: '/users', label: 'Users', icon: Users, permission: 'users.manage' },
+  { group: 'Administration', href: '/branding', label: 'School branding', icon: Palette, permission: 'settings.manage' },
+  { group: 'System', href: '/audit-log', label: 'Audit log', icon: ScrollText, permission: 'audit.view' },
+  { group: 'System', href: '/maintenance', label: 'Maintenance mode', icon: Wrench, permission: 'maintenance.manage' },
+]
+
+function Nav(props) {
+  const items = () => NAV.filter((i) => !i.permission || can(i.permission))
+  const groups = () => [...new Set(items().map((i) => i.group))]
+  return (
+    <nav aria-label="Main">
+      <For each={groups()}>
+        {(group) => (
+          <div class="mb-4">
+            <p class="px-3 pb-1 text-xs font-medium text-muted">{group}</p>
+            <For each={items().filter((i) => i.group === group)}>
+              {(item) => (
+                <A
+                  href={item.href}
+                  end
+                  class="flex min-h-11 items-center gap-3 rounded-md px-3 text-sm md:min-h-9"
+                  activeClass="bg-canvas font-medium text-accent"
+                  inactiveClass="hover:bg-canvas"
+                  onClick={() => props.onNavigate?.()}
+                >
+                  <item.icon size={18} /> {item.label}
+                </A>
+              )}
+            </For>
+          </div>
+        )}
+      </For>
+    </nav>
+  )
+}
+
+export default function Shell(props) {
+  const [menu, setMenu] = createSignal(false)
+  const location = useLocation()
+  // Students and parents mostly use phones, so they get a bottom bar.
+  const tabs = () => hasRole('student') || hasRole('parent')
+  createEffect(() => {
+    location.pathname
+    setMenu(false)
+  })
+
+  return (
+    <div class="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr]">
+      <aside class="hidden border-r border-line bg-surface p-3 lg:sticky lg:top-0 lg:block lg:h-dvh lg:overflow-y-auto">
+        <div class="mb-5 px-1"><School /></div>
+        <Nav />
+      </aside>
+
+      <div class="min-w-0">
+        <header class="sticky top-0 z-10 flex min-h-14 items-center gap-2 border-b border-line bg-surface px-3 lg:px-6">
+          <button class="btn border-0 px-3 lg:hidden" aria-label="Open menu" onClick={() => setMenu(true)}>
+            <Menu size={20} />
+          </button>
+          <div class="min-w-0 flex-1 lg:hidden"><School /></div>
+          <div class="ml-auto flex items-center gap-2">
+            <DevSwitcher />
+            <span class="hidden text-sm text-muted md:block">{me().full_name}</span>
+            <button class="btn hidden lg:inline-flex" onClick={signOut}>
+              <LogOut size={16} /> Sign out
+            </button>
+          </div>
+        </header>
+        <main class="mx-auto max-w-5xl p-4 lg:p-6" classList={{ 'pb-24 lg:pb-6': tabs() }}>
+          {props.children}
+        </main>
+      </div>
+
+      <Show when={tabs()}>
+        <nav
+          aria-label="Quick"
+          class="fixed inset-x-0 bottom-0 grid grid-cols-3 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
+        >
+          <For each={NAV.slice(0, 2)}>
+            {(item) => (
+              <A href={item.href} end class="flex min-h-14 flex-col items-center justify-center text-xs" activeClass="text-accent font-medium" inactiveClass="text-muted">
+                <item.icon size={20} /> {item.label}
+              </A>
+            )}
+          </For>
+          <button class="flex min-h-14 flex-col items-center justify-center text-xs text-muted" onClick={() => setMenu(true)}>
+            <Ellipsis size={20} /> More
+          </button>
+        </nav>
+      </Show>
+
+      <Drawer open={menu()} onClose={() => setMenu(false)} title="Menu" left>
+        <Nav onNavigate={() => setMenu(false)} />
+        <button class="btn w-full" onClick={signOut}>
+          <LogOut size={16} /> Sign out
+        </button>
+      </Drawer>
+    </div>
+  )
+}

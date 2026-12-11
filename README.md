@@ -1,1 +1,360 @@
 # Student Information System
+
+An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
+
+> Status: Phase 1 (foundation) is built: sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Everything else below is still the plan.
+
+## Running locally
+
+Needs Rust, Node 22, and PostgreSQL (Docker, or a Neon database).
+
+```sh
+docker compose -f infra/docker/compose.yml up -d   # skip if DATABASE_URL points at Neon
+
+cd apps/api
+cp .env.example .env      # fill in JWT_SECRET and the SEED_SUPERADMIN values
+cargo run                 # API on http://127.0.0.1:8080
+```
+
+Then, in a second terminal:
+
+```sh
+cd apps/web
+npm install
+npm run dev               # http://localhost:5173, real sign-in
+npm run preview           # http://localhost:4173, sign-in skipped, role switcher in the top bar
+```
+
+Use a separate database for local work: development mode adds passwordless demo accounts to whatever database it points at.
+
+Tests, from `apps/api` (needs a database where temporary databases can be created): `cargo test`
+
+---
+
+## Roles
+
+Access is permission-based, not hard-coded per role. Each role is a named set of permissions, and a user can hold more than one role (for example, a teacher who is also a section adviser). New roles can be added later without code changes.
+
+| Role | Purpose |
+|------|---------|
+| Student | Views own schedule, grades, attendance, bills, and class materials. Re-enrolls for the next school year. Requests documents, reads the e-library, answers faculty evaluations, files tickets. |
+| Parent / Guardian | Account created and emailed when the child is registered. Views linked children's enrollment status, attendance, grades, and balance. Pays bills and requests documents. |
+| Faculty | Encodes grades and attendance for assigned classes, posts announcements and materials, submits research to the e-library for Admin approval, views own evaluation results. Advisers also manage their advisory section. |
+| Registrar | Reviews enrollment applications and documents, sets the document submission mode and enrollment period, sets the school-wide payment due dates, locks and releases grades, processes document requests. |
+| Cashier | Verifies uploaded payment receipts, records onsite payments, issues official receipts, manages statements of account. |
+| HR / Payroll | Manages employee records, employee attendance per cutoff, leave credits and approvals, and payroll runs and payslips. |
+| Maintenance Staff | Handles facilities tickets (rooms, electrical, plumbing, furniture). |
+| IT Staff | Handles IT tickets (accounts, devices, network, lab equipment). |
+| Admin | Runs school operations: school year, grade levels, sections and their capacity, class schedules, teaching loads, fees, evaluation forms, school-wide announcements, branding. Manages the e-library: reviews faculty submissions, publishes, edits, and removes entries. |
+| Owner | Full access to every module and report. Approves payroll runs. |
+| Superadmin | System management only: user accounts, role assignment, password resets, audit log, and the maintenance mode switch. No access to academic, financial, or payroll records. |
+
+Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also has self-service access to their own payslips, leave, and attendance record.
+
+### Access matrix
+
+`Full` = create, edit, approve. `Own` = only records tied to the user. `View` = read only. `File` = can submit.
+
+| Module | Student | Parent | Faculty | Registrar | Cashier | HR | Maint. | IT | Admin | Owner | Superadmin |
+|--------|---------|--------|---------|-----------|---------|----|--------|----|-------|-------|------------|
+| Enrollment | Own | Own | View | Full | View | | | | View | Full | |
+| School setup (sections, capacity, schedules) | Own schedule | Own child | Own schedule | View | | | | | Full | Full | |
+| Grades | Own | Own | Own classes | Full | | | | | View | Full | |
+| Student attendance | Own | Own | Own classes | View | | | | | View | Full | |
+| Billing and payments | Own | Own | | Due dates | Full | | | | View | Full | |
+| Document requests | File | File | | Full | Payments | | | | View | Full | |
+| LMS | Own classes | | Own classes | | | | | | Full | Full | |
+| E-library | View | | File | View | View | View | View | View | Full | Full | |
+| Faculty evaluation | File | | Own results | | | | | | Full | Full | |
+| Maintenance tickets | File | | File | File | File | File | Full | File | File | Full | |
+| IT tickets | File | | File | File | File | File | File | Full | File | Full | |
+| Employee attendance | | | Own | Own | Own | Full | Own | Own | Own | Full | |
+| Leave | | | Own | Own | Own | Full | Own | Own | Own | Full | |
+| Payroll and payslips | | | Own | Own | Own | Full | Own | Own | Own | Full | |
+| Reports and exports | Own | Own | Own classes | Full | Full | Full | Own | Own | Full | Full | |
+| Users and roles | | | | | | | | | | Full | Full |
+| Maintenance mode | | | | | | | | | | | Full |
+| Audit log | | | | | | | | | | View | Full |
+
+---
+
+## Modules
+
+### Public pages (no login)
+- **Landing page:** school name, logo, and address from branding, with four actions: Sign in, Apply for enrollment, Request a document (graduates), and the school's contact details. No marketing sections.
+- **Apply for enrollment:** the application form for new students and transferees.
+- **Graduate document request:** see Document requests.
+- Public forms are rate-limited and validated on the server.
+
+### 1. Enrollment
+- Online application for new students and transferees (from the landing page) and returning students (from their portal), with a data privacy consent (RA 10173) the guardian must accept.
+- Requirements: PSA birth certificate, previous report card (SF9), good moral certificate, 2x2 photo.
+- The Registrar picks how requirements are submitted for the enrollment period:
+  - **Onsite only:** applicants see the list of documents to bring; the Registrar ticks each one as received.
+  - **Online only:** applicants upload each document; the Registrar verifies each upload.
+  - **Online or onsite:** applicants choose per document.
+- Registrar workflow: `Submitted` → `Under Review` → `Registered` → `Enrolled`. Rejections carry a reason the applicant can see.
+  - **Registered:** application approved, fees assessed, and a slot reserved in a section. The downpayment is not yet posted, so the student shows on the class list as Registered but is not yet in grading or attendance.
+  - **Enrolled:** downpayment posted. The student is fully in the section's class list, grades, and attendance.
+  - **Dropped:** the Registrar sets an enrollment period per school year. When it closes, students still in Registered are dropped from the class list and their slots are released.
+- A section cannot take more students than its capacity.
+- Returning students re-enroll from their own portal; their records carry over.
+- On registration, the system creates the student and parent/guardian accounts and emails the guardian a one-time link to set a password (no plain-text passwords in email).
+- Student record keeps the 12-digit LRN (Learner Reference Number) alongside the school's own student number.
+
+### 2. Academics and grades
+- Grade levels: Kinder to Grade 10 (Junior High) and Grades 11–12 (Senior High). School year with four quarters. Senior High runs two semesters of two quarters each, with strands (STEM, ABM, HUMSS, GAS, TVL).
+- Admin creates sections with a capacity and adviser, builds the class schedule (subject, teacher, room, day, time), and assigns teaching loads. The system blocks schedule conflicts for the same teacher, room, or section.
+- DepEd K-12 grading: Written Works, Performance Tasks, and Quarterly Assessment, weighted per subject group, converted using the DepEd transmutation table. Passing grade is 75.
+- Grade flow: faculty `Draft` → `Submitted` → Registrar `Locked` → `Released`. Students and parents only see a quarter's grades after release. Changes after locking go through the Registrar and are logged.
+- Report card (SF9) and class record exported as PDF.
+
+### 3. Attendance management
+- **Students:** daily attendance per section (present, absent, late, excused). The adviser either marks it in the app or imports a CSV. Monthly summary visible to the student and parents.
+- **Employees:** HR imports the biometric device export for each payroll cutoff. The system computes absences, late minutes, undertime, and overtime against each employee's schedule. HR reviews and can correct entries before payroll. Approved leave fills in automatically. Employees see their own record.
+- **CSV import with column mapping:** devices and files use different layouts, so the import screen asks which column holds the ID, date, time in, and time out (or status, for students). The mapping is saved per source and reused next time. Rows that do not match a student or employee are listed for review instead of being dropped.
+
+### 4. Billing and payments
+- Admin sets the fee schedule per grade level per school year (tuition, miscellaneous, laboratory, and other fees) and the required downpayment (default ₱5,000 for all grade levels; Admin can change it).
+- Registrar sets the payment schedule: fixed due dates for the school year that apply to every student. Changing a due date updates all statements at once.
+- Each registered student gets a statement of account (SOA). The balance after the downpayment is split evenly across the due dates.
+- Partial payments are allowed and are applied to the earliest unpaid installment. Past-due installments are flagged on the SOA and on the student and parent dashboards.
+- Three ways to pay, with no payment gateway:
+
+| Method | What the payer sees | What happens next |
+|--------|---------------------|-------------------|
+| Pay via QR | The school's QR code (GCash / Maya / InstaPay), uploaded by Admin. | Payer uploads the receipt screenshot and reference number. Cashier verifies, then the payment is posted. |
+| Pay via bank transfer | The school's bank name, account name, and account number. | Payer uploads the deposit slip or transfer receipt and reference number. Cashier verifies, then the payment is posted. |
+| Pay onsite | A payment slip with the SOA reference and amount due. | Cashier records the payment at the window and issues an official receipt. |
+
+- Uploaded payments go through `Pending Verification` → `Posted` or `Rejected` (with a reason shown to the payer).
+- Official receipts are numbered in sequence and exported as PDF.
+
+### 5. Document requests
+- Documents: Form 137 (SF10), certified true copy of SF9, certificate of enrollment, certificate of good moral character, certificate of grades, certificate of graduation.
+- Registrar sets the fee and processing days per document type.
+- **Current students and parents** request from the portal. Flow: `Requested` → `For Payment` → `Processing` → `Ready for Release` → `Released`. Payment uses the same three methods as billing and is verified by the Cashier.
+- **Graduates** have no account. They use the public request form on the landing page: old student number, full name, birthdate, email, contact number, document, and purpose.
+  - The Registrar matches the request to the student record. Requests that do not match are rejected with an email.
+  - The system emails the reference number, fee, and release date. The graduate pays at the Cashier when claiming the document.
+  - Flow: `Requested` → `Verified` → `Processing` → `Ready for Release` → `Released`.
+- Documents are released onsite; the requester is emailed when ready.
+
+### 6. HR and payroll
+- **Employee records:** employee number, position, department, employment type (full-time or part-time), pay basis (monthly, or hourly for part-time faculty), basic rate, allowances, SSS, PhilHealth, Pag-IBIG, and TIN numbers, bank account.
+- **Leave management:** HR sets yearly leave credits per type (vacation, sick, emergency, maternity, paternity, solo parent). Employees file leave with dates and reason; HR approves or rejects (HR's own leave goes to the Owner). Approved leave with credits is paid; leave without credits becomes unpaid and is deducted in payroll.
+- **Payroll runs:** semi-monthly cutoffs (1st–15th, 16th–end of month).
+  - The run pulls basic pay, allowances, overtime, and employee attendance for the cutoff.
+  - Deductions: absences, lates and undertime, SSS, PhilHealth, Pag-IBIG, withholding tax (BIR graduated table), loans and other deductions.
+  - Contribution and tax tables are editable by HR, since the rates change by law.
+  - Flow: HR `Draft` → `For Approval` → Owner `Approved` → `Released`. Payslips are visible to employees only after release.
+- **Exports:** payslip (PDF), payroll register (PDF and CSV), bank payroll list (CSV), and monthly remittance summaries for SSS, PhilHealth, and Pag-IBIG (CSV).
+
+### 7. LMS
+- Faculty post announcements and learning materials (files and links) per class.
+- Students in that class can view and download them.
+- School-wide announcements are posted by Admin.
+- Online classes use Google Meet or Zoom outside the system; the faculty member posts the meeting link as a class announcement. There is no video conferencing integration.
+- Out of scope: assignment submissions, quizzes, online grading.
+
+### 8. E-library
+- A repository of student research: Senior High research papers and capstone projects.
+- Only faculty can submit. A faculty member (usually the research adviser) submits a request with the PDF, title, student authors, abstract, keywords, strand, and school year.
+- Admin reviews each request: `Submitted` → `Published` or `Returned` (with a reason the faculty member sees). Admin can also edit, unpublish, or remove published entries.
+- Students and staff can view only. There is no student upload.
+- Logged-in users can search by title, author, keyword, strand, and year, and read the PDF in the browser.
+
+### 9. Faculty evaluation
+- Admin creates an evaluation form (rating scale plus comments) and opens it for a date range.
+- Students rate each of their teachers once per evaluation period. Responses are anonymous to the faculty member.
+- Faculty see their own summarized results; Admin and Owner see all.
+
+### 10. Ticketing (Maintenance and IT)
+- One ticketing module with two departments: Maintenance (facilities) and IT.
+- Any logged-in staff or student can file a ticket with a category, location (building and room), priority, description, and photo.
+- Flow: `Open` → `Assigned` → `In Progress` → `Resolved` → `Closed`, with comments on each ticket.
+- Each department only sees its own queue. Owner sees both.
+
+### 11. Administration
+- **School setup (Admin):** school years, grade levels, sections, subjects, schedules, teaching loads, fee schedules, payment details (QR image and bank account), branding (school name, logo, address, accent color).
+- **Users (Superadmin):** create, deactivate, and reset users; assign roles; view the audit log.
+- **Maintenance mode (Superadmin):** one switch with an optional message. While it is on, every user except Superadmin sees a maintenance page and API calls return `503`.
+
+### 12. Reports and export
+- Every data table can be exported to **CSV** with its current filters.
+- Documents are exported to **PDF**: report card (SF9), class list, statement of account, official receipt, payslip, payroll register, enrollment summary, collection report, and ticket summary.
+- Owner dashboard: enrollment count per grade level, collections against receivables, outstanding balances, payroll totals, and open tickets per department.
+
+### Across all modules
+- **Notifications:** in-app notifications plus email for key events: registration approved, payment posted or rejected, due date reminders, grades released, document ready for release, leave decided, payslip released.
+- **Data privacy:** consent at enrollment, private files served through short-lived links, access checked on every request, and an audit log of changes to grades, payments, payroll, and user accounts.
+- **Demo data:** a sample school year with students, faculty, bills, payroll, and tickets, with a reset before a presentation.
+
+---
+
+## Design direction
+
+The interface should read like a mature business tool, not a template.
+
+**Mobile first.** Most students and parents will use the system on their phones, so every screen is designed at 360px width first and then expanded for tablet and desktop. This applies to staff screens too.
+- **Navigation on phones:** bottom tab bar for students and parents (Home, Grades, Bills, Classes, More). Staff get the sidebar as a menu drawer.
+- **Tables on phones:** each row becomes a compact list item showing the key fields; tap to open the detail. Full tables appear from tablet width up.
+- **Touch:** targets at least 44px, inputs at 16px text so phones do not zoom, numeric keyboards for amounts and ID numbers.
+- **Uploads:** receipts and documents can be taken straight from the phone camera.
+- **Speed on mobile data:** small bundle, routes loaded on demand, images resized by Cloudinary.
+
+**Desktop and shared rules:**
+- **Layout:** fixed left sidebar grouped by module, top bar with page title, school year switcher, notifications, and user menu.
+- **Type:** IBM Plex Sans, self-hosted, with tabular figures in tables. IBM Plex Mono for IDs, LRNs, and receipt numbers.
+- **Color:** neutral gray base and one accent color taken from the school's branding (default deep green). Status colors are used only for statuses.
+- **Surfaces:** flat, 1px borders, 6px radius, no gradients. Shadows only on menus and dialogs.
+- **Icons:** Lucide at one stroke width. No emoji anywhere.
+- **Content:** dense tables with sorting, filters, and pagination; labels above inputs; side drawers for create and edit. Every list has empty, loading, and error states.
+- **Motion:** 150ms or less, only for menus, drawers, and state changes.
+
+---
+
+## Technology stack
+
+| Layer | Technology |
+|-------|------------|
+| Frontend | SolidJS (Vite, JavaScript), @solidjs/router, Tailwind CSS with design tokens, Lucide icons |
+| Backend | Rust, Actix Web, SQLx (PostgreSQL driver and migrations), `validator` for request DTOs |
+| Database | PostgreSQL 16 on Neon |
+| Auth | JWT in an HttpOnly cookie, bcrypt password hashing, permission checks in middleware |
+| Email | Gmail SMTP with an app password, sent through `lettre` |
+| Export | CSV via the `csv` crate; PDF rendered server-side from templates |
+| File storage | Cloudinary. Uploads pass through the backend for validation (type and 10 MB size limit). Private files (enrollment documents, payment receipts, payslips) use authenticated delivery with short-lived signed URLs. |
+| Hosting | Render: one Docker web service (API plus built frontend). Database on Neon. One deployment per school. |
+| Local dev | Docker Compose (PostgreSQL), `cargo run`, `npm run dev` |
+
+### Architecture
+
+The Actix server serves both the JSON API under `/api` and the built SolidJS app, so the whole system deploys as one Render service.
+
+```mermaid
+flowchart LR
+  Browser["Browser (SolidJS app)"] -->|HTTPS| Actix["Actix Web server"]
+  Actix --> Handlers --> Services --> Repositories --> DB[("PostgreSQL (Neon)")]
+  Services --> SMTP["Gmail SMTP"]
+  Services --> Cloudinary["Cloudinary (files)"]
+  Actix -->|static files| Browser
+```
+
+Backend layers follow Controller-Service-Repository:
+- **Handlers:** parse and validate the request DTO, call a service, return the response.
+- **Services:** business rules (enrollment flow, grade computation, payment posting, payroll computation). No HTTP code.
+- **Repositories:** SQL only.
+
+### Development mode
+
+For local testing, `npm run preview` builds the frontend in development mode and skips the login screen.
+- The app opens signed in as a seeded demo user. A role switcher in the top bar changes the view to any role (Student, Parent, Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin, Owner, Superadmin).
+- It works through a backend endpoint, `POST /api/dev/login-as`, that exists only when `APP_ENV=development`. In any other environment the endpoint returns `404`.
+- The production build (`npm run build`) does not contain the bypass code; it is removed at build time.
+
+### Repository layout
+
+```
+apps/
+  api/                    # Rust, Actix Web (Cargo.toml, .env.example)
+    migrations/
+    src/
+      handlers/  services/  repositories/  models/  dto/  middleware/
+  web/                    # SolidJS (package.json)
+    src/
+      pages/  components/  lib/
+infra/
+  docker/                 # Dockerfile, local compose.yml
+  render.yaml             # Render Blueprint
+docs/
+  Information-System-Template.md
+```
+
+---
+
+## Core data model
+
+```mermaid
+erDiagram
+  users ||--o{ user_roles : has
+  roles ||--o{ user_roles : assigned
+  roles ||--o{ role_permissions : grants
+  permissions ||--o{ role_permissions : included
+  users ||--o| students : profile
+  users ||--o| employees : profile
+  users ||--o| guardians : profile
+  students ||--o{ student_guardians : linked
+  guardians ||--o{ student_guardians : linked
+  school_years ||--o{ terms : divided
+  school_years ||--o{ sections : offers
+  grade_levels ||--o{ sections : groups
+  students ||--o{ enrollments : applies
+  sections ||--o{ enrollments : contains
+  enrollments ||--o{ enrollment_documents : requires
+  sections ||--o{ class_offerings : schedules
+  subjects ||--o{ class_offerings : taught
+  employees ||--o{ class_offerings : teaches
+  enrollments ||--o{ grades : earns
+  class_offerings ||--o{ grades : records
+  enrollments ||--o{ attendance : logs
+  class_offerings ||--o{ lms_posts : publishes
+  enrollments ||--|| statements_of_account : billed
+  statements_of_account ||--o{ payments : settles
+  students ||--o{ document_requests : requests
+  document_requests ||--o{ payments : settles
+  employees ||--o{ employee_attendance : logs
+  employees ||--o{ leave_requests : files
+  employees ||--o{ leave_credits : holds
+  payroll_runs ||--o{ payslips : contains
+  employees ||--o{ payslips : receives
+  users ||--o{ library_entries : uploads
+  users ||--o{ tickets : files
+  tickets ||--o{ ticket_comments : thread
+  evaluation_forms ||--o{ evaluation_responses : collects
+  users ||--o{ notifications : receives
+  users ||--o{ audit_logs : acts
+```
+
+`settings` (school name, logo, accent color, payment details, document submission mode, enrollment period, maintenance mode) and `files` (Cloudinary references for uploads) stand alone.
+
+---
+
+## Deployment
+
+- **App:** Render web service built from `infra/docker/Dockerfile`. Create it as a Blueprint with the Blueprint Path set to `infra/render.yaml`.
+- **Database:** Neon PostgreSQL (connection string with `sslmode=require`).
+- **Files:** Cloudinary.
+- **Email:** Gmail SMTP using an app password.
+- Migrations run on startup, and the first Superadmin is created from the `SEED_SUPERADMIN_*` variables if none exists.
+- Environment variables (see `apps/api/.env.example`):
+
+| Variable | Purpose |
+|----------|---------|
+| `DATABASE_URL` | Neon connection string |
+| `JWT_SECRET` | Signing key for session tokens |
+| `APP_ENV` | `development` or `production`. Development enables the auth bypass; Render uses `production`. |
+| `APP_URL` | Public URL, used in email links |
+| `SMTP_HOST`, `SMTP_PORT` | `smtp.gmail.com`, `587` |
+| `SMTP_USER`, `SMTP_PASS` | Gmail address and app password |
+| `SMTP_FROM` | Sender name and address on outgoing email |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Cloudinary credentials |
+| `SEED_SUPERADMIN_EMAIL`, `SEED_SUPERADMIN_PASSWORD` | First Superadmin account, created on startup |
+
+---
+
+## Build plan
+
+| Phase | Scope |
+|-------|-------|
+| 1. Foundation | Repository setup, Actix and SolidJS skeleton, auth, roles and permissions, Superadmin user management, maintenance mode, branding settings, notifications, mobile-first app shell, landing page, development mode, Render deploy |
+| 2. School setup | School years, grade levels, sections and capacity, subjects, schedules with conflict checks, teaching loads, fee schedules |
+| 3. Enrollment | Application and consent, document submission modes, Registrar review, slots, enrollment period and auto-drop, guardian account emails |
+| 4. Billing | Payment schedule and due dates, downpayment rule, statement of account, QR / bank / onsite payments, receipt verification, official receipts |
+| 5. Academics | Grade encoding with DepEd computation, grade locking and release, student attendance with CSV import, SF9 report card |
+| 6. Registrar services | Document requests from the portal and the public graduate form, fees, release tracking |
+| 7. HR and payroll | Employee records, biometric CSV import with column mapping, leave management, payroll runs, payslips, remittance exports |
+| 8. LMS, e-library, evaluation | Class announcements and materials, research repository with faculty submissions and Admin approval, faculty evaluation |
+| 9. Ticketing | Maintenance and IT tickets, queues, comments |
+| 10. Reports | CSV export on all tables, PDF documents, Owner dashboard |
+| 11. Hardening | Audit log review, demo seed and reset, testing, documentation |

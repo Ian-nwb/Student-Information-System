@@ -1,0 +1,45 @@
+import { A, useNavigate } from '@solidjs/router'
+import { createSignal } from 'solid-js'
+import School from '../components/School'
+import { Field, Message } from '../components/ui'
+import { api } from '../lib/api'
+import { loadMe } from '../lib/session'
+
+export default function Login() {
+  const navigate = useNavigate()
+  const [error, setError] = createSignal('')
+  const [busy, setBusy] = createSignal(false)
+
+  async function submit(e) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await api('/auth/login', { method: 'POST', body: Object.fromEntries(new FormData(e.currentTarget)) })
+      await loadMe()
+      navigate('/', { replace: true })
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main class="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-4 p-4">
+      <School />
+      <form class="panel space-y-4 p-4" onSubmit={submit}>
+        <h1 class="text-lg font-semibold">Sign in</h1>
+        <Message tone="danger">{error()}</Message>
+        <Field label="Email">
+          <input class="input" name="email" type="email" autocomplete="username" required />
+        </Field>
+        <Field label="Password" hint="Forgot it? Ask the school to reset your password.">
+          <input class="input" name="password" type="password" autocomplete="current-password" required />
+        </Field>
+        <button class="btn btn-primary w-full" disabled={busy()}>{busy() ? 'Signing in' : 'Sign in'}</button>
+      </form>
+      <A href="/" class="text-sm text-muted underline">Back</A>
+    </main>
+  )
+}

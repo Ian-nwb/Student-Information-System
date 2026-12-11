@@ -1,0 +1,8 @@
+*
+!apps/api
+!apps/web
+**/node_modules
+**/dist
+**/dist-preview
+**/target
+**/.env
