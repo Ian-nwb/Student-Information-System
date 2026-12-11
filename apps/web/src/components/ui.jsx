@@ -42,8 +42,8 @@ export function PageHeader(props) {
 export function Badge(props) {
   return (
     <span
-      class="inline-block rounded-md border border-line px-2 py-0.5 text-xs font-medium"
-      classList={{ 'text-ok': props.tone === 'ok', 'text-danger': props.tone === 'danger', 'text-muted': !props.tone }}
+      class="inline-block rounded-md border border-line px-2 py-0.5 text-xs font-medium whitespace-nowrap"
+      classList={{ 'text-ok': props.tone === 'ok', 'text-danger': props.tone === 'danger', 'text-warn': props.tone === 'warn', 'text-muted': !props.tone }}
     >
       {props.children}
     </span>

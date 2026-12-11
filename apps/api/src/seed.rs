@@ -10,7 +10,7 @@ use crate::{
     error::{AppError, Result},
     models::User,
     repositories::users,
-    services::{auth, billing, enrollment, setup},
+    services::{academics, auth, billing, enrollment, setup},
 };
 
 const PROOF: &[u8] = include_bytes!("../seed/proof-of-payment.png");
@@ -289,6 +289,9 @@ enum Plan {
     Withdrew,
 }
 
+/// Offering, section, semester, teacher and grading group of a class.
+type ClassRow = (i64, i64, Option<i16>, Option<i64>, String);
+
 /// Grade level, strand, name, capacity and adviser of a section.
 type SectionRow = (i32, Option<String>, String, i32, Option<i64>);
 
@@ -299,7 +302,7 @@ struct Student {
     guardian_email: String,
 }
 
-pub async fn run(app: &App) -> Result<()> {
+pub async fn run(app: &App, password: String) -> Result<()> {
     let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM students")
         .fetch_one(&app.db)
         .await?;
@@ -308,7 +311,6 @@ pub async fn run(app: &App) -> Result<()> {
             "This database already has students. Seed only a new, empty database.",
         ));
     }
-    let password = std::env::var("SEED_PASSWORD").unwrap_or_default();
     if !(10..=72).contains(&password.len()) {
         return Err(bad(
             "Set SEED_PASSWORD (10 to 72 characters): every seeded account signs in with it",
@@ -562,6 +564,7 @@ pub async fn run(app: &App) -> Result<()> {
                     grade_level_id: grade,
                     code: code.clone(),
                     name: name.into(),
+                    grading_group: grading_group(grade, &code).into(),
                 },
             )
             .await?;
@@ -1164,6 +1167,8 @@ pub async fn run(app: &App) -> Result<()> {
         }
     }
 
+    grades_and_attendance(app, sy, y, today, registrar.id).await?;
+
     // Every family account signs in with the seed password too.
     sqlx::query("UPDATE users SET password_hash = $1 WHERE password_hash IS NULL AND NOT is_demo")
         .bind(&hash)
@@ -1288,4 +1293,168 @@ async fn apply_child(
             .fetch_all(&app.db)
             .await?;
     Ok((id, applied.upload_token, kinds))
+}
+
+/// The DepEd subject group, which sets the grade component weights.
+fn grading_group(grade: i32, code: &str) -> &'static str {
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|p| code.starts_with(p));
+    match grade {
+        11 | 12 if starts(&["PR1", "PR2", "III"]) => "shs_research",
+        11 | 12
+            if starts(&[
+                "PRECAL", "BASCAL", "GENBIO", "GENPHY", "BUSMATH", "FABM", "BUSFIN", "APPECO",
+                "EAPP", "ENTREP", "EMPTECH",
+            ]) =>
+        {
+            "shs_applied"
+        }
+        11 | 12 => "shs_core",
+        1..=10 if starts(&["MATH", "SCI"]) => "math_science",
+        1..=10 if starts(&["MAPEH", "EPP", "TLE"]) => "mapeh_tle",
+        _ => "languages",
+    }
+}
+
+/// A number from 0 to 999 that is the same for the same inputs.
+fn hash(parts: &[i64]) -> i64 {
+    let h = parts.iter().fold(1_469_598_103_934_665_603_u64, |h, p| {
+        (h ^ *p as u64).wrapping_mul(1_099_511_628_211)
+    });
+    (h % 1000) as i64
+}
+
+/// Released grades for the quarters that have ended, class records in progress
+/// for the current one, and daily attendance since the first day of classes.
+async fn grades_and_attendance(
+    app: &App,
+    sy: i64,
+    y: i32,
+    today: NaiveDate,
+    registrar: i64,
+) -> Result<()> {
+    log::info!("seeding grades and attendance");
+    let quarter_ends = [
+        date(y, 8, 22),
+        date(y, 10, 31),
+        date(y + 1, 1, 23),
+        date(y + 1, 3, 31),
+    ];
+    let classes: Vec<ClassRow> = sqlx::query_as(
+        "SELECT o.id, o.section_id, o.semester, o.teacher_id, sub.grading_group FROM class_offerings o \
+         JOIN sections sec ON sec.id = o.section_id JOIN subjects sub ON sub.id = o.subject_id \
+         WHERE sec.school_year_id = $1 AND sec.grade_level_id > 0 ORDER BY o.id",
+    )
+    .bind(sy)
+    .fetch_all(&app.db)
+    .await?;
+    for (offering, section, semester, teacher, group) in classes {
+        let students: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM enrollments WHERE section_id = $1 AND status = 'enrolled'",
+        )
+        .bind(section)
+        .fetch_all(&app.db)
+        .await?;
+        let weights = academics::weights(&group).expect("seeded groups are valid");
+        for quarter in academics::quarters(semester) {
+            let ends = quarter_ends[(quarter - 1) as usize];
+            let started = quarter == 1 || quarter_ends[(quarter - 2) as usize] < today;
+            // Past quarters are released; in the current one some teachers are still entering scores.
+            let (status, complete) = if ends < today {
+                ("released", true)
+            } else if started && offering % 5 == 0 {
+                ("submitted", true)
+            } else if started && offering % 2 == 0 {
+                ("draft", false)
+            } else {
+                continue;
+            };
+            let max = [
+                40 + 10 * (hash(&[offering, quarter.into()]) % 5) as i32,
+                100,
+                50,
+            ];
+            let stamp = |days: u64| at_noon(ends + Days::new(days));
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO grade_sheets (offering_id, quarter, ww_max, pt_max, qa_max, status, \
+                 submitted_at, submitted_by, locked_at, locked_by, released_at, released_by) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $10) RETURNING id",
+            )
+            .bind(offering)
+            .bind(quarter)
+            .bind(max[0])
+            .bind(max[1])
+            .bind(max[2])
+            .bind(status)
+            .bind((status != "draft").then(|| stamp(3).min(Utc::now())))
+            .bind((status != "draft").then_some(teacher).flatten())
+            .bind((status == "released").then(|| stamp(6)))
+            .bind((status == "released").then_some(registrar))
+            .bind((status == "released").then(|| stamp(9)))
+            .fetch_one(&app.db)
+            .await?;
+            for &student in &students {
+                // Each learner has a steady level, give or take a few points per component.
+                let level = 62 + hash(&[student]) % 37;
+                let score = |i: usize| {
+                    let pct = (level + hash(&[student, offering, quarter.into(), i as i64]) % 17
+                        - 8)
+                    .clamp(40, 100);
+                    (i64::from(max[i]) * pct + 50) / 100
+                };
+                let scores = [score(0), score(1), score(2)];
+                let (scores, computed) = if complete {
+                    let ig = academics::initial_grade(scores, max.map(i64::from), weights);
+                    (
+                        scores.map(Some),
+                        Some((ig as i32, academics::transmute(ig))),
+                    )
+                } else {
+                    ([Some(scores[0]), Some(scores[1]), None], None)
+                };
+                sqlx::query(
+                    "INSERT INTO grade_entries (sheet_id, enrollment_id, ww, pt, qa, initial_grade, grade) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                )
+                .bind(id)
+                .bind(student)
+                .bind(scores[0].map(|s| s as i32))
+                .bind(scores[1].map(|s| s as i32))
+                .bind(scores[2].map(|s| s as i32))
+                .bind(computed.map(|c| c.0))
+                .bind(computed.map(|c| c.1))
+                .execute(&app.db)
+                .await?;
+            }
+        }
+    }
+
+    // Weekdays from the first day of classes, less the holidays without classes.
+    let holidays = [
+        date(y, 8, 21),
+        date(y, 8, 31),
+        date(y, 11, 1),
+        date(y, 11, 2),
+        date(y, 11, 30),
+        date(y, 12, 8),
+    ];
+    sqlx::query(
+        "INSERT INTO student_attendance (enrollment_id, day, status, recorded_by, recorded_at) \
+         SELECT e.id, d.day, CASE WHEN r < 940 THEN 'present' WHEN r < 970 THEN 'late' \
+         WHEN r < 990 THEN 'absent' ELSE 'excused' END, sec.adviser_id, d.day + time '07:45' - interval '8 hours' \
+         FROM enrollments e JOIN sections sec ON sec.id = e.section_id JOIN school_years y ON y.id = sec.school_year_id \
+         CROSS JOIN LATERAL (SELECT g::date AS day FROM generate_series(y.starts_on, least($2, y.ends_on), interval '1 day') g) d \
+         CROSS JOIN LATERAL (SELECT abs(hashtext(e.id::text || d.day::text)) % 1000 AS r) x \
+         WHERE sec.school_year_id = $1 AND e.status = 'enrolled' \
+         AND extract(isodow FROM d.day) < 6 AND NOT d.day = ANY($3)",
+    )
+    .bind(sy)
+    .bind(today)
+    .bind(&holidays[..])
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+fn at_noon(day: NaiveDate) -> DateTime<Utc> {
+    Utc.from_utc_datetime(&day.and_hms_opt(4, 0, 0).unwrap())
 }

@@ -60,6 +60,7 @@ pub struct Notification {
     pub created_at: DateTime<Utc>,
 }
 
+pub mod academics;
 pub mod billing;
 pub mod enrollment;
 pub mod setup;

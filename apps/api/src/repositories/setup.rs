@@ -79,7 +79,7 @@ pub async fn grade_levels(db: &PgPool) -> sqlx::Result<Vec<GradeLevel>> {
 
 pub async fn subjects(db: &PgPool, grade_level_id: Option<i32>) -> sqlx::Result<Vec<Subject>> {
     sqlx::query_as(
-        "SELECT id, grade_level_id, code, name FROM subjects WHERE $1::int IS NULL OR grade_level_id = $1 \
+        "SELECT id, grade_level_id, code, name, grading_group FROM subjects WHERE $1::int IS NULL OR grade_level_id = $1 \
          ORDER BY grade_level_id, code",
     )
     .bind(grade_level_id)
@@ -88,30 +88,34 @@ pub async fn subjects(db: &PgPool, grade_level_id: Option<i32>) -> sqlx::Result<
 }
 
 pub async fn subject(db: &PgPool, id: i64) -> sqlx::Result<Option<Subject>> {
-    sqlx::query_as("SELECT id, grade_level_id, code, name FROM subjects WHERE id = $1")
-        .bind(id)
-        .fetch_optional(db)
-        .await
+    sqlx::query_as(
+        "SELECT id, grade_level_id, code, name, grading_group FROM subjects WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
 }
 
 pub async fn insert_subject(db: &PgPool, s: &dto::Subject) -> sqlx::Result<i64> {
     sqlx::query_scalar(
-        "INSERT INTO subjects (grade_level_id, code, name) VALUES ($1, $2, $3) RETURNING id",
+        "INSERT INTO subjects (grade_level_id, code, name, grading_group) VALUES ($1, $2, $3, $4) RETURNING id",
     )
     .bind(s.grade_level_id)
     .bind(s.code.trim().to_uppercase())
     .bind(s.name.trim())
+    .bind(&s.grading_group)
     .fetch_one(db)
     .await
 }
 
 pub async fn update_subject(db: &PgPool, id: i64, s: &dto::Subject) -> sqlx::Result<u64> {
     let done =
-        sqlx::query("UPDATE subjects SET grade_level_id = $2, code = $3, name = $4 WHERE id = $1")
+        sqlx::query("UPDATE subjects SET grade_level_id = $2, code = $3, name = $4, grading_group = $5 WHERE id = $1")
             .bind(id)
             .bind(s.grade_level_id)
             .bind(s.code.trim().to_uppercase())
             .bind(s.name.trim())
+            .bind(&s.grading_group)
             .execute(db)
             .await?;
     Ok(done.rows_affected())

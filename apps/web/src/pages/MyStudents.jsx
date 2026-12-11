@@ -63,6 +63,9 @@ export default function MyStudents() {
                           </span>
                           <Badge tone={statusTone(e.status)}>{STATUSES[e.status]}</Badge>
                         </div>
+                        <Show when={['enrolled', 'withdrawn'].includes(e.status) && e.section}>
+                          <A href={`/report-cards/${e.id}`} class="btn mt-2">Report card</A>
+                        </Show>
                         <Show when={e.status === 'registered'}>
                           <p class="mt-2 text-muted">The slot is reserved. Pay the downpayment before the enrollment period closes to complete enrollment.</p>
                         </Show>

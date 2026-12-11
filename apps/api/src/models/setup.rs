@@ -24,6 +24,7 @@ pub struct Subject {
     pub grade_level_id: i32,
     pub code: String,
     pub name: String,
+    pub grading_group: String,
 }
 
 #[derive(sqlx::FromRow, Serialize)]

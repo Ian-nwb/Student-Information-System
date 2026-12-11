@@ -1,3 +1,4 @@
+pub mod academics;
 pub mod auth;
 pub mod billing;
 pub mod email;

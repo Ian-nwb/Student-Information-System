@@ -1960,3 +1960,285 @@ async fn billing_flow(db: PgPool) {
     );
     assert_eq!(read["refund_charge_week1_pct"], 15);
 }
+
+#[sqlx::test]
+async fn academics_flow(db: PgPool) {
+    // Development mode keeps uploaded files in the database instead of Cloudinary.
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let teacher = sign_in!(srv, "jose.morales@example.com", PASSWORD);
+    let other = sign_in!(srv, "ana.javier@example.com", PASSWORD);
+    let registrar = sign_in!(srv, "liza.mendoza@example.com", PASSWORD);
+    let cashier = sign_in!(srv, "jocelyn.ramos@example.com", PASSWORD);
+
+    // The teacher's classes: Filipino in four Junior High sections, adviser of Grade 7 Rizal.
+    let (status, mine, _) = call!(srv, GET, "/api/my/classes", teacher, None::<Value>);
+    assert_eq!(status, 200);
+    let fil7 = mine["classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["subject_code"] == "FIL7")
+        .unwrap();
+    let offering = fil7["offering_id"].as_i64().unwrap();
+    let section = fil7["section_id"].as_i64().unwrap();
+    assert_eq!(mine["advisory"][0]["section_id"], section);
+    assert_eq!(fil7["sheets"][0], json!([1, "released"]));
+
+    // Quarter 4 has not been started. Only the subject teacher enters grades.
+    let path = format!("/api/grade-sheets/{offering}/4");
+    let (_, view, _) = call!(srv, GET, &path, teacher, None::<Value>);
+    assert_eq!(
+        (view["can_edit"].as_bool(), view["weights"].clone()),
+        (Some(true), json!([30, 50, 20]))
+    );
+    let rows: Vec<i64> = view["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["enrollment_id"].as_i64().unwrap())
+        .collect();
+    assert!(rows.len() >= 5);
+    assert_eq!(call!(srv, GET, &path, other, None::<Value>).0, 404);
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            &format!("/api/grade-sheets/{offering}/5"),
+            teacher,
+            None::<Value>
+        )
+        .0,
+        400
+    );
+    let sheet = |scores: &dyn Fn(usize) -> Value| {
+        Some(json!({
+            "ww_max": 20, "pt_max": 50, "qa_max": 50,
+            "entries": rows.iter().enumerate().map(|(i, id)| {
+                let mut e = scores(i);
+                e["enrollment_id"] = json!(id);
+                e
+            }).collect::<Vec<_>>()
+        }))
+    };
+    assert_eq!(call!(srv, PUT, &path, other, sheet(&|_| json!({}))).0, 404);
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &path,
+            teacher,
+            sheet(&|_| json!({ "ww": 21, "pt": 1, "qa": 1 }))
+        )
+        .0,
+        400
+    );
+    // Only the first learner has all three scores so far.
+    let partial = |i: usize| {
+        if i == 0 {
+            json!({ "ww": 18, "pt": 40, "qa": 40 })
+        } else {
+            json!({ "ww": 10 })
+        }
+    };
+    let (status, view, _) = call!(srv, PUT, &path, teacher, sheet(&partial));
+    assert_eq!(status, 200, "{view}");
+    let ungraded = view["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["grade"].is_null())
+        .count();
+    assert_eq!(ungraded, rows.len() - 1);
+    let first = view["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["enrollment_id"] == rows[0])
+        .unwrap();
+    assert_eq!(
+        (first["initial_grade"].as_i64(), first["grade"].as_i64()),
+        (Some(8300), Some(89))
+    );
+    let submit = format!("{path}/submit");
+    let (status, body, _) = call!(srv, POST, &submit, teacher, None::<Value>);
+    assert!(
+        status == 400 && body["error"].as_str().unwrap().contains("still"),
+        "{body}"
+    );
+    call!(
+        srv,
+        PUT,
+        &path,
+        teacher,
+        sheet(&|i| json!({ "ww": 18, "pt": 40, "qa": if i == 0 { 40 } else { 10 } }))
+    );
+    assert_eq!(call!(srv, POST, &submit, other, None::<Value>).0, 404);
+    assert_eq!(call!(srv, POST, &submit, teacher, None::<Value>).0, 204);
+    assert_eq!(
+        call!(srv, PUT, &path, teacher, sheet(&partial)).0,
+        400,
+        "submitted records are read-only"
+    );
+
+    // The family sees nothing until the Registrar locks and releases the quarter.
+    let learner = rows[0];
+    let guardian: String =
+        sqlx::query_scalar("SELECT guardian_email FROM enrollments WHERE id = $1")
+            .bind(learner)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let parent = sign_in!(srv, guardian.as_str(), PASSWORD);
+    let card = format!("/api/report-cards/{learner}");
+    let fil = |card: &Value| {
+        card["subjects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["subject_code"] == "FIL7")
+            .unwrap()
+            .clone()
+    };
+    let (status, rc, _) = call!(srv, GET, &card, parent, None::<Value>);
+    assert_eq!(status, 200, "{rc}");
+    assert_eq!(
+        (
+            fil(&rc)["quarters"][0].as_i64().is_some(),
+            fil(&rc)["quarters"][3].is_null()
+        ),
+        (true, true)
+    );
+    assert_eq!(call!(srv, GET, &card, other, None::<Value>).0, 404);
+    assert_eq!(
+        call!(srv, GET, &card, teacher, None::<Value>).0,
+        200,
+        "the adviser sees the report card"
+    );
+
+    assert_eq!(
+        call!(srv, POST, &format!("{path}/lock"), teacher, None::<Value>).0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            "/api/grades/sheets?school_year_id=1&quarter=4",
+            cashier,
+            None::<Value>
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(srv, POST, &format!("{path}/lock"), registrar, None::<Value>).0,
+        204
+    );
+    let back = Some(json!({ "reason": "Check the Performance Task totals of row 3." }));
+    assert_eq!(
+        call!(srv, POST, &format!("{path}/return"), registrar, back).0,
+        204
+    );
+    let (_, view, _) = call!(srv, GET, &path, teacher, None::<Value>);
+    assert_eq!(
+        (view["sheet"]["status"].as_str(), view["can_edit"].as_bool()),
+        (Some("draft"), Some(true))
+    );
+    assert_eq!(call!(srv, POST, &submit, teacher, None::<Value>).0, 204);
+    assert_eq!(
+        call!(srv, POST, &format!("{path}/lock"), registrar, None::<Value>).0,
+        204
+    );
+    let sy: i64 = sqlx::query_scalar("SELECT id FROM school_years WHERE is_current")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let release = Some(json!({ "school_year_id": sy, "quarter": 4 }));
+    let (status, body, _) = call!(srv, POST, "/api/grades/release", registrar, release.clone());
+    assert_eq!((status, body["released"].as_i64()), (200, Some(1)));
+    assert_eq!(
+        call!(srv, POST, "/api/grades/release", registrar, release).0,
+        400,
+        "nothing left to release"
+    );
+    let (_, rc, _) = call!(srv, GET, &card, parent, None::<Value>);
+    assert_eq!(fil(&rc)["quarters"][3], 89);
+    let (_, sheets, _) = call!(
+        srv,
+        GET,
+        &format!("/api/grades/sheets?school_year_id={sy}&quarter=4&status=released"),
+        registrar,
+        None::<Value>
+    );
+    assert_eq!(sheets.as_array().unwrap().len(), 1);
+
+    // Attendance: the adviser marks a day and imports a file; others cannot.
+    let today = services::billing::today();
+    let day = format!("/api/sections/{section}/attendance?day={today}");
+    let (_, att, _) = call!(srv, GET, &day, teacher, None::<Value>);
+    assert_eq!(att["can_edit"], true);
+    assert_eq!(call!(srv, GET, &day, other, None::<Value>).0, 404);
+    let (_, att, _) = call!(srv, GET, &day, registrar, None::<Value>);
+    assert_eq!(
+        att["can_edit"], false,
+        "the Registrar only views attendance"
+    );
+    let save = |on: chrono::NaiveDate| {
+        Some(json!({ "day": on, "entries": [{ "enrollment_id": learner, "status": "absent" }] }))
+    };
+    let put = format!("/api/sections/{section}/attendance");
+    assert_eq!(
+        call!(srv, PUT, &put, teacher, save(today + chrono::Days::new(1))).0,
+        400,
+        "future date"
+    );
+    assert_eq!(call!(srv, PUT, &put, registrar, save(today)).0, 403);
+    assert_eq!(call!(srv, PUT, &put, teacher, save(today)).0, 204);
+    let number: String = sqlx::query_scalar(
+        "SELECT s.student_number FROM students s JOIN enrollments e ON e.student_id = s.id WHERE e.id = $1",
+    )
+    .bind(learner)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let import = Some(json!({
+        "mapping": { "student": "ID", "date": "Date", "status": "Remarks" },
+        "rows": [
+            { "line": 2, "student": number, "date": today.format("%m/%d/%Y").to_string(), "status": "L" },
+            { "line": 3, "student": "2099-99999", "date": today.to_string(), "status": "P" },
+            { "line": 4, "student": number, "date": today.to_string(), "status": "maybe" },
+        ]
+    }));
+    let (status, result, _) = call!(srv, POST, &format!("{put}/import"), teacher, import);
+    assert_eq!(
+        (status, result["imported"].as_i64()),
+        (200, Some(1)),
+        "{result}"
+    );
+    let lines: Vec<i64> = result["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["line"].as_i64().unwrap())
+        .collect();
+    assert_eq!(lines, [3, 4]);
+    let (_, mapping, _) = call!(srv, GET, "/api/attendance/mapping", teacher, None::<Value>);
+    assert_eq!(mapping["mapping"]["status"], "Remarks");
+    let (_, att, _) = call!(srv, GET, &day, teacher, None::<Value>);
+    let mine = att["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["enrollment_id"] == learner)
+        .unwrap()
+        .clone();
+    assert_eq!(mine["status"], "late");
+    let (_, rc, _) = call!(srv, GET, &card, parent, None::<Value>);
+    let month = rc["attendance"].as_array().unwrap().last().unwrap().clone();
+    assert!(
+        month["school_days"].as_i64().unwrap() >= month["present"].as_i64().unwrap()
+            && month["late"].as_i64().unwrap() >= 1
+    );
+}

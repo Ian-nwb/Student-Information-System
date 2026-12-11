@@ -1,0 +1,381 @@
+use chrono::NaiveDate;
+use sqlx::{PgConnection, PgPool};
+
+use crate::models::academics::*;
+
+const NAME: &str = "s.last_name || ', ' || s.first_name || CASE WHEN s.middle_name = '' THEN '' ELSE ' ' || s.middle_name END \
+     || CASE WHEN s.suffix = '' THEN '' ELSE ' ' || s.suffix END";
+
+const CLASS: &str = "SELECT o.id AS offering_id, sec.school_year_id, y.name AS school_year, sec.id AS section_id, \
+     sec.name AS section, sec.grade_level_id, g.name AS grade_level, sub.code AS subject_code, sub.name AS subject_name, \
+     sub.grading_group, o.semester, o.teacher_id, t.full_name AS teacher, sec.adviser_id \
+     FROM class_offerings o JOIN sections sec ON sec.id = o.section_id JOIN school_years y ON y.id = sec.school_year_id \
+     JOIN grade_levels g ON g.id = sec.grade_level_id JOIN subjects sub ON sub.id = o.subject_id \
+     LEFT JOIN users t ON t.id = o.teacher_id";
+
+pub async fn class(db: &PgPool, offering_id: i64) -> sqlx::Result<Option<Class>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{CLASS} WHERE o.id = $1")))
+        .bind(offering_id)
+        .fetch_optional(db)
+        .await
+}
+
+const SHEET: &str = "SELECT id, ww_max, pt_max, qa_max, status, returned_reason, submitted_at, locked_at, released_at \
+     FROM grade_sheets";
+
+pub async fn sheet(db: &PgPool, offering_id: i64, quarter: i16) -> sqlx::Result<Option<Sheet>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SHEET} WHERE offering_id = $1 AND quarter = $2"
+    )))
+    .bind(offering_id)
+    .bind(quarter)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn lock_sheet(
+    tx: &mut PgConnection,
+    offering_id: i64,
+    quarter: i16,
+) -> sqlx::Result<Option<Sheet>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SHEET} WHERE offering_id = $1 AND quarter = $2 FOR UPDATE"
+    )))
+    .bind(offering_id)
+    .bind(quarter)
+    .fetch_optional(tx)
+    .await
+}
+
+/// Enrolled learners of the class's section, with their entries for the sheet.
+pub async fn sheet_rows(
+    db: &PgPool,
+    section_id: i64,
+    sheet_id: Option<i64>,
+) -> sqlx::Result<Vec<SheetRow>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT e.id AS enrollment_id, s.student_number, {NAME} AS name, s.sex, ge.ww, ge.pt, ge.qa, \
+         ge.initial_grade, ge.grade FROM enrollments e JOIN students s ON s.id = e.student_id \
+         LEFT JOIN grade_entries ge ON ge.enrollment_id = e.id AND ge.sheet_id = $2 \
+         WHERE e.section_id = $1 AND e.status = 'enrolled' ORDER BY s.sex DESC, s.last_name, s.first_name"
+    )))
+    .bind(section_id)
+    .bind(sheet_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Enrollments enrolled in the section, to check submitted ids against.
+pub async fn enrolled_ids(db: &PgPool, section_id: i64) -> sqlx::Result<Vec<i64>> {
+    sqlx::query_scalar("SELECT id FROM enrollments WHERE section_id = $1 AND status = 'enrolled'")
+        .bind(section_id)
+        .fetch_all(db)
+        .await
+}
+
+pub async fn upsert_sheet(
+    tx: &mut PgConnection,
+    offering_id: i64,
+    quarter: i16,
+    max: [i32; 3],
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO grade_sheets (offering_id, quarter, ww_max, pt_max, qa_max) VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (offering_id, quarter) DO UPDATE SET ww_max = $3, pt_max = $4, qa_max = $5 RETURNING id",
+    )
+    .bind(offering_id)
+    .bind(quarter)
+    .bind(max[0])
+    .bind(max[1])
+    .bind(max[2])
+    .fetch_one(tx)
+    .await
+}
+
+pub async fn upsert_entry(
+    tx: &mut PgConnection,
+    sheet_id: i64,
+    enrollment_id: i64,
+    scores: [Option<i32>; 3],
+    computed: Option<(i32, i16)>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO grade_entries (sheet_id, enrollment_id, ww, pt, qa, initial_grade, grade) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (sheet_id, enrollment_id) \
+         DO UPDATE SET ww = $3, pt = $4, qa = $5, initial_grade = $6, grade = $7",
+    )
+    .bind(sheet_id)
+    .bind(enrollment_id)
+    .bind(scores[0])
+    .bind(scores[1])
+    .bind(scores[2])
+    .bind(computed.map(|c| c.0))
+    .bind(computed.map(|c| c.1))
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Moves a sheet between statuses, stamping who did it. Returns false if it
+/// was not in one of the `from` statuses.
+pub async fn set_status(
+    db: &PgPool,
+    sheet_id: i64,
+    from: &[&str],
+    to: &str,
+    by: i64,
+    reason: &str,
+) -> sqlx::Result<bool> {
+    // Every statement uses all five parameters, so Postgres can type them.
+    let stamp = match to {
+        "submitted" => "submitted_at = now(), submitted_by = $3, returned_reason = $5",
+        "locked" => "locked_at = now(), locked_by = $3, returned_reason = $5",
+        _ => {
+            "returned_reason = $5, locked_at = NULL, locked_by = NULL, released_at = NULL, released_by = NULL"
+        }
+    };
+    let done = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE grade_sheets SET status = $2, {stamp} WHERE id = $1 AND status = ANY($4) AND $3::bigint IS NOT NULL"
+    )))
+    .bind(sheet_id)
+    .bind(to)
+    .bind(by)
+    .bind(from)
+    .bind(reason)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Every graded class of the school year for the quarter, with its sheet if started.
+pub async fn sheets(
+    db: &PgPool,
+    school_year_id: i64,
+    quarter: i16,
+    status: &str,
+) -> sqlx::Result<Vec<SheetSummary>> {
+    sqlx::query_as(
+        "SELECT o.id AS offering_id, sec.name AS section, g.name AS grade_level, sub.code AS subject_code, \
+         sub.name AS subject_name, t.full_name AS teacher, o.semester, gs.status, gs.submitted_at, \
+         (SELECT count(*) FROM enrollments e WHERE e.section_id = sec.id AND e.status = 'enrolled') AS students, \
+         (SELECT count(*) FROM grade_entries ge JOIN enrollments e ON e.id = ge.enrollment_id \
+          WHERE ge.sheet_id = gs.id AND ge.grade IS NOT NULL AND e.status = 'enrolled') AS graded \
+         FROM class_offerings o JOIN sections sec ON sec.id = o.section_id JOIN grade_levels g ON g.id = sec.grade_level_id \
+         JOIN subjects sub ON sub.id = o.subject_id LEFT JOIN users t ON t.id = o.teacher_id \
+         LEFT JOIN grade_sheets gs ON gs.offering_id = o.id AND gs.quarter = $2 \
+         WHERE sec.school_year_id = $1 AND sec.grade_level_id > 0 \
+         AND (o.semester IS NULL OR o.semester = CASE WHEN $2 <= 2 THEN 1 ELSE 2 END) \
+         AND ($3 = '' OR coalesce(gs.status, 'not_started') = $3) \
+         ORDER BY sec.grade_level_id, sec.name, sub.code",
+    )
+    .bind(school_year_id)
+    .bind(quarter)
+    .bind(status)
+    .fetch_all(db)
+    .await
+}
+
+/// Releases every locked sheet of the quarter. Returns the enrollments whose grades changed.
+pub async fn release(
+    db: &PgPool,
+    school_year_id: i64,
+    quarter: i16,
+    by: i64,
+) -> sqlx::Result<(u64, Vec<i64>)> {
+    let mut tx = db.begin().await?;
+    let sheets: Vec<i64> = sqlx::query_scalar(
+        "UPDATE grade_sheets gs SET status = 'released', released_at = now(), released_by = $3 \
+         FROM class_offerings o, sections sec WHERE o.id = gs.offering_id AND sec.id = o.section_id \
+         AND sec.school_year_id = $1 AND gs.quarter = $2 AND gs.status = 'locked' RETURNING gs.id",
+    )
+    .bind(school_year_id)
+    .bind(quarter)
+    .bind(by)
+    .fetch_all(&mut *tx)
+    .await?;
+    let enrollments = sqlx::query_scalar(
+        "SELECT DISTINCT ge.enrollment_id FROM grade_entries ge JOIN enrollments e ON e.id = ge.enrollment_id \
+         WHERE ge.sheet_id = ANY($1) AND e.status = 'enrolled'",
+    )
+    .bind(&sheets)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((sheets.len() as u64, enrollments))
+}
+
+// Faculty
+
+pub async fn my_classes(
+    db: &PgPool,
+    teacher_id: i64,
+    school_year_id: i64,
+) -> sqlx::Result<Vec<MyClassRow>> {
+    sqlx::query_as(
+        "SELECT o.id AS offering_id, sub.code AS subject_code, sub.name AS subject_name, sec.id AS section_id, \
+         sec.name AS section, sec.grade_level_id, g.name AS grade_level, o.semester, \
+         (SELECT count(*) FROM enrollments e WHERE e.section_id = sec.id AND e.status = 'enrolled') AS students, \
+         coalesce(array_agg(gs.status ORDER BY gs.quarter) FILTER (WHERE gs.id IS NOT NULL), '{}') AS statuses, \
+         coalesce(array_agg(gs.quarter ORDER BY gs.quarter) FILTER (WHERE gs.id IS NOT NULL), '{}') AS quarters \
+         FROM class_offerings o JOIN sections sec ON sec.id = o.section_id JOIN grade_levels g ON g.id = sec.grade_level_id \
+         JOIN subjects sub ON sub.id = o.subject_id LEFT JOIN grade_sheets gs ON gs.offering_id = o.id \
+         WHERE o.teacher_id = $1 AND sec.school_year_id = $2 \
+         GROUP BY o.id, sub.code, sub.name, sec.id, sec.name, sec.grade_level_id, g.name, o.semester \
+         ORDER BY o.semester NULLS FIRST, sec.grade_level_id, sec.name, sub.code",
+    )
+    .bind(teacher_id)
+    .bind(school_year_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn advisory(
+    db: &PgPool,
+    adviser_id: i64,
+    school_year_id: i64,
+) -> sqlx::Result<Vec<Advisory>> {
+    sqlx::query_as(
+        "SELECT sec.id AS section_id, sec.name AS section, g.name AS grade_level, \
+         (SELECT count(*) FROM enrollments e WHERE e.section_id = sec.id AND e.status = 'enrolled') AS students \
+         FROM sections sec JOIN grade_levels g ON g.id = sec.grade_level_id \
+         WHERE sec.adviser_id = $1 AND sec.school_year_id = $2 ORDER BY sec.grade_level_id, sec.name",
+    )
+    .bind(adviser_id)
+    .bind(school_year_id)
+    .fetch_all(db)
+    .await
+}
+
+// Attendance
+
+pub async fn section(db: &PgPool, id: i64) -> sqlx::Result<Option<SectionInfo>> {
+    sqlx::query_as(
+        "SELECT sec.id, sec.name, g.name AS grade_level, y.name AS school_year, y.starts_on, y.ends_on, \
+         sec.adviser_id, u.full_name AS adviser FROM sections sec JOIN grade_levels g ON g.id = sec.grade_level_id \
+         JOIN school_years y ON y.id = sec.school_year_id LEFT JOIN users u ON u.id = sec.adviser_id WHERE sec.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn attendance(
+    db: &PgPool,
+    section_id: i64,
+    day: NaiveDate,
+) -> sqlx::Result<Vec<AttendanceRow>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT e.id AS enrollment_id, s.student_number, s.lrn, {NAME} AS name, s.sex, a.status \
+         FROM enrollments e JOIN students s ON s.id = e.student_id \
+         LEFT JOIN student_attendance a ON a.enrollment_id = e.id AND a.day = $2 \
+         WHERE e.section_id = $1 AND e.status = 'enrolled' ORDER BY s.sex DESC, s.last_name, s.first_name"
+    )))
+    .bind(section_id)
+    .bind(day)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn mark(
+    tx: &mut PgConnection,
+    enrollment_id: i64,
+    day: NaiveDate,
+    status: &str,
+    by: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO student_attendance (enrollment_id, day, status, recorded_by) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (enrollment_id, day) DO UPDATE SET status = $3, recorded_by = $4, recorded_at = now()",
+    )
+    .bind(enrollment_id)
+    .bind(day)
+    .bind(status)
+    .bind(by)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+pub async fn mapping(db: &PgPool, source: &str) -> sqlx::Result<Option<serde_json::Value>> {
+    sqlx::query_scalar("SELECT mapping FROM csv_mappings WHERE source = $1")
+        .bind(source)
+        .fetch_optional(db)
+        .await
+}
+
+pub async fn save_mapping(
+    tx: &mut PgConnection,
+    source: &str,
+    mapping: &serde_json::Value,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO csv_mappings (source, mapping) VALUES ($1, $2) \
+         ON CONFLICT (source) DO UPDATE SET mapping = $2, updated_at = now()",
+    )
+    .bind(source)
+    .bind(mapping)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+// Report card
+
+pub async fn learner(db: &PgPool, enrollment_id: i64) -> sqlx::Result<Option<Learner>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT e.id AS enrollment_id, {NAME} AS name, s.lrn, s.student_number, s.sex, s.birthdate, \
+         e.grade_level_id, g.name AS grade_level, e.strand, sec.id AS section_id, sec.name AS section, \
+         sec.adviser_id, u.full_name AS adviser, y.name AS school_year, e.status \
+         FROM enrollments e JOIN students s ON s.id = e.student_id JOIN grade_levels g ON g.id = e.grade_level_id \
+         JOIN school_years y ON y.id = e.school_year_id LEFT JOIN sections sec ON sec.id = e.section_id \
+         LEFT JOIN users u ON u.id = sec.adviser_id WHERE e.id = $1"
+    )))
+    .bind(enrollment_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// The section's subjects with the learner's quarterly grades from sheets in `statuses`.
+pub async fn grades(
+    db: &PgPool,
+    enrollment_id: i64,
+    section_id: i64,
+    statuses: &[&str],
+) -> sqlx::Result<Vec<GradeRow>> {
+    sqlx::query_as(
+        "SELECT o.id AS offering_id, sub.code AS subject_code, sub.name AS subject_name, o.semester, \
+         gs.quarter, ge.grade FROM class_offerings o JOIN subjects sub ON sub.id = o.subject_id \
+         LEFT JOIN grade_sheets gs ON gs.offering_id = o.id AND gs.status = ANY($3) \
+         LEFT JOIN grade_entries ge ON ge.sheet_id = gs.id AND ge.enrollment_id = $1 \
+         WHERE o.section_id = $2 ORDER BY o.semester NULLS FIRST, o.id, gs.quarter",
+    )
+    .bind(enrollment_id)
+    .bind(section_id)
+    .bind(statuses)
+    .fetch_all(db)
+    .await
+}
+
+/// Per month: the section's school days (days attendance was taken) and the learner's record.
+/// Late counts as present; excused counts as absent, as on the SF9.
+pub async fn attendance_months(
+    db: &PgPool,
+    enrollment_id: i64,
+    section_id: i64,
+) -> sqlx::Result<Vec<AttendanceMonth>> {
+    sqlx::query_as(
+        "SELECT to_char(d.month, 'YYYY-MM') AS month, d.school_days, \
+         count(a.day) FILTER (WHERE a.status IN ('present', 'late')) AS present, \
+         count(a.day) FILTER (WHERE a.status IN ('absent', 'excused')) AS absent, \
+         count(a.day) FILTER (WHERE a.status = 'late') AS late \
+         FROM (SELECT date_trunc('month', a.day) AS month, count(DISTINCT a.day) AS school_days \
+               FROM student_attendance a JOIN enrollments e ON e.id = a.enrollment_id \
+               WHERE e.section_id = $2 GROUP BY 1) d \
+         LEFT JOIN student_attendance a ON a.enrollment_id = $1 AND date_trunc('month', a.day) = d.month \
+         GROUP BY d.month, d.school_days ORDER BY d.month",
+    )
+    .bind(enrollment_id)
+    .bind(section_id)
+    .fetch_all(db)
+    .await
+}

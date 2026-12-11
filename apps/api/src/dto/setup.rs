@@ -23,6 +23,10 @@ pub struct Subject {
     pub code: String,
     #[validate(length(min = 2, max = 120, message = "Enter the subject name"))]
     pub name: String,
+    /// Sets the DepEd component weights; see services::academics::weights.
+    /// Left out, it is the core group of the grade level.
+    #[serde(default)]
+    pub grading_group: String,
 }
 
 #[derive(Deserialize, Validate)]

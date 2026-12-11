@@ -81,7 +81,7 @@ async fn main() -> std::io::Result<()> {
     let host = if development { "127.0.0.1" } else { "0.0.0.0" };
     let app = App::new(db, config);
     if seeding {
-        return seed::run(&app)
+        return seed::run(&app, std::env::var("SEED_PASSWORD").unwrap_or_default())
             .await
             .map_err(|e| std::io::Error::other(format!("{e:?}")));
     }

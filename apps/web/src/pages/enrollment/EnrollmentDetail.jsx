@@ -186,6 +186,9 @@ export default function EnrollmentDetail() {
             <Show when={can('billing.view') && ['registered', 'enrolled', 'withdrawn'].includes(a().status)}>
               <A href={`/statements/${a().id}`} class="btn">Statement of account</A>
             </Show>
+            <Show when={can('grades.view') && ['enrolled', 'withdrawn'].includes(a().status) && a().section_id}>
+              <A href={`/report-cards/${a().id}`} class="btn">Report card</A>
+            </Show>
             <Show when={manage && ['registered', 'enrolled'].includes(a().status)}>
               <button class="btn btn-danger" onClick={() => setDrawer('withdraw')}>Withdraw</button>
             </Show>

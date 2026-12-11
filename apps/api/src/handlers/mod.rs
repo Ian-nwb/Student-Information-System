@@ -11,6 +11,7 @@ use crate::{
     middleware::COOKIE,
 };
 
+mod academics;
 mod auth;
 mod billing;
 mod enrollment;
@@ -73,6 +74,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
     setup::configure(cfg);
     enrollment::configure(cfg);
     billing::configure(cfg);
+    academics::configure(cfg);
     // The auth bypass does not exist at all outside development.
     if development {
         cfg.route("/dev/login-as", web::post().to(auth::login_as));

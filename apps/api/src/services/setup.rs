@@ -92,8 +92,23 @@ pub async fn save_subject(
     app: &App,
     actor: &User,
     id: Option<i64>,
-    s: dto::Subject,
+    mut s: dto::Subject,
 ) -> Result<i64> {
+    let senior = is_senior_high(s.grade_level_id);
+    if s.grading_group.is_empty() {
+        s.grading_group = if senior { "shs_core" } else { "languages" }.into();
+    }
+    match crate::services::academics::weights(&s.grading_group) {
+        None => return Err(bad("Choose the grading group")),
+        Some(_) if senior != s.grading_group.starts_with("shs_") => {
+            return Err(bad(if senior {
+                "Choose a Senior High grading group"
+            } else {
+                "Senior High grading groups are only for Grades 11 and 12"
+            }));
+        }
+        _ => {}
+    }
     let id = match id {
         Some(id) => {
             found(repo::update_subject(&app.db, id, &s).await?)?;

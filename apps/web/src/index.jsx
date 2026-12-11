@@ -14,6 +14,11 @@ import Landing from './pages/Landing'
 import Login from './pages/Login'
 import Maintenance from './pages/Maintenance'
 import SetPassword from './pages/SetPassword'
+import Attendance from './pages/academics/Attendance'
+import ClassRecord from './pages/academics/ClassRecord'
+import Grades from './pages/academics/Grades'
+import MyClasses from './pages/academics/MyClasses'
+import ReportCard from './pages/academics/ReportCard'
 
 // Staff screens load on demand to keep the phone bundle small.
 const AuditLog = lazy(() => import('./pages/AuditLog'))
@@ -103,6 +108,11 @@ function App() {
         <Route path="/audit-log" component={guard(AuditLog, 'audit.view')} />
         <Route path="/maintenance" component={guard(MaintenanceMode, 'maintenance.manage')} />
         <Route path="/my/schedule" component={guard(MySchedule)} />
+        <Route path="/my/classes" component={guard(MyClasses)} />
+        <Route path="/class-records/:offering/:quarter" component={guard(ClassRecord)} />
+        <Route path="/sections/:id/attendance" component={guard(Attendance)} />
+        <Route path="/grades" component={guard(Grades, 'grades.view')} />
+        <Route path="/report-cards/:id" component={guard(ReportCard)} />
         <Route path="/setup/school-years" component={guard(SchoolYears, 'setup.view')} />
         <Route path="/setup/sections" component={guard(Sections, 'setup.view')} />
         <Route path="/setup/sections/:id" component={guard(SectionSchedule, 'setup.view')} />
