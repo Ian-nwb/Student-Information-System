@@ -1,1 +1,1 @@
-# B2B-handler
+# SchooL Information System
