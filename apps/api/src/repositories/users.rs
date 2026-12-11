@@ -31,6 +31,15 @@ pub async fn by_email(db: &PgPool, email: &str) -> sqlx::Result<Option<User>> {
         .await
 }
 
+pub async fn by_student_number(db: &PgPool, number: &str) -> sqlx::Result<Option<User>> {
+    sqlx::query_as(select_user!(
+        "JOIN students s ON s.user_id = u.id WHERE s.student_number = $1"
+    ))
+    .bind(number)
+    .fetch_optional(db)
+    .await
+}
+
 pub async fn demo_by_role(db: &PgPool, role: &str) -> sqlx::Result<Option<User>> {
     sqlx::query_as(select_user!(
         "WHERE u.is_demo AND u.active AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r \
@@ -101,7 +110,7 @@ pub async fn superadmin_exists(db: &PgPool) -> sqlx::Result<bool> {
 
 pub async fn insert(
     tx: &mut PgConnection,
-    email: &str,
+    email: Option<&str>,
     full_name: &str,
     password_hash: Option<&str>,
     is_demo: bool,
@@ -115,6 +124,15 @@ pub async fn insert(
     .bind(is_demo)
     .fetch_one(tx)
     .await
+}
+
+pub async fn add_role(tx: &mut PgConnection, user_id: i64, key: &str) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE key = $2 ON CONFLICT DO NOTHING")
+        .bind(user_id)
+        .bind(key)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 /// Replaces the user's roles. Returns how many of the given keys exist.

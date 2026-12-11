@@ -53,7 +53,7 @@ export async function signOut() {
 }
 
 watchStatus((status, path) => {
-  if (status === 401 && path !== '/auth/login' && path !== '/auth/me') setMe(null)
+  if (status === 401 && !['/auth/login', '/auth/me'].includes(path) && !path.startsWith('/public/')) setMe(null)
   // Re-read settings so the maintenance page takes over.
   if (status === 503) loadSchool().catch(() => {})
 })

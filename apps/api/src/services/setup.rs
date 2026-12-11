@@ -11,6 +11,8 @@ use crate::{
     },
 };
 
+pub const STRANDS: [&str; 5] = ["STEM", "ABM", "HUMSS", "GAS", "TVL"];
+
 const DAYS: [&str; 6] = [
     "Monday",
     "Tuesday",
@@ -145,7 +147,6 @@ pub async fn delete(app: &App, actor: &User, table: Table, id: i64) -> Result<()
 // Sections
 
 async fn check_section(app: &App, grade_level_id: i32, d: &dto::SectionDetails) -> Result<()> {
-    const STRANDS: [&str; 5] = ["STEM", "ABM", "HUMSS", "GAS", "TVL"];
     match (&d.strand, is_senior_high(grade_level_id)) {
         (None, true) => return Err(bad("Choose a strand for a Senior High section")),
         (Some(_), false) => return Err(bad("Only Senior High sections have a strand")),

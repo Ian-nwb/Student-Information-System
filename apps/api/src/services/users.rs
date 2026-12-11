@@ -31,16 +31,11 @@ fn guard_superadmin(actor: &User, involves_superadmin: bool) -> Result<()> {
     Ok(())
 }
 
-async fn issue_link(
-    app: &App,
-    user_id: i64,
-    address: &str,
-    name: &str,
-    hash: Option<&str>,
-) -> Result<Invite> {
+/// A one-time set-password link. Clears the current password, which also signs the user out.
+pub async fn new_link(app: &App, user_id: i64) -> Result<String> {
     let token = hex::encode(rand::random::<[u8; 32]>());
     let mut tx = app.db.begin().await?;
-    users::set_password(&mut tx, user_id, hash).await?;
+    users::set_password(&mut tx, user_id, None).await?;
     users::replace_password_token(
         &mut tx,
         user_id,
@@ -49,13 +44,20 @@ async fn issue_link(
     )
     .await?;
     tx.commit().await?;
-
     // The token sits after '#', which browsers never send to servers or logs.
-    let link = format!("{}/set-password#{token}", app.config.app_url);
+    Ok(format!("{}/set-password#{token}", app.config.app_url))
+}
+
+/// Emails a set-password link, or returns it when there is no address or sending failed.
+async fn issue_link(app: &App, user_id: i64, address: Option<&str>, name: &str) -> Result<Invite> {
+    let link = new_link(app, user_id).await?;
     let body = format!(
         "Hello {name},\n\nUse this link to set your password. It works once and expires in {LINK_HOURS} hours.\n\n{link}\n"
     );
-    let email_sent = email::send(app, address, "Set your password", body).await;
+    let email_sent = match address {
+        Some(to) => email::send(app, to, "Set your password", body).await,
+        None => false,
+    };
     Ok(Invite {
         email_sent,
         link: (!email_sent).then_some(link),
@@ -68,7 +70,7 @@ pub async fn create(app: &App, actor: &User, input: NewUser) -> Result<Invite> {
     let name = input.full_name.trim();
 
     let mut tx = app.db.begin().await?;
-    let id = users::insert(&mut tx, &address, name, None, false).await?;
+    let id = users::insert(&mut tx, Some(&address), name, None, false).await?;
     if users::set_roles(&mut tx, id, &input.roles).await? != input.roles.len() as u64 {
         return Err(AppError::BadRequest("Unknown role".into()));
     }
@@ -81,7 +83,7 @@ pub async fn create(app: &App, actor: &User, input: NewUser) -> Result<Invite> {
         &format!("{address} [{}]", input.roles.join(", ")),
     )
     .await?;
-    issue_link(app, id, &address, name, None).await
+    issue_link(app, id, Some(&address), name).await
 }
 
 pub async fn update(app: &App, actor: &User, id: i64, input: UpdateUser) -> Result<()> {
@@ -119,7 +121,7 @@ pub async fn update(app: &App, actor: &User, id: i64, input: UpdateUser) -> Resu
         &app.db,
         actor.id,
         "user.update",
-        &format!("{} {status} [{}]", target.email, wanted.join(", ")),
+        &format!("{} {status} [{}]", target.full_name, wanted.join(", ")),
     )
     .await?;
     if roles_changed {
@@ -142,8 +144,8 @@ pub async fn reset_password(app: &App, actor: &User, id: i64) -> Result<Invite> 
             "Another administrator has to reset your password",
         ));
     }
-    audit::insert(&app.db, actor.id, "user.reset_password", &target.email).await?;
-    issue_link(app, id, &target.email, &target.full_name, None).await
+    audit::insert(&app.db, actor.id, "user.reset_password", &target.full_name).await?;
+    issue_link(app, id, target.email.as_deref(), &target.full_name).await
 }
 
 /// Creates the first Superadmin from the environment, and in development one
@@ -161,7 +163,7 @@ pub async fn bootstrap(app: &App) -> Result<()> {
         let mut tx = app.db.begin().await?;
         let id = users::insert(
             &mut tx,
-            &address.trim().to_lowercase(),
+            Some(&address.trim().to_lowercase()),
             "System Administrator",
             Some(&hash),
             false,
@@ -181,7 +183,7 @@ pub async fn bootstrap(app: &App) -> Result<()> {
                 let mut tx = app.db.begin().await?;
                 let id = users::insert(
                     &mut tx,
-                    &address,
+                    Some(&address),
                     &format!("Demo {}", role.name),
                     None,
                     true,

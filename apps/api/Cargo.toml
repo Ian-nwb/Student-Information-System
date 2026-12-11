@@ -17,7 +17,7 @@ jsonwebtoken = { version = "12", default-features = false, features = ["rust_cry
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
 log = "0.4"
 rand = "0.10"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "multipart", "json"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "multipart", "json", "query"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.11"

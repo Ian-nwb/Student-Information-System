@@ -4,7 +4,7 @@ use serde::Serialize;
 #[derive(sqlx::FromRow, Serialize)]
 pub struct User {
     pub id: i64,
-    pub email: String,
+    pub email: Option<String>,
     pub full_name: String,
     #[serde(skip)]
     pub password_hash: Option<String>,
@@ -60,4 +60,5 @@ pub struct Notification {
     pub created_at: DateTime<Utc>,
 }
 
+pub mod enrollment;
 pub mod setup;

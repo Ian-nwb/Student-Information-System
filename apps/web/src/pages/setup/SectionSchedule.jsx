@@ -3,6 +3,7 @@ import { ChevronLeft, Pencil, Plus } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { Async, Badge, createAction, DAYS, Drawer, Field, hhmm, Message, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
+import { STATUSES, statusTone } from '../../lib/enrollment'
 import { can } from '../../lib/session'
 import SectionForm from './SectionForm'
 
@@ -108,6 +109,7 @@ export default function SectionSchedule() {
   const [section, { refetch: refetchSection }] = createResource(() => params.id, (id) => api(`/setup/sections/${id}`))
   const [offerings, { refetch }] = createResource(() => params.id, (id) => api(`/setup/sections/${id}/offerings`))
   const [lookups] = createResource(() => api('/setup/lookups'))
+  const [students, { refetch: refetchStudents }] = createResource(() => params.id, (id) => api(`/sections/${id}/students`))
   const [subjects] = createResource(() => section.latest?.grade_level_id, (g) => api(`/setup/subjects?grade_level_id=${g}`))
   const [drawer, setDrawer] = createSignal(null) // { kind: 'section' | 'offering' | 'slot', offering? }
   const { error, run } = createAction()
@@ -183,6 +185,31 @@ export default function SectionSchedule() {
               )}
             </For>
           </ul>
+        )}
+      </Async>
+
+      <h2 class="mt-6 mb-2 font-semibold">
+        Class list
+        <Show when={students.latest && section.latest}>
+          <span class="ml-2 text-sm font-normal text-muted tabular-nums">{students.latest.length} of {section.latest.capacity}</span>
+        </Show>
+      </h2>
+      <Async resource={students} refetch={refetchStudents} empty="No students registered in this section yet.">
+        {(rows) => (
+          <ol class="panel divide-y divide-line text-sm">
+            <For each={rows()}>
+              {(s, i) => (
+                <li class="grid grid-cols-[2rem_1fr_auto] items-center gap-3 px-4 py-2">
+                  <span class="text-muted tabular-nums">{i() + 1}</span>
+                  <span>
+                    <span class="block">{s.name}</span>
+                    <span class="font-mono text-xs text-muted tabular-nums">{s.student_number}{s.lrn ? `, LRN ${s.lrn}` : ''}</span>
+                  </span>
+                  <Badge tone={statusTone(s.status)}>{STATUSES[s.status]}</Badge>
+                </li>
+              )}
+            </For>
+          </ol>
         )}
       </Async>
 

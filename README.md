@@ -2,7 +2,7 @@
 
 An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
-> Status: Phase 1 (foundation) and Phase 2 (school setup) are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Everything else below is still the plan.
+> Status: Phases 1 to 3 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Faculty see their class lists with Phase 5. Everything else below is still the plan.
 
 ## Running locally
 
@@ -88,7 +88,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 
 ### 1. Enrollment
 - Online application for new students and transferees (from the landing page) and returning students (from their portal), with a data privacy consent (RA 10173) the guardian must accept.
-- Requirements: PSA birth certificate, previous report card (SF9), good moral certificate, 2x2 photo.
+- Requirements: PSA birth certificate, previous report card (SF9), good moral certificate, 2x2 photo. Kinder applicants submit only the birth certificate and photo.
 - The Registrar picks how requirements are submitted for the enrollment period:
   - **Onsite only:** applicants see the list of documents to bring; the Registrar ticks each one as received.
   - **Online only:** applicants upload each document; the Registrar verifies each upload.
@@ -100,7 +100,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - A section cannot take more students than its capacity.
 - Returning students re-enroll from their own portal; their records carry over.
 - On registration, the system creates the student and parent/guardian accounts and emails the guardian a one-time link to set a password (no plain-text passwords in email).
-- Student record keeps the 12-digit LRN (Learner Reference Number) alongside the school's own student number.
+- Student record keeps the 12-digit LRN (Learner Reference Number) alongside the school's own student number (`2026-00001`). Students sign in with their student number or email.
 
 ### 2. Academics and grades
 - Grade levels: Kinder to Grade 10 (Junior High) and Grades 11–12 (Senior High). School year with four quarters. Senior High runs two semesters of two quarters each, with strands (STEM, ABM, HUMSS, GAS, TVL).
@@ -224,7 +224,7 @@ The interface should read like a mature business tool, not a template.
 | Auth | JWT in an HttpOnly cookie, bcrypt password hashing, permission checks in middleware |
 | Email | Gmail SMTP with an app password, sent through `lettre` |
 | Export | CSV via the `csv` crate; PDF rendered server-side from templates |
-| File storage | Cloudinary. Uploads pass through the backend for validation (type and 10 MB size limit). Private files (enrollment documents, payment receipts, payslips) use authenticated delivery with short-lived signed URLs. |
+| File storage | Cloudinary. Uploads pass through the backend for validation (type and 10 MB size limit). Private files (enrollment documents, payment receipts, payslips) are stored as private assets; the backend checks access, fetches them with a signed request, and streams them back without caching. |
 | Hosting | Render: one Docker web service (API plus built frontend). Database on Neon. One deployment per school. |
 | Local dev | Docker Compose (PostgreSQL), `cargo run`, `npm run dev` |
 
@@ -316,7 +316,7 @@ erDiagram
   users ||--o{ audit_logs : acts
 ```
 
-`settings` (school name, logo, accent color, payment details, document submission mode, enrollment period, maintenance mode) and `files` (Cloudinary references for uploads) stand alone.
+`settings` (school name, logo, accent color, payment details, maintenance mode) and `files` (Cloudinary references for uploads) stand alone.
 
 ---
 

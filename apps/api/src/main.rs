@@ -23,6 +23,7 @@ pub struct App {
     pub config: config::Config,
     pub http: reqwest::Client,
     pub mailer: Option<services::email::Mailer>,
+    pub limiter: services::limiter::Limiter,
 }
 
 impl App {
@@ -37,6 +38,7 @@ impl App {
             config,
             http,
             mailer,
+            limiter: Default::default(),
         })
     }
 }
@@ -75,6 +77,19 @@ async fn main() -> std::io::Result<()> {
     services::users::bootstrap(&app)
         .await
         .expect("could not create the initial accounts");
+    // Drops overdue registrations at startup and then every 10 minutes.
+    let job = app.clone();
+    actix_web::rt::spawn(async move {
+        let mut tick = actix_web::rt::time::interval(std::time::Duration::from_secs(600));
+        loop {
+            tick.tick().await;
+            match services::enrollment::drop_overdue(&job).await {
+                Ok(0) => {}
+                Ok(n) => log::info!("dropped {n} overdue registrations"),
+                Err(e) => log::error!("dropping overdue registrations failed: {e:?}"),
+            }
+        }
+    });
     log::info!(
         "listening on http://{host}:{port}{}",
         if development {

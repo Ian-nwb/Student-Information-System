@@ -8,6 +8,7 @@ pub enum AppError {
     NotFound,
     Conflict(&'static str),
     TooManyAttempts,
+    TooManyRequests,
     Maintenance,
     Internal(String),
 }
@@ -21,6 +22,7 @@ impl std::fmt::Display for AppError {
             Self::TooManyAttempts => {
                 f.write_str("Too many failed attempts. Try again in 15 minutes.")
             }
+            Self::TooManyRequests => f.write_str("Too many requests. Wait a while and try again."),
             Self::Maintenance => f.write_str("The system is under maintenance"),
             Self::Internal(_) => f.write_str("Something went wrong on the server"),
         }
@@ -35,7 +37,7 @@ impl ResponseError for AppError {
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
-            Self::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
+            Self::TooManyAttempts | Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::Maintenance => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }

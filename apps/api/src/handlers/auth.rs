@@ -1,14 +1,25 @@
-use actix_web::{HttpResponse, web};
+use std::time::Duration;
+
+use actix_web::{HttpRequest, HttpResponse, web};
 
 use super::{check, session_cookie};
 use crate::{
     App, dto,
     error::Result,
     middleware::Auth,
-    services::auth::{self, Me},
+    services::{
+        auth::{self, Me},
+        limiter,
+    },
 };
 
-pub async fn login(app: web::Data<App>, body: web::Json<dto::Login>) -> Result<HttpResponse> {
+pub async fn login(
+    req: HttpRequest,
+    app: web::Data<App>,
+    body: web::Json<dto::Login>,
+) -> Result<HttpResponse> {
+    app.limiter
+        .check("login", limiter::client(&req), 20, Duration::from_secs(600))?;
     check(&body.0)?;
     let user = auth::login(&app, body.0).await?;
     let token = auth::sign(&app, &user)?;

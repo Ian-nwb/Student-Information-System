@@ -3,12 +3,12 @@ let onStatus = () => {}
 /** Lets the session react to expired sign-ins and maintenance mode. */
 export const watchStatus = (fn) => (onStatus = fn)
 
-export async function api(path, { method = 'GET', body, form } = {}) {
+export async function api(path, { method = 'GET', body, form, headers = {} } = {}) {
   let res
   try {
     res = await fetch(`/api${path}`, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: body ? { 'Content-Type': 'application/json', ...headers } : headers,
       body: form ?? (body ? JSON.stringify(body) : undefined),
     })
   } catch {

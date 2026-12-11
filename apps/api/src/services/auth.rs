@@ -84,8 +84,12 @@ async fn verify_password(password: String, hash: Option<String>) -> Result<bool>
 }
 
 pub async fn login(app: &App, input: dto::Login) -> Result<User> {
-    let user = users::by_email(&app.db, &input.email.trim().to_lowercase()).await?;
-    // shortcut: per-account lockout only, add per-IP rate limiting before public launch.
+    let login = input.login.trim();
+    let user = if login.contains('@') {
+        users::by_email(&app.db, &login.to_lowercase()).await?
+    } else {
+        users::by_student_number(&app.db, login).await?
+    };
     if user
         .as_ref()
         .and_then(|u| u.locked_until)
@@ -99,11 +103,11 @@ pub async fn login(app: &App, input: dto::Login) -> Result<User> {
         .and_then(|u| u.password_hash.clone());
     let valid = verify_password(input.password, hash).await?;
     let Some(user) = user else {
-        return Err(AppError::Unauthorized("Wrong email or password"));
+        return Err(AppError::Unauthorized("Wrong sign-in details or password"));
     };
     if !valid {
         users::record_failed_login(&app.db, user.id).await?;
-        return Err(AppError::Unauthorized("Wrong email or password"));
+        return Err(AppError::Unauthorized("Wrong sign-in details or password"));
     }
     if settings::get(&app.db).await?.maintenance_on && !user.has_role("superadmin") {
         return Err(AppError::Maintenance);

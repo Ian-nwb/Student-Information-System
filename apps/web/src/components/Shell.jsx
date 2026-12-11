@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { Banknote, ClipboardList, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut } from '../lib/session'
 import DevSwitcher from './DevSwitcher'
@@ -10,6 +10,7 @@ const NAV = [
   { group: 'General', href: '/', label: 'Home', icon: House },
   { group: 'General', href: '/notifications', label: 'Notifications', icon: Bell },
   { group: 'General', href: '/my/schedule', label: 'My schedule', icon: CalendarClock, role: 'faculty' },
+  { group: 'Registrar', href: '/enrollment', label: 'Enrollment', icon: ClipboardList, permission: 'enrollment.view', end: false },
   { group: 'School setup', href: '/setup/school-years', label: 'School years', icon: CalendarRange, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/sections', label: 'Sections and schedules', icon: LayoutGrid, permission: 'setup.view', end: false },
   { group: 'School setup', href: '/setup/subjects', label: 'Subjects', icon: BookOpen, permission: 'setup.view' },

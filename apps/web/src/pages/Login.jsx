@@ -31,8 +31,8 @@ export default function Login() {
       <form class="panel space-y-4 p-4" onSubmit={submit}>
         <h1 class="text-lg font-semibold">Sign in</h1>
         <Message tone="danger">{error()}</Message>
-        <Field label="Email">
-          <input class="input" name="email" type="email" autocomplete="username" required />
+        <Field label="Email or student number">
+          <input class="input" name="login" autocomplete="username" autocapitalize="none" spellcheck="false" required />
         </Field>
         <Field label="Password" hint="Forgot it? Ask the school to reset your password.">
           <input class="input" name="password" type="password" autocomplete="current-password" required />

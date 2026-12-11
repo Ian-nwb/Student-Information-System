@@ -25,7 +25,7 @@ function UserForm(props) {
   const [error, setError] = createSignal('')
   const [busy, setBusy] = createSignal(false)
   const [invite, setInvite] = createSignal(null)
-  const [email, setEmail] = createSignal(user?.email ?? '')
+  const [email, setEmail] = createSignal(user?.email ?? user?.full_name ?? '')
 
   async function run(action) {
     setBusy(true)
@@ -147,7 +147,7 @@ export default function UsersPage() {
               onSelect={(user) => setEditing({ user })}
               columns={[
                 { label: 'Name', cell: (u) => u.full_name },
-                { label: 'Email', cell: (u) => u.email },
+                { label: 'Email', cell: (u) => u.email ?? <span class="text-muted">None</span> },
                 { label: 'Roles', cell: roleList },
                 { label: 'Status', cell: status },
               ]}
@@ -156,7 +156,7 @@ export default function UsersPage() {
                   <span class="flex items-center justify-between gap-2">
                     <span class="font-medium">{u.full_name}</span> {status(u)}
                   </span>
-                  <span class="block text-sm break-all text-muted">{u.email}</span>
+                  <span class="block text-sm break-all text-muted">{u.email ?? 'No email'}</span>
                   <span class="block text-sm">{roleList(u)}</span>
                 </>
               )}

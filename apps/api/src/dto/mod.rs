@@ -3,8 +3,9 @@ use validator::Validate;
 
 #[derive(Deserialize, Validate)]
 pub struct Login {
-    #[validate(length(min = 1, max = 254, message = "Enter your email"))]
-    pub email: String,
+    /// An email address, or a student number for students.
+    #[validate(length(min = 1, max = 254, message = "Enter your email or student number"))]
+    pub login: String,
     #[validate(length(min = 1, max = 72, message = "Enter your password"))]
     pub password: String,
 }
@@ -76,4 +77,5 @@ pub struct LoginAs {
     pub role: String,
 }
 
+pub mod enrollment;
 pub mod setup;

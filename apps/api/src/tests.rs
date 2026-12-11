@@ -65,7 +65,7 @@ const NONE: Option<Cookie<'static>> = None;
 macro_rules! sign_in {
     ($srv:expr, $email:expr, $password:expr) => {{
         let (status, _, cookie) =
-            call!($srv, POST, "/api/auth/login", NONE, Some(json!({ "email": $email, "password": $password })));
+            call!($srv, POST, "/api/auth/login", NONE, Some(json!({ "login": $email, "password": $password })));
         assert_eq!(status, 204);
         cookie
     }};
@@ -191,7 +191,7 @@ async fn access_rules(db: PgPool) {
             POST,
             "/api/auth/login",
             NONE,
-            Some(json!({ "email": "owner@example.test", "password": PASSWORD }))
+            Some(json!({ "login": "owner@example.test", "password": PASSWORD }))
         )
         .0,
         503
@@ -209,7 +209,7 @@ async fn access_rules(db: PgPool) {
 async fn lockout_after_five_wrong_passwords(db: PgPool) {
     let app = start(db, false).await;
     let srv = service!(app);
-    let attempt = |p: &str| Some(json!({ "email": "root@example.test", "password": p }));
+    let attempt = |p: &str| Some(json!({ "login": "root@example.test", "password": p }));
     for _ in 0..5 {
         assert_eq!(
             call!(srv, POST, "/api/auth/login", NONE, attempt("wrong")).0,
@@ -525,4 +525,546 @@ async fn school_setup_rules(db: PgPool) {
         .0,
         404
     );
+}
+
+/// A request with an extra header, for the public enrollment endpoints.
+macro_rules! call_with {
+    ($srv:expr, $method:ident, $uri:expr, $header:expr, $body:expr) => {{
+        let mut req = test::TestRequest::default()
+            .method(Method::$method)
+            .uri($uri)
+            .insert_header($header);
+        if let Some(b) = Option::<Value>::from($body) {
+            req = req.set_json(b);
+        }
+        let res = test::call_service(&$srv, req.to_request()).await;
+        let status = res.status().as_u16();
+        let body: Value =
+            serde_json::from_slice(&test::read_body(res).await).unwrap_or(Value::Null);
+        (status, body)
+    }};
+}
+
+fn application(last_name: &str, grade: i32, guardian_email: &str) -> Value {
+    json!({
+        "last_name": last_name, "first_name": "Ana", "middle_name": "Reyes", "sex": "female",
+        "birthdate": "2013-03-14", "lrn": "", "address": "12 Mabini St., Quezon City",
+        "grade_level_id": grade, "strand": null, "kind": "new", "previous_school": "",
+        "guardian_name": "Liza Cruz", "guardian_relationship": "Mother", "guardian_email": guardian_email,
+        "guardian_phone": "0917 123 4567", "consent": true
+    })
+}
+
+/// A file upload with the applicant's token. Returns the status code.
+macro_rules! upload {
+    ($srv:expr, $token:expr, $kind:expr, $bytes:expr) => {{
+        let boundary = "XBOUNDARYX";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice($bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let req = test::TestRequest::post()
+            .uri(&format!("/api/public/application/documents/{}", $kind))
+            .insert_header(("x-upload-token", $token))
+            .insert_header(("content-type", format!("multipart/form-data; boundary={boundary}")))
+            .set_payload(body)
+            .to_request();
+        test::call_service(&$srv, req).await.status().as_u16()
+    }};
+}
+
+#[sqlx::test]
+async fn enrollment_flow(db: PgPool) {
+    // Development mode keeps uploads in the database instead of Cloudinary.
+    let app = start(db.clone(), true).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let registrar = invite!(srv, root, "registrar@example.test", "registrar");
+    let cashier = invite!(srv, root, "cashier@example.test", "cashier");
+    let faculty = invite!(srv, root, "faculty@example.test", "faculty");
+    let mut ip = 0;
+    let mut apply = |body: Value| {
+        ip += 1;
+        (format!("10.0.0.{ip}"), body)
+    };
+    macro_rules! submit {
+        ($body:expr) => {{
+            let (addr, body) = apply($body);
+            call_with!(
+                srv,
+                POST,
+                "/api/public/applications",
+                ("x-forwarded-for", addr),
+                Some(body)
+            )
+        }};
+    }
+
+    let year = json!({ "name": "2026-2027", "starts_on": "2026-06-08", "ends_on": "2027-04-02", "downpayment_centavos": 500000 });
+    let sy = call!(srv, POST, "/api/setup/school-years", owner, Some(year)).1["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        call!(srv, GET, "/api/public/enrollment", NONE, None::<Value>).1["open"],
+        false
+    );
+    let (status, body) = submit!(application("Cruz", 7, "liza@example.test"));
+    assert_eq!(status, 400, "{body}");
+
+    let today = chrono::Utc::now().date_naive();
+    let period = json!({ "opens_on": today - chrono::Days::new(1), "closes_on": today + chrono::Days::new(10), "document_mode": "both" });
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &format!("/api/enrollment/periods/{sy}"),
+            cashier,
+            Some(period.clone())
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &format!("/api/enrollment/periods/{sy}"),
+            registrar,
+            Some(period)
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call!(srv, GET, "/api/public/enrollment", NONE, None::<Value>).1["open"],
+        true
+    );
+
+    // Validation at the public boundary.
+    let mut bad = application("Cruz", 7, "liza@example.test");
+    bad["guardian_phone"] = json!("12345");
+    assert_eq!(submit!(bad).0, 400);
+    let mut bad = application("Cruz", 7, "liza@example.test");
+    bad["consent"] = json!(false);
+    assert_eq!(submit!(bad).0, 400);
+    assert_eq!(
+        submit!(application("Cruz", 11, "liza@example.test")).0,
+        400,
+        "Senior High needs a strand"
+    );
+
+    let (status, first) = submit!(application("Cruz", 7, "Liza@Example.test"));
+    assert_eq!(status, 201, "{first}");
+    let token = first["upload_token"].as_str().unwrap().to_owned();
+    let (_, view) = call_with!(
+        srv,
+        GET,
+        "/api/public/application",
+        ("x-upload-token", token.as_str()),
+        None::<Value>
+    );
+    assert_eq!(view["documents"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        call_with!(
+            srv,
+            GET,
+            "/api/public/application",
+            ("x-upload-token", "0".repeat(64)),
+            None::<Value>
+        )
+        .0,
+        401
+    );
+    let pdf = b"%PDF-1.4 birth certificate";
+    assert_eq!(upload!(srv, token.as_str(), "birth_certificate", pdf), 204);
+    assert_eq!(
+        upload!(
+            srv,
+            token.as_str(),
+            "report_card",
+            b"<html>not a document</html>"
+        ),
+        400
+    );
+    assert_eq!(
+        upload!(srv, token.as_str(), "photo", pdf),
+        400,
+        "photos must be images"
+    );
+    assert_eq!(upload!(srv, token.as_str(), "nonsense", pdf), 404);
+    let onsite = "/api/public/application/documents/good_moral/onsite";
+    assert_eq!(
+        call_with!(
+            srv,
+            POST,
+            onsite,
+            ("x-upload-token", token.as_str()),
+            None::<Value>
+        )
+        .0,
+        204
+    );
+
+    // Staff access.
+    assert_eq!(
+        call!(srv, GET, "/api/enrollments", faculty, None::<Value>).0,
+        403
+    );
+    let (_, list, _) = call!(srv, GET, "/api/enrollments", cashier, None::<Value>);
+    assert_eq!(list["total"], 1);
+    let first_id = list["rows"][0]["id"].as_i64().unwrap();
+    let (_, detail, _) = call!(
+        srv,
+        GET,
+        &format!("/api/enrollments/{first_id}"),
+        registrar,
+        None::<Value>
+    );
+    assert_eq!(detail["guardian_email"], "liza@example.test");
+    assert_eq!(detail["documents"][0]["uploaded"], true);
+    assert_eq!(detail["documents"][2]["bring_onsite"], true);
+    let file = test::call_service(
+        &srv,
+        test::TestRequest::get()
+            .uri(&format!(
+                "/api/enrollments/{first_id}/documents/birth_certificate/file"
+            ))
+            .cookie(registrar.clone().unwrap())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(
+        file.headers().get("content-type").unwrap(),
+        "application/pdf"
+    );
+    assert_eq!(&test::read_body(file).await[..], pdf);
+    let doc = format!("/api/enrollments/{first_id}/documents/birth_certificate");
+    assert_eq!(
+        call!(srv, PUT, &doc, cashier, Some(json!({ "complete": true }))).0,
+        403
+    );
+    assert_eq!(
+        call!(srv, PUT, &doc, registrar, Some(json!({ "complete": true }))).0,
+        204
+    );
+    assert_eq!(
+        upload!(srv, token.as_str(), "birth_certificate", pdf),
+        400,
+        "accepted documents are locked"
+    );
+
+    // Sections: one with a single slot.
+    let section = |name: &str, capacity: i32| json!({ "school_year_id": sy, "grade_level_id": 7, "name": name, "strand": null, "capacity": capacity, "adviser_id": null });
+    let small = call!(
+        srv,
+        POST,
+        "/api/setup/sections",
+        owner,
+        Some(section("Rizal", 1))
+    )
+    .1["id"]
+        .as_i64()
+        .unwrap();
+    let big = call!(
+        srv,
+        POST,
+        "/api/setup/sections",
+        owner,
+        Some(section("Bonifacio", 30))
+    )
+    .1["id"]
+        .as_i64()
+        .unwrap();
+    let (_, options, _) = call!(
+        srv,
+        GET,
+        &format!("/api/enrollments/{first_id}/sections"),
+        registrar,
+        None::<Value>
+    );
+    assert_eq!(options.as_array().unwrap().len(), 2);
+
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/enrollments/{first_id}/review"),
+            registrar,
+            None::<Value>
+        )
+        .0,
+        204
+    );
+    let register = |section: i64| Some(json!({ "section_id": section }));
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/enrollments/{first_id}/register"),
+            cashier,
+            register(small)
+        )
+        .0,
+        403
+    );
+    let (status, registered, _) = call!(
+        srv,
+        POST,
+        &format!("/api/enrollments/{first_id}/register"),
+        registrar,
+        register(small)
+    );
+    assert_eq!(status, 200, "{registered}");
+    let number = registered["student_number"].as_str().unwrap().to_owned();
+    assert!(number.starts_with("2026-"), "{number}");
+    assert_eq!(
+        registered["links"].as_array().unwrap().len(),
+        2,
+        "no email configured, so both links come back"
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/enrollments/{first_id}/register"),
+            registrar,
+            register(big)
+        )
+        .0,
+        400,
+        "already decided"
+    );
+
+    // A sibling with the same guardian: the small section is full.
+    let (_, second) = submit!(application("Cruz-Two", 7, "liza@example.test"));
+    let second_id = second["reference"].as_str().unwrap()[4..]
+        .parse::<i64>()
+        .unwrap();
+    let (status, body, _) = call!(
+        srv,
+        POST,
+        &format!("/api/enrollments/{second_id}/register"),
+        registrar,
+        register(small)
+    );
+    assert!(
+        body["error"].as_str().unwrap().contains("full"),
+        "{status} {body}"
+    );
+    let (_, registered2, _) = call!(
+        srv,
+        POST,
+        &format!("/api/enrollments/{second_id}/register"),
+        registrar,
+        register(big)
+    );
+    let links = registered2["links"].as_array().unwrap();
+    let link_for = |links: &[Value], prefix: &str| -> String {
+        let link = links
+            .iter()
+            .find(|l| l["account"].as_str().unwrap().starts_with(prefix))
+            .unwrap();
+        link["link"]
+            .as_str()
+            .unwrap()
+            .split('#')
+            .nth(1)
+            .unwrap()
+            .to_owned()
+    };
+    let set = |token: String| Some(json!({ "token": token, "password": PASSWORD }));
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            "/api/auth/set-password",
+            NONE,
+            set(link_for(links, "Parent"))
+        )
+        .0,
+        204
+    );
+    let first_links = registered["links"].as_array().unwrap();
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            "/api/auth/set-password",
+            NONE,
+            set(link_for(first_links, "Student"))
+        )
+        .0,
+        204
+    );
+
+    // The parent sees both children; the student signs in with the student number and sees only themself.
+    let parent = sign_in!(srv, "liza@example.test", PASSWORD);
+    let (_, kids, _) = call!(srv, GET, "/api/my/students", parent, None::<Value>);
+    assert_eq!(kids.as_array().unwrap().len(), 2, "{kids}");
+    let student = sign_in!(srv, number.as_str(), PASSWORD);
+    let (_, me, _) = call!(srv, GET, "/api/my/students", student, None::<Value>);
+    assert_eq!(me.as_array().unwrap().len(), 1);
+    assert_eq!(me[0]["enrollments"][0]["status"], "registered");
+    assert_eq!(me[0]["enrollments"][0]["section"], "Rizal");
+    let (_, class, _) = call!(
+        srv,
+        GET,
+        &format!("/api/sections/{small}/students"),
+        owner,
+        None::<Value>
+    );
+    assert_eq!(class.as_array().unwrap().len(), 1);
+
+    // A guardian email that belongs to a system account is refused.
+    let (_, third) = submit!(application("Santos", 7, "root@example.test"));
+    let third_id = third["reference"].as_str().unwrap()[4..]
+        .parse::<i64>()
+        .unwrap();
+    let (status, _, _) = call!(
+        srv,
+        POST,
+        &format!("/api/enrollments/{third_id}/register"),
+        registrar,
+        register(big)
+    );
+    assert_eq!(status, 400);
+    let reject = Some(json!({ "reason": "Applied to the wrong school year." }));
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/enrollments/{third_id}/reject"),
+            registrar,
+            reject.clone()
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/enrollments/{third_id}/reject"),
+            registrar,
+            reject
+        )
+        .0,
+        400
+    );
+
+    // Once the first child's downpayment is in (billing comes later), they can re-enroll for the next year.
+    sqlx::query("UPDATE enrollments SET status = 'enrolled' WHERE id = $1")
+        .bind(first_id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let next = json!({ "name": "2027-2028", "starts_on": "2027-06-07", "ends_on": "2028-04-01", "downpayment_centavos": 500000 });
+    let next_sy = call!(srv, POST, "/api/setup/school-years", owner, Some(next)).1["id"]
+        .as_i64()
+        .unwrap();
+    let period = json!({ "opens_on": today, "closes_on": today + chrono::Days::new(30), "document_mode": "online" });
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &format!("/api/enrollment/periods/{next_sy}"),
+            registrar,
+            Some(period)
+        )
+        .0,
+        204
+    );
+    let (_, kids, _) = call!(srv, GET, "/api/my/students", parent, None::<Value>);
+    let first_kid = kids
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["student_number"] == number)
+        .unwrap();
+    assert_eq!(first_kid["can_enroll"]["grade_level"], "Grade 8");
+    let kid_id = first_kid["id"].as_i64().unwrap();
+    let enroll = Some(json!({ "strand": null, "consent": true }));
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/my/students/{kid_id}/enroll"),
+            faculty,
+            enroll.clone()
+        )
+        .0,
+        404,
+        "not their child"
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/my/students/{kid_id}/enroll"),
+            parent,
+            enroll.clone()
+        )
+        .0,
+        201
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/my/students/{kid_id}/enroll"),
+            parent,
+            enroll
+        )
+        .0,
+        400
+    );
+
+    // The first year's period closes: the sibling who never paid is dropped and the slot is freed.
+    sqlx::query(
+        "UPDATE school_years SET enrollment_opens_on = $2, enrollment_closes_on = $2 WHERE id = $1",
+    )
+    .bind(sy)
+    .bind(today - chrono::Days::new(2))
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(services::enrollment::drop_overdue(&app).await.unwrap(), 1);
+    let (_, class, _) = call!(
+        srv,
+        GET,
+        &format!("/api/sections/{big}/students"),
+        owner,
+        None::<Value>
+    );
+    assert_eq!(class.as_array().unwrap().len(), 0);
+    let (_, notes, _) = call!(srv, GET, "/api/notifications", parent, None::<Value>);
+    assert!(
+        notes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["title"] == "Registration dropped")
+    );
+
+    // The public form is rate-limited per address.
+    for _ in 0..5 {
+        call_with!(
+            srv,
+            POST,
+            "/api/public/applications",
+            ("x-forwarded-for", "10.9.9.9"),
+            Some(application("Lim", 7, "lim@example.test"))
+        );
+    }
+    let (status, _) = call_with!(
+        srv,
+        POST,
+        "/api/public/applications",
+        ("x-forwarded-for", "10.9.9.9"),
+        Some(application("Lim", 7, "lim@example.test"))
+    );
+    assert_eq!(status, 429);
 }

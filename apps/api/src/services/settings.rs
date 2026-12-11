@@ -1,11 +1,10 @@
-use sha1::{Digest, Sha1};
-
 use crate::{
     App,
     dto::{Branding, Maintenance},
     error::{AppError, Result},
     models::User,
     repositories::{audit, settings},
+    services::storage,
 };
 
 pub const LOGO_MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -75,11 +74,6 @@ fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Cloudinary signature: SHA-1 of the sorted parameters followed by the secret.
-fn sign_upload(params: &str, secret: &str) -> String {
-    hex::encode(Sha1::digest(format!("{params}{secret}").as_bytes()))
-}
-
 pub async fn upload_logo(app: &App, actor: &User, bytes: Vec<u8>) -> Result<String> {
     let extension = image_extension(&bytes)
         .ok_or_else(|| AppError::BadRequest("Upload a PNG, JPG or WebP image".into()))?;
@@ -89,7 +83,7 @@ pub async fn upload_logo(app: &App, actor: &User, bytes: Vec<u8>) -> Result<Stri
         ));
     };
     let timestamp = chrono::Utc::now().timestamp();
-    let signature = sign_upload(
+    let signature = storage::sign(
         &format!("folder=branding&timestamp={timestamp}"),
         &cloud.api_secret,
     );
@@ -146,7 +140,7 @@ mod tests {
     fn cloudinary_signature_matches_their_documented_example() {
         let params = "eager=w_400,h_300,c_pad|w_260,h_200,c_crop&public_id=sample_image&timestamp=1315060510";
         assert_eq!(
-            sign_upload(params, "abcd"),
+            storage::sign(params, "abcd"),
             "bfd09f95f331f558cbd1320e67aa8d488770583e"
         );
     }

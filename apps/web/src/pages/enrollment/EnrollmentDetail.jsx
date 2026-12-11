@@ -1,0 +1,239 @@
+import { A, useParams } from '@solidjs/router'
+import { ChevronLeft, ExternalLink } from 'lucide-solid'
+import { createResource, createSignal, For, Show } from 'solid-js'
+import { Badge, createAction, Drawer, Field, formatDate, Message, PageHeader, when } from '../../components/ui'
+import { api } from '../../lib/api'
+import { DOCUMENTS, KINDS, STATUSES, statusTone } from '../../lib/enrollment'
+import { can } from '../../lib/session'
+
+function Facts(props) {
+  return (
+    <section class="panel">
+      <h2 class="border-b border-line px-4 py-2 text-sm font-semibold">{props.title}</h2>
+      <dl class="divide-y divide-line text-sm">
+        <For each={props.rows.filter(([, v]) => v)}>
+          {([label, value]) => (
+            <div class="grid grid-cols-[8rem_1fr] gap-3 px-4 py-2">
+              <dt class="text-muted">{label}</dt>
+              <dd class="break-words">{value}</dd>
+            </div>
+          )}
+        </For>
+      </dl>
+    </section>
+  )
+}
+
+function RegisterForm(props) {
+  const [sections] = createResource(() => api(`/enrollments/${props.id}/sections`))
+  const { busy, error, run } = createAction()
+  const [result, setResult] = createSignal(null)
+  function submit(e) {
+    e.preventDefault()
+    const section_id = Number(new FormData(e.currentTarget).get('section_id'))
+    run(async () => setResult(await api(`/enrollments/${props.id}/register`, { method: 'POST', body: { section_id } }))).then((ok) => ok && props.onDone())
+  }
+  return (
+    <Show
+      when={!result()}
+      fallback={
+        <div class="space-y-3">
+          <Message tone="ok">Registered. Student number {result().student_number}.</Message>
+          <Show when={result().email_sent && !result().links.length}>
+            <p class="text-sm">The set-password links were emailed to the parent or guardian.</p>
+          </Show>
+          <Show when={result().links.length}>
+            <Message>Some emails could not be sent. Give these one-time links to the family. They expire in 48 hours.</Message>
+            <For each={result().links}>
+              {(l) => (
+                <Field label={l.account}>
+                  <input class="input font-mono" readOnly value={l.link} onFocus={(e) => e.currentTarget.select()} />
+                </Field>
+              )}
+            </For>
+          </Show>
+        </div>
+      }
+    >
+      <form class="space-y-4" onSubmit={submit}>
+        <p class="text-sm text-muted">
+          The slot is reserved until the enrollment period closes. The student becomes Enrolled once the downpayment is paid.
+          Parent and student accounts are created now.
+        </p>
+        <Message tone="danger">{error()}</Message>
+        <Show when={sections.latest} fallback={<p class="text-muted" role="status">Loading sections</p>}>
+          <Show when={sections.latest.length} fallback={<p class="text-sm">No sections for this grade level{props.strand ? ' and strand' : ''} yet. Add one under School setup.</p>}>
+            <fieldset class="space-y-2">
+              <legend class="mb-1 text-sm font-medium">Section</legend>
+              <For each={sections.latest}>
+                {(s) => (
+                  <label class="flex min-h-11 items-center justify-between gap-3 rounded-md border border-line px-3 text-sm" classList={{ 'text-muted': s.filled >= s.capacity }}>
+                    <span class="flex items-center gap-3">
+                      <input type="radio" name="section_id" value={s.id} required disabled={s.filled >= s.capacity} class="accent-[var(--color-accent)]" />
+                      {s.name}
+                    </span>
+                    <span class="tabular-nums">{s.filled} of {s.capacity}{s.filled >= s.capacity ? ', full' : ''}</span>
+                  </label>
+                )}
+              </For>
+            </fieldset>
+            <button class="btn btn-primary" disabled={busy()}>Register</button>
+          </Show>
+        </Show>
+      </form>
+    </Show>
+  )
+}
+
+function RejectForm(props) {
+  const { busy, error, run } = createAction()
+  function submit(e) {
+    e.preventDefault()
+    const reason = new FormData(e.currentTarget).get('reason')
+    run(() => api(`/enrollments/${props.id}/reject`, { method: 'POST', body: { reason } })).then((ok) => ok && props.onDone())
+  }
+  return (
+    <form class="space-y-4" onSubmit={submit}>
+      <Message tone="danger">{error()}</Message>
+      <Field label="Reason" hint="Emailed to the parent or guardian.">
+        <textarea class="input min-h-28" name="reason" required minlength="5" maxlength="500" />
+      </Field>
+      <button class="btn btn-danger" disabled={busy()}>Reject application</button>
+    </form>
+  )
+}
+
+export default function EnrollmentDetail() {
+  const params = useParams()
+  const manage = can('enrollment.manage')
+  const [app, { refetch }] = createResource(() => params.id, (id) => api(`/enrollments/${id}`))
+  const [drawer, setDrawer] = createSignal(null)
+  const { busy, error, run } = createAction()
+  const a = () => app.latest
+  const undecided = () => ['submitted', 'under_review'].includes(a()?.status)
+  const name = () => [a().first_name, a().middle_name, a().last_name, a().suffix].filter(Boolean).join(' ')
+  const act = (fn) => run(fn).then((ok) => ok && refetch())
+  const docState = (d) =>
+    d.completed_at ? [`Received ${when(d.completed_at)} by ${d.completed_by}`, 'ok'] : d.uploaded ? ['Uploaded, not checked'] : d.bring_onsite ? ['Family will bring it'] : ['Missing', 'danger']
+
+  return (
+    <>
+      <A href="/enrollment" class="mb-2 inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0">
+        <ChevronLeft size={16} /> Enrollment
+      </A>
+      <Show when={!app.error} fallback={<p class="panel p-4 text-danger" role="alert">{app.error.message}</p>}>
+        <Show when={a()} fallback={<p class="text-muted" role="status">Loading</p>}>
+          <PageHeader title={name()}>
+            <Show when={manage && undecided()}>
+              <Show when={a().status === 'submitted'}>
+                <button class="btn" disabled={busy()} onClick={() => act(() => api(`/enrollments/${a().id}/review`, { method: 'POST' }))}>Start review</button>
+              </Show>
+              <button class="btn btn-danger" onClick={() => setDrawer('reject')}>Reject</button>
+              <button class="btn btn-primary" onClick={() => setDrawer('register')}>Register</button>
+            </Show>
+          </PageHeader>
+          <div class="mb-4 flex flex-wrap items-center gap-2 text-sm">
+            <Badge tone={statusTone(a().status)}>{STATUSES[a().status]}</Badge>
+            <span class="font-mono text-muted">APP-{String(a().id).padStart(6, '0')}</span>
+            <span class="text-muted">
+              Submitted {when(a().submitted_at)}
+              <Show when={a().decided_at}>, last action {when(a().decided_at)}{a().decided_by ? ` by ${a().decided_by}` : ''}</Show>
+            </span>
+          </div>
+          <Message tone="danger">{error()}</Message>
+          <Show when={a().rejection_reason}>
+            <p class="panel mb-4 p-4 text-sm"><span class="font-medium">Reason for rejection:</span> {a().rejection_reason}</p>
+          </Show>
+          <Show when={a().possible_duplicates.length}>
+            <div class="panel mb-4 p-4 text-sm">
+              <p class="mb-2 font-medium text-warn">Possible duplicate records</p>
+              <ul class="space-y-1">
+                <For each={a().possible_duplicates}>
+                  {(d) => <li>{d.name}, born {formatDate(d.birthdate)}{d.student_number ? `, student no. ${d.student_number}` : ''}{d.lrn ? `, LRN ${d.lrn}` : ''}</li>}
+                </For>
+              </ul>
+              <p class="mt-2 text-muted">A returning student should re-enroll from their account instead of a new application.</p>
+            </div>
+          </Show>
+
+          <div class="grid gap-4 lg:grid-cols-2">
+            <div class="space-y-4">
+              <Facts
+                title="Application"
+                rows={[
+                  ['School year', a().school_year],
+                  ['Grade level', `${a().grade_level}${a().strand ? ` ${a().strand}` : ''}`],
+                  ['Type', KINDS[a().kind]],
+                  ['Previous school', a().previous_school],
+                  ['Section', a().section],
+                  ['Student no.', a().student_number],
+                ]}
+              />
+              <Facts
+                title="Student"
+                rows={[
+                  ['LRN', a().lrn],
+                  ['Sex', a().sex === 'female' ? 'Female' : 'Male'],
+                  ['Birthdate', formatDate(a().birthdate)],
+                  ['Address', a().address],
+                  ['Email', a().student_email],
+                ]}
+              />
+              <Facts
+                title="Parent or guardian"
+                rows={[
+                  ['Name', `${a().guardian_name} (${a().guardian_relationship})`],
+                  ['Email', a().guardian_email],
+                  ['Mobile', a().guardian_phone],
+                  ['Privacy consent', when(a().consent_at)],
+                ]}
+              />
+            </div>
+            <section class="panel self-start">
+              <h2 class="border-b border-line px-4 py-2 text-sm font-semibold">Documents</h2>
+              <Show when={a().documents.length} fallback={<p class="px-4 py-3 text-sm text-muted">No documents are asked of returning students.</p>}>
+                <ul class="divide-y divide-line">
+                  <For each={a().documents}>
+                    {(d) => (
+                      <li class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+                        <div>
+                          <p class="font-medium">{DOCUMENTS[d.kind]}</p>
+                          <Badge tone={docState(d)[1]}>{docState(d)[0]}</Badge>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                          <Show when={d.uploaded}>
+                            <a class="btn" href={`/api/enrollments/${a().id}/documents/${d.kind}/file`} target="_blank" rel="noopener">
+                              <ExternalLink size={16} /> View
+                            </a>
+                          </Show>
+                          <Show when={manage}>
+                            <button
+                              class="btn"
+                              disabled={busy()}
+                              onClick={() => act(() => api(`/enrollments/${a().id}/documents/${d.kind}`, { method: 'PUT', body: { complete: !d.completed_at } }))}
+                            >
+                              {d.completed_at ? 'Undo' : 'Mark received'}
+                            </button>
+                          </Show>
+                        </div>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
+            </section>
+          </div>
+
+          <Drawer open={!!drawer()} onClose={() => setDrawer(null)} title={drawer() === 'register' ? 'Register into a section' : 'Reject application'}>
+            <Show when={drawer() === 'register'}>
+              <RegisterForm id={a().id} strand={a().strand} onDone={refetch} />
+            </Show>
+            <Show when={drawer() === 'reject'}>
+              <RejectForm id={a().id} onDone={() => { refetch(); setDrawer(null) }} />
+            </Show>
+          </Drawer>
+        </Show>
+      </Show>
+    </>
+  )
+}

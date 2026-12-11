@@ -28,14 +28,18 @@ const SectionSchedule = lazy(() => import('./pages/setup/SectionSchedule'))
 const Subjects = lazy(() => import('./pages/setup/Subjects'))
 const Rooms = lazy(() => import('./pages/setup/Rooms'))
 const Fees = lazy(() => import('./pages/setup/Fees'))
+const Enrollments = lazy(() => import('./pages/enrollment/Enrollments'))
+const EnrollmentDetail = lazy(() => import('./pages/enrollment/EnrollmentDetail'))
+const Apply = lazy(() => import('./pages/Apply'))
+const ApplyDocuments = lazy(() => import('./pages/ApplyDocuments'))
 
 function Layout(props) {
   const location = useLocation()
-  const open = () => ['/login', '/set-password'].includes(location.pathname)
+  const open = () => ['/login', '/set-password', '/apply', '/apply/documents'].includes(location.pathname)
   const locked = () => school().maintenance_on && !hasRole('superadmin') && location.pathname !== '/login'
   return (
     <Show when={!locked()} fallback={<Maintenance />}>
-      <Show when={me() && !open()} fallback={props.children}>
+      <Show when={me() && !open()} fallback={<Suspense>{props.children}</Suspense>}>
         <Shell>
           <Suspense fallback={<p class="text-muted" role="status">Loading</p>}>{props.children}</Suspense>
         </Shell>
@@ -83,6 +87,10 @@ function App() {
         <Route path="/" component={() => <Show when={me()} fallback={<Landing />}><Home /></Show>} />
         <Route path="/login" component={() => <Show when={!me()} fallback={<Navigate href="/" />}><Login /></Show>} />
         <Route path="/set-password" component={SetPassword} />
+        <Route path="/apply" component={Apply} />
+        <Route path="/apply/documents" component={ApplyDocuments} />
+        <Route path="/enrollment" component={guard(Enrollments, 'enrollment.view')} />
+        <Route path="/enrollment/:id" component={guard(EnrollmentDetail, 'enrollment.view')} />
         <Route path="/notifications" component={guard(Notifications)} />
         <Route path="/users" component={guard(Users, 'users.manage')} />
         <Route path="/branding" component={guard(Branding, 'settings.manage')} />
