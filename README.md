@@ -1,1 +1,1 @@
-# SchooL Information System
+# Student Information System
