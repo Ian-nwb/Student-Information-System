@@ -34,7 +34,7 @@ cd apps/api
 SEED_PASSWORD='choose-a-password' cargo run -- seed
 ```
 
-On Render, run `SEED_PASSWORD='...' ./sis-api seed` once from the service shell. The command refuses a database that already has students.
+On Render, run `SEED_PASSWORD='...' sis-api seed` once from the service shell. The command refuses a database that already has students.
 
 Tests, from `apps/api` (needs a database where temporary databases can be created): `cargo test`
 
