@@ -243,6 +243,51 @@ pub async fn remove_qr(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> 
     Ok(HttpResponse::NoContent().finish())
 }
 
+pub async fn receipt_settings(
+    auth: Auth,
+    app: web::Data<App>,
+    body: web::Json<dto::ReceiptSettings>,
+) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    check(&body.0)?;
+    service::set_receipt_settings(&app, &auth.user, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn add_discount(
+    auth: Auth,
+    app: web::Data<App>,
+    id: web::Path<i64>,
+    body: web::Json<dto::NewDiscount>,
+) -> Result<HttpResponse> {
+    auth.require("billing.discount")?;
+    check(&body.0)?;
+    service::add_discount(&app, &auth.user, *id, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn remove_discount(
+    auth: Auth,
+    app: web::Data<App>,
+    id: web::Path<i64>,
+) -> Result<HttpResponse> {
+    auth.require("billing.discount")?;
+    service::remove_discount(&app, &auth.user, *id).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn refund(
+    auth: Auth,
+    app: web::Data<App>,
+    id: web::Path<i64>,
+    body: web::Json<dto::NewRefund>,
+) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    check(&body.0)?;
+    service::refund(&app, &auth.user, *id, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/billing/due-dates", web::get().to(due_dates))
         .route("/billing/due-dates", web::post().to(add_due_date))
@@ -252,6 +297,10 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/billing/payments", web::get().to(payments))
         .route("/billing/payment-details", web::get().to(details))
         .route("/billing/payment-details", web::put().to(set_details))
+        .route("/billing/receipt-settings", web::put().to(receipt_settings))
+        .route("/statements/{id}/discounts", web::post().to(add_discount))
+        .route("/discounts/{id}", web::delete().to(remove_discount))
+        .route("/statements/{id}/refunds", web::post().to(refund))
         .route("/billing/qr", web::get().to(qr))
         .route("/billing/qr", web::post().to(upload_qr))
         .route("/billing/qr", web::delete().to(remove_qr))

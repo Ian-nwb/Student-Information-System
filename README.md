@@ -2,7 +2,7 @@
 
 An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
-> Status: Phases 1 to 4 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Faculty see their class lists with Phase 5. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted. Everything else below is still the plan.
+> Status: Phases 1 to 4 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Faculty see their class lists with Phase 5. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, refunds, due-date reminders, and receipt wording each school sets. Everything else below is still the plan.
 
 ## Running locally
 
@@ -61,7 +61,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 | School setup (sections, capacity, schedules) | Own schedule | Own child | Own schedule | View | | | | | Full | Full | |
 | Grades | Own | Own | Own classes | Full | | | | | View | Full | |
 | Student attendance | Own | Own | Own classes | View | | | | | View | Full | |
-| Billing and payments | Own | Own | | Due dates | Full | | | | View | Full | |
+| Billing and payments | Own | Own | | Due dates | Full | | | | View, discounts | Full | |
 | Document requests | File | File | | Full | Payments | | | | View | Full | |
 | LMS | Own classes | | Own classes | | | | | | Full | Full | |
 | E-library | View | | File | View | View | View | View | View | Full | Full | |
@@ -118,6 +118,8 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Admin sets the fee schedule per grade level per school year (tuition, miscellaneous, laboratory, and other fees) and the required downpayment (default ₱5,000 for all grade levels; Admin can change it).
 - Registrar sets the payment schedule: fixed due dates for the school year that apply to every student. Changing a due date updates all statements at once.
 - Each registered student gets a statement of account (SOA). The fees are copied onto it at registration, so later changes to the fee schedule do not change bills already issued. The downpayment is due when the enrollment period closes; the balance after it is split evenly across the due dates.
+- Scholarships and discounts (Admin or Owner) lower the amount due, as a fixed amount or a percentage of one fee. A full scholarship enrolls the student without a payment. The Cashier records refunds, which cannot exceed what was paid.
+- Families get an email and an in-app reminder 3 days before each unpaid due date, and a notice the day after it passes.
 - Partial payments are allowed and are applied to the earliest unpaid installment. Past-due installments are flagged on the SOA and on the student and parent dashboards.
 - Three ways to pay, with no payment gateway:
 
@@ -128,7 +130,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 | Pay onsite | A payment slip with the SOA reference and amount due. | Cashier records the payment at the window and issues an official receipt. |
 
 - Uploaded payments go through `Pending Verification` → `Posted` or `Rejected` (with a reason shown to the payer). A payment still waiting for verification when the enrollment period closes keeps the student's slot until the Cashier decides.
-- Official receipts are numbered in sequence with no gaps. Each receipt has a print view; the browser's "Save as PDF" makes the PDF copy.
+- Official receipts are numbered in sequence with no gaps. Each receipt has a print view; the browser's "Save as PDF" makes the PDF copy. The Admin sets the receipt title, TIN, header lines (registered name, address, BIR permit), footer, and the next receipt number to match the school's BIR registration.
 
 ### 5. Document requests
 - Documents: Form 137 (SF10), certified true copy of SF9, certificate of enrollment, certificate of good moral character, certificate of grades, certificate of graduation.

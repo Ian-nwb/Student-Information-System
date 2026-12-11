@@ -11,6 +11,7 @@ import { school } from '../../lib/session'
 export default function Receipt() {
   const params = useParams()
   const [p] = createResource(() => params.id, (id) => api(`/payments/${id}`))
+  const [r] = createResource(() => api('/billing/payment-details'))
   return (
     <Show when={!p.error} fallback={<p class="panel p-4 text-danger" role="alert">{p.error.message}</p>}>
       <Show when={p.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
@@ -25,10 +26,13 @@ export default function Receipt() {
             <header class="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
               <div>
                 <School />
-                <Show when={school().address}><p class="mt-1 text-sm text-muted">{school().address}</p></Show>
+                <Show when={r.latest?.receipt_header} fallback={<Show when={school().address}><p class="mt-1 text-sm text-muted">{school().address}</p></Show>}>
+                  <p class="mt-1 text-sm whitespace-pre-line text-muted">{r.latest.receipt_header}</p>
+                </Show>
+                <Show when={r.latest?.receipt_tin}><p class="text-sm text-muted">TIN {r.latest.receipt_tin}</p></Show>
               </div>
               <div class="text-right">
-                <p class="text-sm font-semibold tracking-wide uppercase">Official receipt</p>
+                <p class="text-sm font-semibold tracking-wide uppercase">{r.latest?.receipt_title ?? 'Official receipt'}</p>
                 <p class="font-mono text-lg tabular-nums">No. {orNumber(p.latest.receipt_number)}</p>
                 <p class="text-sm text-muted">{when(p.latest.decided_at)}</p>
               </div>
@@ -56,6 +60,7 @@ export default function Receipt() {
               <span class="text-2xl font-semibold tabular-nums">{peso(p.latest.amount_centavos)}</span>
             </div>
             <p class="mt-8 text-sm">Received by {p.latest.decided_by}, Cashier</p>
+            <Show when={r.latest?.receipt_footer}><p class="mt-6 border-t border-line pt-3 text-xs whitespace-pre-line text-muted">{r.latest.receipt_footer}</p></Show>
           </article>
         </Show>
       </Show>

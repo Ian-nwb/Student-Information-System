@@ -94,7 +94,12 @@ pub async fn statement(app: &App, enrollment_id: i64) -> Result<Statement> {
         .ok_or(AppError::NotFound)?;
     s.fees = repo::fee_lines(&app.db, enrollment_id).await?;
     s.payments = repo::statement_payments(&app.db, enrollment_id).await?;
-    s.total_centavos = s.fees.iter().map(|f| f.amount_centavos).sum();
+    s.discounts = repo::discounts(&app.db, enrollment_id).await?;
+    s.refunds = repo::refunds(&app.db, enrollment_id).await?;
+    s.fees_centavos = s.fees.iter().map(|f| f.amount_centavos).sum();
+    s.discount_centavos = s.discounts.iter().map(|d| d.amount_centavos).sum();
+    s.refunded_centavos = s.refunds.iter().map(|r| r.amount_centavos).sum();
+    s.total_centavos = s.fees_centavos - s.discount_centavos;
     let sum = |status: &str| {
         s.payments
             .iter()
@@ -102,7 +107,7 @@ pub async fn statement(app: &App, enrollment_id: i64) -> Result<Statement> {
             .map(|p| p.amount_centavos)
             .sum::<i64>()
     };
-    s.paid_centavos = sum("posted");
+    s.paid_centavos = sum("posted") - s.refunded_centavos;
     s.pending_centavos = sum("pending");
     s.balance_centavos = s.total_centavos - s.paid_centavos;
     let due_dates = repo::statement_due_dates(&app.db, enrollment_id).await?;
@@ -507,6 +512,238 @@ pub async fn details(app: &App) -> Result<PaymentDetails> {
     Ok(repo::payment_details(&app.db).await?)
 }
 
+// Receipts
+
+pub async fn set_receipt_settings(app: &App, actor: &User, r: dto::ReceiptSettings) -> Result<()> {
+    repo::set_receipt_settings(
+        &app.db,
+        r.receipt_title.trim(),
+        r.receipt_tin.trim(),
+        r.receipt_header.trim(),
+        r.receipt_footer.trim(),
+    )
+    .await?;
+    let current = repo::payment_details(&app.db).await?.next_receipt_number;
+    if r.next_receipt_number != current
+        && repo::set_next_receipt_number(&app.db, r.next_receipt_number).await? == 0
+    {
+        return Err(bad(format!(
+            "Receipts up to no. {} are already issued. The next number must be {current} or higher.",
+            current - 1
+        )));
+    }
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.receipt_settings",
+        &format!("next no. {}", r.next_receipt_number),
+    )
+    .await?;
+    Ok(())
+}
+
+// Scholarships, discounts and refunds
+
+pub async fn add_discount(
+    app: &App,
+    actor: &User,
+    enrollment_id: i64,
+    d: dto::NewDiscount,
+) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    let account = repo::lock_account(&mut tx, enrollment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if account.amount_check(d.amount_centavos).is_err() {
+        return Err(bad("Enter an amount greater than zero"));
+    }
+    if d.amount_centavos > account.total_centavos {
+        return Err(bad(format!(
+            "Discounts cannot be more than the fees. At most {} is left to discount.",
+            peso(account.total_centavos)
+        )));
+    }
+    if account.total_centavos - d.amount_centavos < account.paid_centavos {
+        return Err(bad(format!(
+            "This would leave {} already paid above what is owed. Record a refund first.",
+            peso(account.paid_centavos - (account.total_centavos - d.amount_centavos))
+        )));
+    }
+    repo::insert_discount(
+        &mut tx,
+        enrollment_id,
+        d.name.trim(),
+        d.amount_centavos,
+        actor.id,
+    )
+    .await?;
+    // A full scholarship, or one that covers what is left of the downpayment, completes enrollment.
+    let after = repo::Account {
+        total_centavos: account.total_centavos - d.amount_centavos,
+        ..account
+    };
+    let enrolled = settle(&mut tx, enrollment_id, &after, 0).await?;
+    tx.commit().await?;
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.discount.add",
+        &format!(
+            "enrollment {enrollment_id}: {} {}",
+            d.name.trim(),
+            peso(d.amount_centavos)
+        ),
+    )
+    .await?;
+    let s = statement(app, enrollment_id).await?;
+    let mut text = format!(
+        "{} ({}) was applied to the account of {}. New balance {}.",
+        d.name.trim(),
+        peso(d.amount_centavos),
+        s.student_name,
+        peso(s.balance_centavos)
+    );
+    if enrolled {
+        text += " The student is now enrolled.";
+    }
+    notify(app, enrollment_id, "Discount applied", &text).await?;
+    Ok(())
+}
+
+pub async fn remove_discount(app: &App, actor: &User, id: i64) -> Result<()> {
+    let d = repo::discount(&app.db, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let mut tx = app.db.begin().await?;
+    repo::lock_account(&mut tx, d.enrollment_id).await?;
+    repo::delete_discount(&mut tx, id).await?;
+    tx.commit().await?;
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.discount.remove",
+        &format!(
+            "enrollment {}: {} {}",
+            d.enrollment_id,
+            d.name,
+            peso(d.amount_centavos)
+        ),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Money paid back to the family, for example after a withdrawal.
+pub async fn refund(app: &App, actor: &User, enrollment_id: i64, r: dto::NewRefund) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    let account = repo::lock_account(&mut tx, enrollment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    account.amount_check(r.amount_centavos)?;
+    if r.amount_centavos > account.paid_centavos {
+        return Err(bad(format!(
+            "A refund cannot be more than the {} paid",
+            peso(account.paid_centavos)
+        )));
+    }
+    repo::insert_refund(
+        &mut tx,
+        enrollment_id,
+        r.amount_centavos,
+        r.reason.trim(),
+        actor.id,
+    )
+    .await?;
+    tx.commit().await?;
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.refund",
+        &format!(
+            "enrollment {enrollment_id}: {} {}",
+            peso(r.amount_centavos),
+            r.reason.trim()
+        ),
+    )
+    .await?;
+    let s = statement(app, enrollment_id).await?;
+    let text = format!(
+        "A refund of {} was recorded for {}. Reason: {}",
+        peso(r.amount_centavos),
+        s.student_name,
+        r.reason.trim()
+    );
+    notify(app, enrollment_id, "Refund recorded", &text).await?;
+    Ok(())
+}
+
+// Reminders
+
+const REMIND_DAYS_BEFORE: i64 = 3;
+
+/// Which reminder an unpaid installment due on `due_on` needs today, if any:
+/// one in the 3 days before, and one past-due notice within a week after.
+pub fn reminder_kind(due_on: NaiveDate, today: NaiveDate) -> Option<&'static str> {
+    let days = (due_on - today).num_days();
+    match days {
+        0..=REMIND_DAYS_BEFORE => Some("upcoming"),
+        -7..=-1 => Some("past_due"),
+        _ => None,
+    }
+}
+
+/// Sends due-date reminders and past-due notices. Safe to run often: each is sent once.
+pub async fn send_reminders(app: &App) -> Result<usize> {
+    let today = today();
+    let from = today - chrono::Duration::days(7);
+    let to = today + chrono::Duration::days(REMIND_DAYS_BEFORE);
+    let mut sent = 0;
+    for enrollment_id in repo::enrollments_due_between(&app.db, from, to).await? {
+        let s = statement(app, enrollment_id).await?;
+        for i in &s.installments {
+            let (Some(due_on), true) = (i.due_on, i.paid_centavos < i.amount_centavos) else {
+                continue;
+            };
+            let Some(kind) = reminder_kind(due_on, today) else {
+                continue;
+            };
+            if !repo::mark_reminded(&app.db, enrollment_id, due_on, kind).await? {
+                continue;
+            }
+            let owed = peso(i.amount_centavos - i.paid_centavos);
+            let (title, text) = if kind == "upcoming" {
+                (
+                    "Payment due soon",
+                    format!(
+                        "{owed} for {} of {} is due on {}.",
+                        i.label.to_lowercase(),
+                        s.student_name,
+                        due_on.format("%B %-d, %Y")
+                    ),
+                )
+            } else {
+                (
+                    "Payment past due",
+                    format!(
+                        "{owed} for {} of {} was due on {} and is not yet paid.",
+                        i.label.to_lowercase(),
+                        s.student_name,
+                        due_on.format("%B %-d, %Y")
+                    ),
+                )
+            };
+            notify(app, enrollment_id, title, &text).await?;
+            let body = format!(
+                "Hello {},\n\n{text}\n\nSign in to see the statement of account and pay by QR, bank transfer or at the Cashier:\n{}/statements/{enrollment_id}\n\nIgnore this message if you have already paid.\n",
+                s.guardian_name, app.config.app_url
+            );
+            email::send(app, &s.guardian_email, title, body).await;
+            sent += 1;
+        }
+    }
+    Ok(sent)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,6 +785,17 @@ mod tests {
         assert!(plan[1].past_due);
         assert_eq!(plan[2].paid_centavos, 0);
         assert!(!plan[2].past_due);
+    }
+
+    #[test]
+    fn reminders_go_out_before_and_shortly_after_the_due_date() {
+        let due = d("2026-08-15");
+        assert_eq!(reminder_kind(due, d("2026-08-11")), None);
+        assert_eq!(reminder_kind(due, d("2026-08-12")), Some("upcoming"));
+        assert_eq!(reminder_kind(due, d("2026-08-15")), Some("upcoming"));
+        assert_eq!(reminder_kind(due, d("2026-08-16")), Some("past_due"));
+        assert_eq!(reminder_kind(due, d("2026-08-22")), Some("past_due"));
+        assert_eq!(reminder_kind(due, d("2026-08-23")), None);
     }
 
     #[test]

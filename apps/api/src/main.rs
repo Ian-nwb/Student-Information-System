@@ -77,7 +77,7 @@ async fn main() -> std::io::Result<()> {
     services::users::bootstrap(&app)
         .await
         .expect("could not create the initial accounts");
-    // Drops overdue registrations at startup and then every 10 minutes.
+    // Drops overdue registrations and sends payment reminders, at startup and every 10 minutes.
     let job = app.clone();
     actix_web::rt::spawn(async move {
         let mut tick = actix_web::rt::time::interval(std::time::Duration::from_secs(600));
@@ -87,6 +87,11 @@ async fn main() -> std::io::Result<()> {
                 Ok(0) => {}
                 Ok(n) => log::info!("dropped {n} overdue registrations"),
                 Err(e) => log::error!("dropping overdue registrations failed: {e:?}"),
+            }
+            match services::billing::send_reminders(&job).await {
+                Ok(0) => {}
+                Ok(n) => log::info!("sent {n} payment reminders"),
+                Err(e) => log::error!("sending payment reminders failed: {e:?}"),
             }
         }
     });

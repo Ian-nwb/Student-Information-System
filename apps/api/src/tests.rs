@@ -1579,4 +1579,218 @@ async fn billing_flow(db: PgPool) {
         (read["bank_name"].as_str(), read["has_qr"].as_bool()),
         (Some("BDO"), Some(false))
     );
+
+    // Receipt wording and numbering belong to the school's Admin. The series only moves forward.
+    let receipt = |next: i64| {
+        Some(json!({
+            "receipt_title": "Official receipt", "receipt_tin": "123-456-789-000",
+            "receipt_header": "Your School Name, Inc.\nBIR Permit No. 0000-000-00000", "receipt_footer": "Keep this receipt.",
+            "next_receipt_number": next
+        }))
+    };
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/billing/receipt-settings",
+            cashier,
+            receipt(501)
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(srv, PUT, "/api/billing/receipt-settings", admin, receipt(2)).0,
+        400,
+        "already issued"
+    );
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/billing/receipt-settings",
+            admin,
+            receipt(501)
+        )
+        .0,
+        204
+    );
+    let (_, cash, _) = call!(
+        srv,
+        POST,
+        &format!("/api/statements/{cruz}/onsite"),
+        cashier,
+        onsite(100_000)
+    );
+    assert_eq!(cash["receipt_number"], 501);
+    // Paid so far: 5,000 + 3,000 + 1,000 = 9,000 of 25,000.50.
+
+    // Scholarships: Admin grants, the Cashier and Registrar cannot.
+    let discount =
+        |name: &str, amount: i64| Some(json!({ "name": name, "amount_centavos": amount }));
+    let path = format!("/api/statements/{cruz}/discounts");
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &path,
+            cashier,
+            discount("Academic scholarship", 1_000_000)
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &path,
+            registrar,
+            discount("Academic scholarship", 1_000_000)
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &path,
+            admin,
+            discount("Academic scholarship", 1_000_000)
+        )
+        .0,
+        204
+    );
+    let (_, soa, _) = call!(srv, GET, &statement, parent, None::<Value>);
+    assert_eq!(
+        (
+            soa["fees_centavos"].as_i64(),
+            soa["total_centavos"].as_i64()
+        ),
+        (Some(2_500_050), Some(1_500_050))
+    );
+    assert_eq!(soa["balance_centavos"], 600_050);
+    let (status, body, _) = call!(
+        srv,
+        POST,
+        &path,
+        admin,
+        discount("Sibling discount", 700_000)
+    );
+    assert!(
+        body["error"].as_str().unwrap().contains("refund"),
+        "{status} {body}"
+    );
+    assert_eq!(
+        call!(srv, POST, &path, admin, discount("Too much", 9_000_000)).0,
+        400
+    );
+
+    // Refunds: at most what was paid.
+    let refund = |amount: i64| {
+        Some(json!({ "amount_centavos": amount, "reason": "Overpayment returned in cash." }))
+    };
+    let path = format!("/api/statements/{cruz}/refunds");
+    assert_eq!(call!(srv, POST, &path, admin, refund(100_000)).0, 403);
+    assert_eq!(call!(srv, POST, &path, cashier, refund(5_000_000)).0, 400);
+    assert_eq!(call!(srv, POST, &path, cashier, refund(100_000)).0, 204);
+    let (_, soa, _) = call!(srv, GET, &statement, parent, None::<Value>);
+    assert_eq!(
+        (
+            soa["paid_centavos"].as_i64(),
+            soa["balance_centavos"].as_i64()
+        ),
+        (Some(800_000), Some(700_050))
+    );
+    let discount_id = soa["discounts"][0]["id"].as_i64().unwrap();
+    assert_eq!(
+        call!(
+            srv,
+            DELETE,
+            &format!("/api/discounts/{discount_id}"),
+            admin,
+            None::<Value>
+        )
+        .0,
+        204
+    );
+    let (_, soa, _) = call!(srv, GET, &statement, parent, None::<Value>);
+    assert_eq!(soa["balance_centavos"], 1_700_050);
+
+    // A full scholarship completes enrollment without a payment.
+    sqlx::query("UPDATE school_years SET enrollment_closes_on = $2 WHERE id = $1")
+        .bind(sy)
+        .bind(today + chrono::Days::new(30))
+        .execute(&db)
+        .await
+        .unwrap();
+    let (_, body) = call_with!(
+        srv,
+        POST,
+        "/api/public/applications",
+        ("x-forwarded-for", "10.1.0.9"),
+        Some(application("Santos", 7, "santos@example.test"))
+    );
+    let scholar = body["reference"].as_str().unwrap()[4..]
+        .parse::<i64>()
+        .unwrap();
+    let (status, _, _) = call!(
+        srv,
+        POST,
+        &format!("/api/enrollments/{scholar}/register"),
+        registrar,
+        Some(json!({ "section_id": section }))
+    );
+    assert_eq!(status, 200);
+    let path = format!("/api/statements/{scholar}/discounts");
+    // Tuition was raised above, so this student's fees are higher than the first two.
+    let (_, fresh, _) = call!(
+        srv,
+        GET,
+        &format!("/api/statements/{scholar}"),
+        cashier,
+        None::<Value>
+    );
+    let full = fresh["total_centavos"].as_i64().unwrap();
+    assert_eq!(full, 9_500_050);
+    assert_eq!(
+        call!(srv, POST, &path, owner, discount("Full scholarship", full)).0,
+        204
+    );
+    let (_, detail, _) = call!(
+        srv,
+        GET,
+        &format!("/api/enrollments/{scholar}"),
+        registrar,
+        None::<Value>
+    );
+    assert_eq!(detail["status"], "enrolled");
+
+    // Reminders: once, three days before an unpaid due date.
+    sqlx::query("INSERT INTO due_dates (school_year_id, due_on) VALUES ($1, $2)")
+        .bind(sy)
+        .bind(services::billing::today() + chrono::Days::new(2))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        services::billing::send_reminders(&app).await.unwrap(),
+        1,
+        "only the Cruz account owes on that date"
+    );
+    assert_eq!(
+        services::billing::send_reminders(&app).await.unwrap(),
+        0,
+        "not sent twice"
+    );
+    let (_, notes, _) = call!(srv, GET, "/api/notifications", parent, None::<Value>);
+    assert!(
+        notes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["title"] == "Payment due soon"),
+        "{notes}"
+    );
 }

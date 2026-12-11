@@ -76,7 +76,19 @@ pub struct Statement {
     #[sqlx(skip)]
     pub fees: Vec<FeeLine>,
     #[sqlx(skip)]
+    pub discounts: Vec<Discount>,
+    #[sqlx(skip)]
+    pub refunds: Vec<Refund>,
+    #[sqlx(skip)]
+    pub fees_centavos: i64,
+    #[sqlx(skip)]
+    pub discount_centavos: i64,
+    #[sqlx(skip)]
+    pub refunded_centavos: i64,
+    /// Fees less discounts: what the student owes in all.
+    #[sqlx(skip)]
     pub total_centavos: i64,
+    /// Posted payments less refunds.
     #[sqlx(skip)]
     pub paid_centavos: i64,
     #[sqlx(skip)]
@@ -97,4 +109,27 @@ pub struct PaymentDetails {
     pub bank_account_name: String,
     pub bank_account_number: String,
     pub has_qr: bool,
+    pub receipt_title: String,
+    pub receipt_tin: String,
+    pub receipt_header: String,
+    pub receipt_footer: String,
+    pub next_receipt_number: i64,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Discount {
+    pub id: i64,
+    pub name: String,
+    pub amount_centavos: i64,
+    pub granted_by: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Refund {
+    pub id: i64,
+    pub amount_centavos: i64,
+    pub reason: String,
+    pub created_by: Option<String>,
+    pub created_at: DateTime<Utc>,
 }

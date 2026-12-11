@@ -24,7 +24,7 @@ export default function DueDates() {
     <>
       <PageHeader title="Payment due dates" />
       <p class="mb-4 max-w-2xl text-sm text-muted">
-        After the downpayment, each student's balance is split evenly across these dates. Changes apply to every statement in the school year right away.
+        After the downpayment, each student's balance is split evenly across these dates. Changes apply to every statement in the school year right away. Families get a reminder 3 days before each date and a notice the day after if it is still unpaid.
       </p>
       <select class="input mb-4 sm:w-64" aria-label="School year" onChange={(e) => setPicked(Number(e.currentTarget.value))}>
         <For each={lookups.latest?.school_years}>{(y) => <option value={y.id} selected={y.id === year()?.id}>{y.name}</option>}</For>

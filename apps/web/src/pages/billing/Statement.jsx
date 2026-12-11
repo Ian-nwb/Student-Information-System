@@ -149,10 +149,84 @@ function OnsiteForm(props) {
   )
 }
 
+/** Admin: a scholarship or discount, as an amount or a percentage of one fee. */
+function DiscountForm(props) {
+  const { busy, error, run } = createAction()
+  const [mode, setMode] = createSignal('percent')
+  const [percent, setPercent] = createSignal('')
+  const [fee, setFee] = createSignal(0)
+  const fromPercent = () => {
+    const p = Number(percent())
+    return p > 0 && p <= 100 ? Math.round((props.fees[fee()]?.amount_centavos ?? 0) * p / 100) : NaN
+  }
+  function submit(e) {
+    e.preventDefault()
+    const f = Object.fromEntries(new FormData(e.currentTarget))
+    const amount = mode() === 'percent' ? fromPercent() : toCentavos(f.amount)
+    if (Number.isNaN(amount) || amount <= 0) return run(() => Promise.reject(new Error(mode() === 'percent' ? 'Enter a percentage from 1 to 100' : 'Enter the amount as a number')))
+    const name = mode() === 'percent' ? `${f.name} (${percent()}% of ${props.fees[fee()].name})` : f.name
+    run(() => api(`/statements/${props.id}/discounts`, { method: 'POST', body: { name, amount_centavos: amount } })).then((ok) => ok && props.onDone())
+  }
+  return (
+    <form class="space-y-4" onSubmit={submit}>
+      <Message tone="danger">{error()}</Message>
+      <Field label="Name" hint="For example Academic scholarship, Sibling discount, Employee dependent.">
+        <input class="input" name="name" required minlength="2" maxlength="80" />
+      </Field>
+      <fieldset class="flex gap-4 text-sm">
+        <legend class="mb-1 font-medium">Discount by</legend>
+        <label class="flex min-h-11 items-center gap-2"><input type="radio" checked={mode() === 'percent'} onChange={() => setMode('percent')} class="accent-[var(--color-accent)]" /> Percentage of a fee</label>
+        <label class="flex min-h-11 items-center gap-2"><input type="radio" checked={mode() === 'amount'} onChange={() => setMode('amount')} class="accent-[var(--color-accent)]" /> Fixed amount</label>
+      </fieldset>
+      <Show
+        when={mode() === 'percent'}
+        fallback={<Field label="Amount (PHP)"><input class="input tabular-nums" name="amount" inputmode="decimal" required /></Field>}
+      >
+        <div class="grid grid-cols-[6rem_1fr] gap-3">
+          <Field label="Percent"><input class="input tabular-nums" inputmode="decimal" required value={percent()} onInput={(e) => setPercent(e.currentTarget.value)} /></Field>
+          <Field label="Of">
+            <select class="input" onChange={(e) => setFee(Number(e.currentTarget.value))}>
+              <For each={props.fees}>{(f, i) => <option value={i()}>{f.name}, {peso(f.amount_centavos)}</option>}</For>
+            </select>
+          </Field>
+        </div>
+        <Show when={!Number.isNaN(fromPercent())}><p class="text-sm">Discount: <span class="font-semibold tabular-nums">{peso(fromPercent())}</span></p></Show>
+      </Show>
+      <button class="btn btn-primary" disabled={busy()}>Apply discount</button>
+    </form>
+  )
+}
+
+/** Cashier: money returned to the family. */
+function RefundForm(props) {
+  const { busy, error, run } = createAction()
+  function submit(e) {
+    e.preventDefault()
+    const f = Object.fromEntries(new FormData(e.currentTarget))
+    const problem = amountError(f.amount)
+    if (problem) return run(() => Promise.reject(new Error(problem)))
+    run(() => api(`/statements/${props.id}/refunds`, { method: 'POST', body: { amount_centavos: toCentavos(f.amount), reason: f.reason } })).then((ok) => ok && props.onDone())
+  }
+  return (
+    <form class="space-y-4" onSubmit={submit}>
+      <p class="text-sm text-muted">Record money already returned to the family. It is subtracted from the amount paid.</p>
+      <Message tone="danger">{error()}</Message>
+      <Field label="Amount refunded (PHP)"><input class="input tabular-nums" name="amount" inputmode="decimal" required /></Field>
+      <Field label="Reason" hint="For example Withdrawal before classes started, per school refund policy.">
+        <textarea class="input min-h-20" name="reason" required minlength="5" maxlength="300" />
+      </Field>
+      <button class="btn btn-danger" disabled={busy()}>Record refund</button>
+    </form>
+  )
+}
+
 export default function Statement() {
   const params = useParams()
   const staff = can('billing.view')
   const manage = can('billing.manage')
+  const discount = can('billing.discount')
+  const { error: removeError, run: runRemove } = createAction()
+  const removeDiscount = (d) => confirm(`Remove ${d.name}? The balance goes up by ${peso(d.amount_centavos)}.`) && runRemove(() => api(`/discounts/${d.id}`, { method: 'DELETE' })).then((ok) => ok && refetch())
   const [s, { refetch }] = createResource(() => params.id, (id) => api(`/statements/${id}`))
   const [drawer, setDrawer] = createSignal(null) // 'pay' | 'onsite' | payment
   const active = () => ['registered', 'enrolled'].includes(s.latest?.status)
@@ -170,6 +244,12 @@ export default function Statement() {
             <Show when={active() && !staff && s.latest.balance_centavos > 0}>
               <button class="btn btn-primary" onClick={() => setDrawer('pay')}>Pay</button>
             </Show>
+            <Show when={discount && active()}>
+              <button class="btn" onClick={() => setDrawer('discount')}>Add discount</button>
+            </Show>
+            <Show when={manage && s.latest.paid_centavos > 0}>
+              <button class="btn" onClick={() => setDrawer('refund')}>Record refund</button>
+            </Show>
             <Show when={active() && manage && s.latest.balance_centavos > 0}>
               <button class="btn btn-primary" onClick={() => setDrawer('onsite')}>Record cash payment</button>
             </Show>
@@ -186,7 +266,7 @@ export default function Statement() {
           <dl class="panel mb-4 grid grid-cols-2 divide-line text-sm sm:grid-cols-4 sm:divide-x">
             <For
               each={[
-                ['Total fees', s.latest.total_centavos],
+                ['Amount due', s.latest.total_centavos],
                 ['Paid', s.latest.paid_centavos],
                 ['Balance', s.latest.balance_centavos],
                 ['Past due', s.latest.past_due_centavos],
@@ -200,6 +280,7 @@ export default function Statement() {
               )}
             </For>
           </dl>
+          <Message tone="danger">{removeError()}</Message>
           <Show when={s.latest.pending_centavos > 0}>
             <p class="mb-4 text-sm text-muted">{peso(s.latest.pending_centavos)} is waiting for the Cashier to verify.</p>
           </Show>
@@ -257,6 +338,20 @@ export default function Statement() {
             </ul>
           </Show>
 
+          <Show when={s.latest.refunds.length}>
+            <h2 class="mt-6 mb-2 font-semibold">Refunds</h2>
+            <ul class="panel divide-y divide-line text-sm">
+              <For each={s.latest.refunds}>
+                {(r) => (
+                  <li class="px-4 py-3">
+                    <span class="block font-medium tabular-nums">{peso(r.amount_centavos)}</span>
+                    <span class="text-muted">{when(r.created_at)} by {r.created_by ?? 'unknown'}. {r.reason}</span>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+
           <h2 class="mt-6 mb-2 font-semibold">Assessed fees</h2>
           <dl class="panel divide-y divide-line text-sm">
             <For each={s.latest.fees}>
@@ -264,7 +359,26 @@ export default function Statement() {
                 <div class="flex justify-between gap-3 px-4 py-2"><dt>{f.name}</dt><dd class="tabular-nums">{peso(f.amount_centavos)}</dd></div>
               )}
             </For>
-            <div class="flex justify-between gap-3 px-4 py-2 font-semibold"><dt>Total</dt><dd class="tabular-nums">{peso(s.latest.total_centavos)}</dd></div>
+            <Show when={s.latest.discounts.length}>
+              <div class="flex justify-between gap-3 px-4 py-2"><dt>Total fees</dt><dd class="tabular-nums">{peso(s.latest.fees_centavos)}</dd></div>
+              <For each={s.latest.discounts}>
+                {(d) => (
+                  <div class="flex items-center justify-between gap-3 px-4 py-2">
+                    <dt>
+                      {d.name}
+                      <span class="block text-xs text-muted">Granted by {d.granted_by ?? 'unknown'}, {when(d.created_at)}</span>
+                    </dt>
+                    <dd class="flex items-center gap-2 whitespace-nowrap tabular-nums">
+                      -{peso(d.amount_centavos)}
+                      <Show when={discount}>
+                        <button class="btn btn-danger border-0" aria-label={`Remove ${d.name}`} onClick={() => removeDiscount(d)}>Remove</button>
+                      </Show>
+                    </dd>
+                  </div>
+                )}
+              </For>
+            </Show>
+            <div class="flex justify-between gap-3 px-4 py-2 font-semibold"><dt>Amount due</dt><dd class="tabular-nums">{peso(s.latest.total_centavos)}</dd></div>
             <div class="flex justify-between gap-3 px-4 py-2 text-muted">
               <dt>Downpayment{s.latest.enrollment_closes_on ? `, due by ${formatDate(s.latest.enrollment_closes_on)}` : ''}</dt>
               <dd class="tabular-nums">{peso(Math.min(s.latest.downpayment_centavos, s.latest.total_centavos))}</dd>
@@ -274,11 +388,13 @@ export default function Statement() {
           <Drawer
             open={!!drawer()}
             onClose={() => setDrawer(null)}
-            title={drawer() === 'pay' ? 'Pay' : drawer() === 'onsite' ? 'Record cash payment' : 'Review payment'}
+            title={{ pay: 'Pay', onsite: 'Record cash payment', discount: 'Add scholarship or discount', refund: 'Record refund' }[drawer()] ?? 'Review payment'}
           >
             <Switch>
               <Match when={drawer() === 'pay'}><PayForm statement={s.latest} onDone={refetch} /></Match>
               <Match when={drawer() === 'onsite'}><OnsiteForm id={s.latest.enrollment_id} onDone={refetch} /></Match>
+              <Match when={drawer() === 'discount'}><DiscountForm id={s.latest.enrollment_id} fees={s.latest.fees} onDone={() => { refetch(); setDrawer(null) }} /></Match>
+              <Match when={drawer() === 'refund'}><RefundForm id={s.latest.enrollment_id} onDone={() => { refetch(); setDrawer(null) }} /></Match>
               <Match when={drawer() && typeof drawer() === 'object'}><PaymentReview payment={drawer()} onDone={() => { refetch(); setDrawer(null) }} /></Match>
             </Switch>
           </Drawer>

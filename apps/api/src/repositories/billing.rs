@@ -1,7 +1,9 @@
 use chrono::NaiveDate;
 use sqlx::{PgConnection, PgPool};
 
-use crate::models::billing::{DueDate, FeeLine, Payment, PaymentDetails, Statement, StatementRow};
+use crate::models::billing::{
+    Discount, DueDate, FeeLine, Payment, PaymentDetails, Refund, Statement, StatementRow,
+};
 
 const NAME: &str = "s.last_name || ', ' || s.first_name || CASE WHEN s.middle_name = '' THEN '' ELSE ' ' || s.middle_name END";
 
@@ -120,8 +122,12 @@ pub async fn statement_due_dates(db: &PgPool, enrollment_id: i64) -> sqlx::Resul
     .await
 }
 
-const TOTALS: &str = "coalesce((SELECT sum(amount_centavos) FROM enrollment_fees f WHERE f.enrollment_id = e.id), 0)::bigint AS total_centavos, \
-     coalesce((SELECT sum(amount_centavos) FROM payments p WHERE p.enrollment_id = e.id AND p.status = 'posted'), 0)::bigint AS paid_centavos, \
+/// total is the fees less discounts; paid is posted payments less refunds.
+const TOTALS: &str = "coalesce((SELECT sum(amount_centavos) FROM enrollment_fees f WHERE f.enrollment_id = e.id), 0)::bigint AS fees_centavos, \
+     (coalesce((SELECT sum(amount_centavos) FROM enrollment_fees f WHERE f.enrollment_id = e.id), 0) \
+      - coalesce((SELECT sum(amount_centavos) FROM enrollment_discounts d WHERE d.enrollment_id = e.id), 0))::bigint AS total_centavos, \
+     (coalesce((SELECT sum(amount_centavos) FROM payments p WHERE p.enrollment_id = e.id AND p.status = 'posted'), 0) \
+      - coalesce((SELECT sum(amount_centavos) FROM refunds r WHERE r.enrollment_id = e.id), 0))::bigint AS paid_centavos, \
      coalesce((SELECT sum(amount_centavos) FROM payments p WHERE p.enrollment_id = e.id AND p.status = 'pending'), 0)::bigint AS pending_centavos";
 
 pub async fn statements(
@@ -242,6 +248,19 @@ pub struct Account {
     pub pending_centavos: i64,
 }
 
+impl Account {
+    /// The amount is a positive, sane number of centavos.
+    pub fn amount_check(&self, amount: i64) -> crate::error::Result<()> {
+        if (1..=crate::dto::setup::MAX_CENTAVOS).contains(&amount) {
+            Ok(())
+        } else {
+            Err(crate::error::AppError::BadRequest(
+                "Enter an amount greater than zero".into(),
+            ))
+        }
+    }
+}
+
 /// Locks the enrollment so concurrent payments see each other's totals.
 pub async fn lock_account(
     tx: &mut PgConnection,
@@ -358,7 +377,8 @@ pub async fn is_family(db: &PgPool, user_id: i64, enrollment_id: i64) -> sqlx::R
 
 pub async fn payment_details(db: &PgPool) -> sqlx::Result<PaymentDetails> {
     sqlx::query_as(
-        "SELECT bank_name, bank_account_name, bank_account_number, payment_qr_file_id IS NOT NULL AS has_qr FROM settings",
+        "SELECT bank_name, bank_account_name, bank_account_number, payment_qr_file_id IS NOT NULL AS has_qr, \
+         receipt_title, receipt_tin, receipt_header, receipt_footer, last_receipt_number + 1 AS next_receipt_number FROM settings",
     )
     .fetch_one(db)
     .await
@@ -393,4 +413,150 @@ pub async fn qr_file_id(db: &PgPool) -> sqlx::Result<Option<i64>> {
     sqlx::query_scalar("SELECT payment_qr_file_id FROM settings")
         .fetch_one(db)
         .await
+}
+
+pub async fn set_receipt_settings(
+    db: &PgPool,
+    title: &str,
+    tin: &str,
+    header: &str,
+    footer: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE settings SET receipt_title = $1, receipt_tin = $2, receipt_header = $3, receipt_footer = $4")
+        .bind(title)
+        .bind(tin)
+        .bind(header)
+        .bind(footer)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Moves the receipt series forward, for example to the start of a new BIR-approved range.
+/// Never backward, so a number cannot be issued twice.
+pub async fn set_next_receipt_number(db: &PgPool, next: i64) -> sqlx::Result<u64> {
+    let done = sqlx::query(
+        "UPDATE settings SET last_receipt_number = $1 - 1 WHERE $1 - 1 >= last_receipt_number",
+    )
+    .bind(next)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+// Discounts and refunds
+
+pub async fn discounts(db: &PgPool, enrollment_id: i64) -> sqlx::Result<Vec<Discount>> {
+    sqlx::query_as(
+        "SELECT d.id, d.name, d.amount_centavos, u.full_name AS granted_by, d.created_at FROM enrollment_discounts d \
+         LEFT JOIN users u ON u.id = d.granted_by WHERE d.enrollment_id = $1 ORDER BY d.id",
+    )
+    .bind(enrollment_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn insert_discount(
+    tx: &mut PgConnection,
+    enrollment_id: i64,
+    name: &str,
+    amount: i64,
+    by: i64,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO enrollment_discounts (enrollment_id, name, amount_centavos, granted_by) VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(enrollment_id)
+    .bind(name)
+    .bind(amount)
+    .bind(by)
+    .fetch_one(tx)
+    .await
+}
+
+#[derive(sqlx::FromRow)]
+pub struct DiscountRow {
+    pub enrollment_id: i64,
+    pub name: String,
+    pub amount_centavos: i64,
+}
+
+pub async fn discount(db: &PgPool, id: i64) -> sqlx::Result<Option<DiscountRow>> {
+    sqlx::query_as(
+        "SELECT enrollment_id, name, amount_centavos FROM enrollment_discounts WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn delete_discount(tx: &mut PgConnection, id: i64) -> sqlx::Result<u64> {
+    let done = sqlx::query("DELETE FROM enrollment_discounts WHERE id = $1")
+        .bind(id)
+        .execute(tx)
+        .await?;
+    Ok(done.rows_affected())
+}
+
+pub async fn refunds(db: &PgPool, enrollment_id: i64) -> sqlx::Result<Vec<Refund>> {
+    sqlx::query_as(
+        "SELECT r.id, r.amount_centavos, r.reason, u.full_name AS created_by, r.created_at FROM refunds r \
+         LEFT JOIN users u ON u.id = r.created_by WHERE r.enrollment_id = $1 ORDER BY r.id",
+    )
+    .bind(enrollment_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn insert_refund(
+    tx: &mut PgConnection,
+    enrollment_id: i64,
+    amount: i64,
+    reason: &str,
+    by: i64,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar("INSERT INTO refunds (enrollment_id, amount_centavos, reason, created_by) VALUES ($1, $2, $3, $4) RETURNING id")
+        .bind(enrollment_id)
+        .bind(amount)
+        .bind(reason)
+        .bind(by)
+        .fetch_one(tx)
+        .await
+}
+
+// Reminders
+
+/// Active enrollments in school years with a due date, or an enrollment
+/// deadline, between `from` and `to`.
+pub async fn enrollments_due_between(
+    db: &PgPool,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> sqlx::Result<Vec<i64>> {
+    sqlx::query_scalar(
+        "SELECT e.id FROM enrollments e JOIN school_years y ON y.id = e.school_year_id \
+         WHERE e.status IN ('registered', 'enrolled') AND e.downpayment_centavos IS NOT NULL \
+         AND (y.enrollment_closes_on BETWEEN $1 AND $2 \
+              OR EXISTS (SELECT 1 FROM due_dates d WHERE d.school_year_id = y.id AND d.due_on BETWEEN $1 AND $2))",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(db)
+    .await
+}
+
+/// Records a reminder. False when it was already sent.
+pub async fn mark_reminded(
+    db: &PgPool,
+    enrollment_id: i64,
+    due_on: NaiveDate,
+    kind: &str,
+) -> sqlx::Result<bool> {
+    let done = sqlx::query("INSERT INTO billing_reminders (enrollment_id, due_on, kind) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+        .bind(enrollment_id)
+        .bind(due_on)
+        .bind(kind)
+        .execute(db)
+        .await?;
+    Ok(done.rows_affected() == 1)
 }

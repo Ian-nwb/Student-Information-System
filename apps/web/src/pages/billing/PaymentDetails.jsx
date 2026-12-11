@@ -7,6 +7,15 @@ export default function PaymentDetails() {
   const [qrVersion, setQrVersion] = createSignal(Date.now())
   const bank = createAction()
   const qr = createAction()
+  const receipt = createAction()
+  const [receiptSaved, setReceiptSaved] = createSignal(false)
+  function saveReceipt(e) {
+    e.preventDefault()
+    setReceiptSaved(false)
+    const body = Object.fromEntries(new FormData(e.currentTarget))
+    body.next_receipt_number = Number(body.next_receipt_number)
+    receipt.run(() => api('/billing/receipt-settings', { method: 'PUT', body })).then((ok) => ok && (setReceiptSaved(true), refetch()))
+  }
   const [saved, setSaved] = createSignal(false)
 
   function save(e) {
@@ -26,7 +35,7 @@ export default function PaymentDetails() {
 
   return (
     <>
-      <PageHeader title="Payment details" />
+      <PageHeader title="Payment and receipt details" />
       <p class="mb-4 max-w-2xl text-sm text-muted">Shown to students and parents when they pay. Double-check the account number: payments sent to a wrong account cannot be recovered by the school.</p>
       <Show when={details.latest} fallback={<p class="text-muted" role="status">{details.error ? details.error.message : 'Loading'}</p>}>
         <div class="grid gap-4 md:grid-cols-2">
@@ -56,6 +65,28 @@ export default function PaymentDetails() {
               </Show>
             </div>
           </section>
+          <form class="panel space-y-4 p-4 md:col-span-2" onSubmit={saveReceipt}>
+            <h2 class="font-semibold">Receipts</h2>
+            <p class="text-sm text-muted">Match these to the school's BIR registration. They print on every receipt from now on.</p>
+            <Message tone="danger">{receipt.error()}</Message>
+            <Show when={receiptSaved()}><Message tone="ok">Saved.</Message></Show>
+            <div class="grid gap-4 md:grid-cols-3">
+              <Field label="Title"><input class="input" name="receipt_title" value={details.latest.receipt_title} required maxlength="60" /></Field>
+              <Field label="TIN"><input class="input font-mono" name="receipt_tin" value={details.latest.receipt_tin} maxlength="30" placeholder="000-000-000-000" /></Field>
+              <Field label="Next receipt number" hint="Can only move forward.">
+                <input class="input font-mono tabular-nums" name="next_receipt_number" type="number" min="1" value={details.latest.next_receipt_number} required />
+              </Field>
+            </div>
+            <div class="grid gap-4 md:grid-cols-2">
+              <Field label="Header lines" hint="Registered name, address, BIR permit or ATP number. One per line.">
+                <textarea class="input min-h-24" name="receipt_header" maxlength="500">{details.latest.receipt_header}</textarea>
+              </Field>
+              <Field label="Footer" hint="For example the validity statement your BIR permit requires.">
+                <textarea class="input min-h-24" name="receipt_footer" maxlength="500">{details.latest.receipt_footer}</textarea>
+              </Field>
+            </div>
+            <button class="btn btn-primary" disabled={receipt.busy()}>Save receipt settings</button>
+          </form>
         </div>
       </Show>
     </>

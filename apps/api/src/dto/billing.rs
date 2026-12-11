@@ -58,3 +58,35 @@ pub struct StatementFilter {
     pub unpaid: bool,
     pub page: Option<i64>,
 }
+
+#[derive(Deserialize, Validate)]
+pub struct ReceiptSettings {
+    #[validate(length(min = 1, max = 60, message = "Enter the receipt title"))]
+    pub receipt_title: String,
+    #[validate(length(max = 30, message = "The TIN is too long"))]
+    pub receipt_tin: String,
+    #[validate(length(max = 500, message = "The header is too long"))]
+    pub receipt_header: String,
+    #[validate(length(max = 500, message = "The footer is too long"))]
+    pub receipt_footer: String,
+    #[validate(range(
+        min = 1,
+        max = 999_999_999,
+        message = "Enter a receipt number from 1 to 999999999"
+    ))]
+    pub next_receipt_number: i64,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct NewDiscount {
+    #[validate(length(min = 2, max = 120, message = "Name the scholarship or discount"))]
+    pub name: String,
+    pub amount_centavos: i64,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct NewRefund {
+    pub amount_centavos: i64,
+    #[validate(length(min = 5, max = 300, message = "Give the reason for the refund"))]
+    pub reason: String,
+}

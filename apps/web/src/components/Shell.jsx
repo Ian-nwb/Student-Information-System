@@ -20,7 +20,7 @@ const NAV = [
   { group: 'School setup', href: '/setup/rooms', label: 'Rooms', icon: DoorOpen, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/fees', label: 'Fees', icon: Banknote, permission: 'setup.view' },
   { group: 'Administration', href: '/users', label: 'Users', icon: Users, permission: 'users.manage' },
-  { group: 'Administration', href: '/billing/payment-details', label: 'Payment details', icon: Landmark, permission: 'settings.manage' },
+  { group: 'Administration', href: '/billing/payment-details', label: 'Payment and receipts', icon: Landmark, permission: 'settings.manage' },
   { group: 'Administration', href: '/branding', label: 'School branding', icon: Palette, permission: 'settings.manage' },
   { group: 'System', href: '/audit-log', label: 'Audit log', icon: ScrollText, permission: 'audit.view' },
   { group: 'System', href: '/maintenance', label: 'Maintenance mode', icon: Wrench, permission: 'maintenance.manage' },
