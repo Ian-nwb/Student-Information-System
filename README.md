@@ -124,8 +124,12 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 
 ### 3. Attendance management
 - **Students:** daily attendance per section (present, absent, late, excused). The adviser either marks it in the app or imports a CSV. Monthly summary visible to the student and parents.
-- **Employees:** HR imports the biometric device export for each payroll cutoff. The system computes absences, late minutes, undertime, and overtime against each employee's schedule. HR reviews and can correct entries before payroll. Approved leave fills in automatically. Employees see their own record.
-- **CSV import with column mapping:** devices and files use different layouts, so the import screen asks which column holds the ID, date, time in, and time out (or status, for students). For students, the adviser can download a template with the section's learners already listed. The mapping is saved per source and reused next time. Rows that do not match a student or employee are listed for review instead of being dropped.
+- **Employees (daily time record):** every employee (everyone except students) clocks in and out in the app, on their phone or on a shared tablet at the entrance. The browser camera takes a photo at each time in and time out. The time comes from the server (Manila time), not the device clock.
+  - No facial recognition and no biometric device. The photo is only a record HR can look at to discourage buddy punching.
+  - Photos are stored in Cloudinary as private files, like payment receipts. Only HR and the employee can open them, and they are deleted after a retention period HR sets (Data Privacy Act).
+  - If the camera is blocked or the phone has no camera, the employee cannot clock in. HR adds the entry by hand with a reason, which is logged.
+  - The system computes absences, late minutes, undertime, and overtime against each employee's schedule. HR reviews each cutoff, with the photos beside each entry, and can correct entries before payroll. Approved leave fills in automatically. Employees see their own record.
+- **Student CSV import with column mapping:** attendance devices and files use different layouts, so the import screen asks which column holds the student number or LRN, the date, and the status. The adviser can download a template with the section's learners already listed. The mapping is saved and reused next time. Rows that do not match a learner are listed for review instead of being dropped.
 
 ### 4. Billing and payments
 - Admin sets the fee schedule per grade level per school year (tuition, miscellaneous, laboratory, and other fees) and the required downpayment (default ₱5,000 for all grade levels; Admin can change it).
@@ -369,8 +373,20 @@ erDiagram
 | 4. Billing | Payment schedule and due dates, downpayment rule, statement of account, QR / bank / onsite payments, receipt verification, official receipts |
 | 5. Academics | Grade encoding with DepEd computation, grade locking and release, student attendance with CSV import, SF9 report card |
 | 6. Registrar services | Document requests from the portal and the public graduate form, fees, release tracking |
-| 7. HR and payroll | Employee records, biometric CSV import with column mapping, leave management, payroll runs, payslips, remittance exports |
+| 7. HR and payroll | Employee records, camera daily time record (time in and out with a photo, no facial recognition), leave management, payroll runs, payslips, remittance exports |
 | 8. LMS, e-library, evaluation | Class announcements and materials, research repository with faculty submissions and Admin approval, faculty evaluation |
 | 9. Ticketing | Maintenance and IT tickets, queues, comments |
 | 10. Reports | CSV export on all tables, PDF documents, Owner dashboard |
 | 11. Hardening | Audit log review, demo seed and reset, testing, documentation |
+
+### Backlog
+
+Smaller items to schedule into the phases above:
+
+- Option for the Registrar (or an academic coordinator role) to edit subjects and class schedules, for schools where the principal does not build the schedule.
+- Excel (.xlsx) upload for the attendance import. Today it takes CSV, and the template downloads as CSV.
+- Class record with one column per activity (each quiz and task), next to the current summary of totals.
+- MAPEH graded by component (Music, Arts, PE, Health) on the SF9.
+- Kindergarten checklist report in place of numeric grades.
+- Quarter dates on each school year, so the Grades page opens on the current quarter instead of guessing from the month.
+- Email and file storage keys (SMTP, Cloudinary) for each school's deployment.
