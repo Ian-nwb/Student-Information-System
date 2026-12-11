@@ -93,7 +93,7 @@ pub async fn statement(db: &PgPool, enrollment_id: i64) -> sqlx::Result<Option<S
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT e.id AS enrollment_id, s.id AS student_id, {NAME} AS student_name, s.student_number, \
          y.name AS school_year, g.name AS grade_level, e.strand, sec.name AS section, e.status, e.guardian_name, \
-         e.guardian_email, e.downpayment_centavos, y.enrollment_closes_on \
+         e.guardian_email, e.downpayment_centavos, e.withdrawn_on, e.withdrawal_reason, y.enrollment_closes_on \
          FROM enrollments e JOIN students s ON s.id = e.student_id JOIN school_years y ON y.id = e.school_year_id \
          JOIN grade_levels g ON g.id = e.grade_level_id LEFT JOIN sections sec ON sec.id = e.section_id \
          WHERE e.id = $1 AND e.downpayment_centavos IS NOT NULL"
@@ -378,7 +378,8 @@ pub async fn is_family(db: &PgPool, user_id: i64, enrollment_id: i64) -> sqlx::R
 pub async fn payment_details(db: &PgPool) -> sqlx::Result<PaymentDetails> {
     sqlx::query_as(
         "SELECT bank_name, bank_account_name, bank_account_number, payment_qr_file_id IS NOT NULL AS has_qr, \
-         receipt_title, receipt_tin, receipt_header, receipt_footer, last_receipt_number + 1 AS next_receipt_number FROM settings",
+         receipt_title, receipt_tin, receipt_header, receipt_footer, last_receipt_number + 1 AS next_receipt_number, \
+         refund_charge_before_pct, refund_charge_week1_pct, refund_charge_week2_pct FROM settings",
     )
     .fetch_one(db)
     .await
@@ -559,4 +560,47 @@ pub async fn mark_reminded(
         .execute(db)
         .await?;
     Ok(done.rows_affected() == 1)
+}
+
+pub async fn set_refund_policy(
+    db: &PgPool,
+    before: i16,
+    week1: i16,
+    week2: i16,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE settings SET refund_charge_before_pct = $1, refund_charge_week1_pct = $2, refund_charge_week2_pct = $3")
+        .bind(before)
+        .bind(week1)
+        .bind(week2)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The first day of classes of the enrollment's school year.
+pub async fn classes_start(tx: &mut PgConnection, enrollment_id: i64) -> sqlx::Result<NaiveDate> {
+    sqlx::query_scalar("SELECT y.starts_on FROM enrollments e JOIN school_years y ON y.id = e.school_year_id WHERE e.id = $1")
+        .bind(enrollment_id)
+        .fetch_one(tx)
+        .await
+}
+
+pub async fn mark_withdrawn(
+    tx: &mut PgConnection,
+    id: i64,
+    on: NaiveDate,
+    reason: &str,
+    by: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE enrollments SET status = 'withdrawn', withdrawn_on = $2, withdrawal_reason = $3, decided_by = $4, \
+         decided_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(on)
+    .bind(reason)
+    .bind(by)
+    .execute(tx)
+    .await?;
+    Ok(())
 }

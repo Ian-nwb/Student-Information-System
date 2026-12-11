@@ -90,3 +90,20 @@ pub struct NewRefund {
     #[validate(length(min = 5, max = 300, message = "Give the reason for the refund"))]
     pub reason: String,
 }
+
+#[derive(Deserialize, Validate)]
+pub struct RefundPolicy {
+    #[validate(range(min = 0, max = 100, message = "Enter a percentage from 0 to 100"))]
+    pub before_pct: i16,
+    #[validate(range(min = 0, max = 100, message = "Enter a percentage from 0 to 100"))]
+    pub week1_pct: i16,
+    #[validate(range(min = 0, max = 100, message = "Enter a percentage from 0 to 100"))]
+    pub week2_pct: i16,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct Withdraw {
+    pub withdrawn_on: chrono::NaiveDate,
+    #[validate(length(min = 5, max = 300, message = "Give the reason for withdrawing"))]
+    pub reason: String,
+}

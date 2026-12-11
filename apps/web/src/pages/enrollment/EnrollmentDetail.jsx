@@ -1,7 +1,7 @@
 import { A, useParams } from '@solidjs/router'
 import { ChevronLeft, ExternalLink } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
-import { Badge, createAction, Drawer, Field, formatDate, Message, PageHeader, when } from '../../components/ui'
+import { Badge, createAction, Drawer, Field, formatDate, Message, PageHeader, peso, when } from '../../components/ui'
 import { api } from '../../lib/api'
 import { DOCUMENTS, KINDS, STATUSES, statusTone } from '../../lib/enrollment'
 import { can } from '../../lib/session'
@@ -85,6 +85,58 @@ function RegisterForm(props) {
   )
 }
 
+function WithdrawForm(props) {
+  const [policy] = createResource(() => api('/billing/payment-details'))
+  const { busy, error, run } = createAction()
+  const [result, setResult] = createSignal(null)
+  const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)
+  function submit(e) {
+    e.preventDefault()
+    const body = Object.fromEntries(new FormData(e.currentTarget))
+    run(async () => setResult(await api(`/enrollments/${props.id}/withdraw`, { method: 'POST', body }))).then((ok) => ok && props.onDone())
+  }
+  return (
+    <Show
+      when={!result()}
+      fallback={
+        <div class="space-y-3 text-sm">
+          <Message tone="ok">Withdrawn. The slot is released.</Message>
+          <p>The school keeps {result().charge_pct}% of the amount due: <span class="font-semibold tabular-nums">{peso(result().charge_centavos)}</span>.</p>
+          <p>
+            {result().refundable_centavos > 0
+              ? `Refund due to the family: ${peso(result().refundable_centavos)}. The Cashier records it from the statement of account.`
+              : result().refundable_centavos < 0
+                ? `Still owed to the school: ${peso(-result().refundable_centavos)}.`
+                : 'Nothing is owed and nothing is refunded.'}
+          </p>
+          <Show when={can('billing.view')}><A href={`/statements/${props.id}`} class="btn">Open statement of account</A></Show>
+        </div>
+      }
+    >
+      <form class="space-y-4" onSubmit={submit}>
+        <Show when={policy.latest}>
+          <div class="rounded-md border border-line p-3 text-sm">
+            <p class="mb-1 font-medium">Refund policy</p>
+            <p class="text-muted">
+              The school keeps {policy.latest.refund_charge_before_pct}% of the amount due before classes start,
+              {' '}{policy.latest.refund_charge_week1_pct}% in the first week of classes, {policy.latest.refund_charge_week2_pct}% in the second week,
+              and the full amount after that. Anything paid above that is refunded.
+            </p>
+          </div>
+        </Show>
+        <Message tone="danger">{error()}</Message>
+        <Field label="Date of withdrawal" hint="The date the written request was received.">
+          <input class="input" type="date" name="withdrawn_on" max={today} value={today} required />
+        </Field>
+        <Field label="Reason">
+          <textarea class="input min-h-20" name="reason" required minlength="5" maxlength="300" />
+        </Field>
+        <button class="btn btn-danger" disabled={busy()}>Withdraw student</button>
+      </form>
+    </Show>
+  )
+}
+
 function RejectForm(props) {
   const { busy, error, run } = createAction()
   function submit(e) {
@@ -130,6 +182,12 @@ export default function EnrollmentDetail() {
               </Show>
               <button class="btn btn-danger" onClick={() => setDrawer('reject')}>Reject</button>
               <button class="btn btn-primary" onClick={() => setDrawer('register')}>Register</button>
+            </Show>
+            <Show when={can('billing.view') && ['registered', 'enrolled', 'withdrawn'].includes(a().status)}>
+              <A href={`/statements/${a().id}`} class="btn">Statement of account</A>
+            </Show>
+            <Show when={manage && ['registered', 'enrolled'].includes(a().status)}>
+              <button class="btn btn-danger" onClick={() => setDrawer('withdraw')}>Withdraw</button>
             </Show>
           </PageHeader>
           <div class="mb-4 flex flex-wrap items-center gap-2 text-sm">
@@ -224,9 +282,12 @@ export default function EnrollmentDetail() {
             </section>
           </div>
 
-          <Drawer open={!!drawer()} onClose={() => setDrawer(null)} title={drawer() === 'register' ? 'Register into a section' : 'Reject application'}>
+          <Drawer open={!!drawer()} onClose={() => setDrawer(null)} title={{ register: 'Register into a section', reject: 'Reject application', withdraw: 'Withdraw student' }[drawer()]}>
             <Show when={drawer() === 'register'}>
               <RegisterForm id={a().id} strand={a().strand} onDone={refetch} />
+            </Show>
+            <Show when={drawer() === 'withdraw'}>
+              <WithdrawForm id={a().id} onDone={refetch} />
             </Show>
             <Show when={drawer() === 'reject'}>
               <RejectForm id={a().id} onDone={() => { refetch(); setDrawer(null) }} />

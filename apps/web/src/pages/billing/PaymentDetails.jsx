@@ -8,6 +8,15 @@ export default function PaymentDetails() {
   const bank = createAction()
   const qr = createAction()
   const receipt = createAction()
+  const refund = createAction()
+  const [policySaved, setPolicySaved] = createSignal(false)
+  function savePolicy(e) {
+    e.preventDefault()
+    setPolicySaved(false)
+    const f = Object.fromEntries(new FormData(e.currentTarget))
+    const body = { before_pct: Number(f.before_pct), week1_pct: Number(f.week1_pct), week2_pct: Number(f.week2_pct) }
+    refund.run(() => api('/billing/refund-policy', { method: 'PUT', body })).then((ok) => ok && (setPolicySaved(true), refetch()))
+  }
   const [receiptSaved, setReceiptSaved] = createSignal(false)
   function saveReceipt(e) {
     e.preventDefault()
@@ -35,7 +44,7 @@ export default function PaymentDetails() {
 
   return (
     <>
-      <PageHeader title="Payment and receipt details" />
+      <PageHeader title="Payment, receipts and refunds" />
       <p class="mb-4 max-w-2xl text-sm text-muted">Shown to students and parents when they pay. Double-check the account number: payments sent to a wrong account cannot be recovered by the school.</p>
       <Show when={details.latest} fallback={<p class="text-muted" role="status">{details.error ? details.error.message : 'Loading'}</p>}>
         <div class="grid gap-4 md:grid-cols-2">
@@ -86,6 +95,21 @@ export default function PaymentDetails() {
               </Field>
             </div>
             <button class="btn btn-primary" disabled={receipt.busy()}>Save receipt settings</button>
+          </form>
+          <form class="panel space-y-4 p-4 md:col-span-2" onSubmit={savePolicy}>
+            <h2 class="font-semibold">Refund policy</h2>
+            <p class="text-sm text-muted">
+              The share of the year's amount due the school keeps when a student withdraws. After the second week of classes the full amount is kept.
+              The defaults follow the DepEd Manual of Regulations for Private Schools.
+            </p>
+            <Message tone="danger">{refund.error()}</Message>
+            <Show when={policySaved()}><Message tone="ok">Saved.</Message></Show>
+            <div class="grid gap-4 sm:grid-cols-3">
+              <Field label="Before classes start (%)"><input class="input tabular-nums" name="before_pct" type="number" min="0" max="100" value={details.latest.refund_charge_before_pct} required /></Field>
+              <Field label="First week of classes (%)"><input class="input tabular-nums" name="week1_pct" type="number" min="0" max="100" value={details.latest.refund_charge_week1_pct} required /></Field>
+              <Field label="Second week of classes (%)"><input class="input tabular-nums" name="week2_pct" type="number" min="0" max="100" value={details.latest.refund_charge_week2_pct} required /></Field>
+            </div>
+            <button class="btn btn-primary" disabled={refund.busy()}>Save refund policy</button>
           </form>
         </div>
       </Show>

@@ -649,7 +649,7 @@ pub async fn my_students(app: &App, user: &User) -> Result<Vec<MyStudent>> {
         let mut enrollments = repo::student_enrollments(&app.db, s.id).await?;
         for e in enrollments
             .iter_mut()
-            .filter(|e| ["registered", "enrolled"].contains(&e.status.as_str()))
+            .filter(|e| ["registered", "enrolled", "withdrawn"].contains(&e.status.as_str()))
         {
             let statement = bills::statement(app, e.id).await?;
             e.balance_centavos = Some(statement.balance_centavos);

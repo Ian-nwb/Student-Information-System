@@ -2,7 +2,7 @@
 
 An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
-> Status: Phases 1 to 4 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Faculty see their class lists with Phase 5. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, refunds, due-date reminders, and receipt wording each school sets. Everything else below is still the plan.
+> Status: Phases 1 to 4 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Faculty see their class lists with Phase 5. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Parents with several children switch between them from the top bar. The user guide for every role is in `docs/User-Guide.pdf`. Everything else below is still the plan.
 
 ## Running locally
 
@@ -26,6 +26,15 @@ npm run preview           # http://localhost:4173, sign-in skipped, role switche
 ```
 
 Use a separate database for local work: development mode adds passwordless demo accounts to whatever database it points at.
+
+Sample data for demos and training, into an empty database only (every sample account signs in with `SEED_PASSWORD`; the accounts are listed in chapter 13 of the user guide):
+
+```sh
+cd apps/api
+SEED_PASSWORD='choose-a-password' cargo run -- seed
+```
+
+On Render, run `SEED_PASSWORD='...' ./sis-api seed` once from the service shell. The command refuses a database that already has students.
 
 Tests, from `apps/api` (needs a database where temporary databases can be created): `cargo test`
 
@@ -98,7 +107,8 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
   - **Enrolled:** downpayment posted. The student is fully in the section's class list, grades, and attendance.
   - **Dropped:** the Registrar sets an enrollment period per school year. When it closes, students still in Registered are dropped from the class list and their slots are released.
 - A section cannot take more students than its capacity.
-- Returning students re-enroll from their own portal; their records carry over.
+- Returning students re-enroll from their own portal; their records carry over. A parent with more than one child picks the child from a switcher at the top of every page.
+- Withdrawal (Registrar): after registration, the student can be withdrawn with the date of the written request and a reason. The slot is released and charges follow the refund policy (see Billing).
 - On registration, the system creates the student and parent/guardian accounts and emails the guardian a one-time link to set a password (no plain-text passwords in email).
 - Student record keeps the 12-digit LRN (Learner Reference Number) alongside the school's own student number (`2026-00001`). Students sign in with their student number or email.
 
@@ -118,7 +128,8 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Admin sets the fee schedule per grade level per school year (tuition, miscellaneous, laboratory, and other fees) and the required downpayment (default ₱5,000 for all grade levels; Admin can change it).
 - Registrar sets the payment schedule: fixed due dates for the school year that apply to every student. Changing a due date updates all statements at once.
 - Each registered student gets a statement of account (SOA). The fees are copied onto it at registration, so later changes to the fee schedule do not change bills already issued. The downpayment is due when the enrollment period closes; the balance after it is split evenly across the due dates.
-- Scholarships and discounts (Admin or Owner) lower the amount due, as a fixed amount or a percentage of one fee. A full scholarship enrolls the student without a payment. The Cashier records refunds, which cannot exceed what was paid.
+- Scholarships and discounts (Admin or Owner) lower the amount due, as a fixed amount or a percentage of one fee. A full scholarship enrolls the student without a payment. The Cashier records refunds, which can only return money paid above the amount due.
+- Refund policy (Admin): the share of the year's amount due the school keeps on withdrawal, by date: before classes, first week, second week (defaults 0%, 10%, 20%, per the DepEd Manual of Regulations for Private Schools), and 100% after that. The rest is written off; anything paid above the charge shows as a refund due.
 - Families get an email and an in-app reminder 3 days before each unpaid due date, and a notice the day after it passes.
 - Partial payments are allowed and are applied to the earliest unpaid installment. Past-due installments are flagged on the SOA and on the student and parent dashboards.
 - Three ways to pay, with no payment gateway:

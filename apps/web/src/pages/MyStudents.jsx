@@ -1,7 +1,8 @@
 import { A } from '@solidjs/router'
-import { createResource, createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import { Async, Badge, createAction, Field, Message, peso } from '../components/ui'
 import { api } from '../lib/api'
+import { children, refetchChildren, selectedChild } from '../lib/children'
 import { STATUSES, STRANDS, statusTone } from '../lib/enrollment'
 
 function Reenroll(props) {
@@ -39,9 +40,9 @@ function Reenroll(props) {
 
 /** Enrollment status for a student, or for each child of a parent. */
 export default function MyStudents() {
-  const [students, { refetch }] = createResource(() => api('/my/students'))
+  // Parents with several children see the one picked in the switcher.
   return (
-    <Async resource={students} refetch={refetch} empty="No student records are linked to this account yet.">
+    <Async resource={children} refetch={refetchChildren} rows={() => (selectedChild() ? [selectedChild()] : [])} empty="No student records are linked to this account yet.">
       {(rows) => (
         <div class="space-y-4">
           <For each={rows()}>
@@ -68,7 +69,7 @@ export default function MyStudents() {
                         <Show when={e.balance_centavos != null}>
                           <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
                             <span>
-                              Balance <span class="font-medium tabular-nums">{peso(e.balance_centavos)}</span>
+                              {e.balance_centavos < 0 ? 'Refund due' : 'Balance'} <span class="font-medium tabular-nums">{peso(Math.abs(e.balance_centavos))}</span>
                               <Show when={e.past_due_centavos > 0}>
                                 <span class="text-danger">, {peso(e.past_due_centavos)} past due</span>
                               </Show>
@@ -84,7 +85,7 @@ export default function MyStudents() {
                   </For>
                 </ul>
                 <Show when={s.can_enroll}>
-                  <Reenroll student={s} onDone={refetch} />
+                  <Reenroll student={s} onDone={refetchChildren} />
                 </Show>
               </section>
             )}

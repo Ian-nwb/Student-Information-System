@@ -209,9 +209,10 @@ function RefundForm(props) {
   }
   return (
     <form class="space-y-4" onSubmit={submit}>
-      <p class="text-sm text-muted">Record money already returned to the family. It is subtracted from the amount paid.</p>
+      <p class="text-sm text-muted">Record money returned to the family. Only what was paid above the amount due can be refunded.</p>
       <Message tone="danger">{error()}</Message>
-      <Field label="Amount refunded (PHP)"><input class="input tabular-nums" name="amount" inputmode="decimal" required /></Field>
+      <p class="text-sm">Refundable: <span class="font-semibold tabular-nums">{peso(props.credit)}</span></p>
+      <Field label="Amount refunded (PHP)"><input class="input tabular-nums" name="amount" inputmode="decimal" required value={(props.credit / 100).toFixed(2)} /></Field>
       <Field label="Reason" hint="For example Withdrawal before classes started, per school refund policy.">
         <textarea class="input min-h-20" name="reason" required minlength="5" maxlength="300" />
       </Field>
@@ -230,6 +231,10 @@ export default function Statement() {
   const [s, { refetch }] = createResource(() => params.id, (id) => api(`/statements/${id}`))
   const [drawer, setDrawer] = createSignal(null) // 'pay' | 'onsite' | payment
   const active = () => ['registered', 'enrolled'].includes(s.latest?.status)
+  // A withdrawn student may still owe the withdrawal charge.
+  const payable = () => active() || s.latest?.status === 'withdrawn'
+  // Paid above what is owed; a dropped registration owes nothing.
+  const credit = () => s.latest.paid_centavos - (s.latest.status === 'dropped' ? 0 : s.latest.total_centavos)
   const installmentState = (i) =>
     i.paid_centavos >= i.amount_centavos ? ['Paid', 'ok'] : i.past_due ? ['Past due', 'danger'] : i.paid_centavos ? ['Partly paid'] : ['Unpaid']
 
@@ -241,16 +246,16 @@ export default function Statement() {
       <Show when={!s.error} fallback={<p class="panel p-4 text-danger" role="alert">{s.error.message}</p>}>
         <Show when={s.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
           <PageHeader title={s.latest.student_name}>
-            <Show when={active() && !staff && s.latest.balance_centavos > 0}>
+            <Show when={payable() && !staff && s.latest.balance_centavos > 0}>
               <button class="btn btn-primary" onClick={() => setDrawer('pay')}>Pay</button>
             </Show>
             <Show when={discount && active()}>
               <button class="btn" onClick={() => setDrawer('discount')}>Add discount</button>
             </Show>
-            <Show when={manage && s.latest.paid_centavos > 0}>
+            <Show when={manage && credit() > 0}>
               <button class="btn" onClick={() => setDrawer('refund')}>Record refund</button>
             </Show>
-            <Show when={active() && manage && s.latest.balance_centavos > 0}>
+            <Show when={payable() && manage && s.latest.balance_centavos > 0}>
               <button class="btn btn-primary" onClick={() => setDrawer('onsite')}>Record cash payment</button>
             </Show>
           </PageHeader>
@@ -268,7 +273,7 @@ export default function Statement() {
               each={[
                 ['Amount due', s.latest.total_centavos],
                 ['Paid', s.latest.paid_centavos],
-                ['Balance', s.latest.balance_centavos],
+                s.latest.balance_centavos < 0 ? ['Refund due', -s.latest.balance_centavos] : ['Balance', s.latest.balance_centavos],
                 ['Past due', s.latest.past_due_centavos],
               ]}
             >
@@ -281,6 +286,12 @@ export default function Statement() {
             </For>
           </dl>
           <Message tone="danger">{removeError()}</Message>
+          <Show when={s.latest.withdrawn_on}>
+            <p class="panel mb-4 p-4 text-sm">
+              Withdrawn on {formatDate(s.latest.withdrawn_on)}. Reason: {s.latest.withdrawal_reason}
+              <Show when={credit() > 0}> A refund of <span class="font-semibold tabular-nums">{peso(credit())}</span> is due.</Show>
+            </p>
+          </Show>
           <Show when={s.latest.pending_centavos > 0}>
             <p class="mb-4 text-sm text-muted">{peso(s.latest.pending_centavos)} is waiting for the Cashier to verify.</p>
           </Show>
@@ -394,7 +405,7 @@ export default function Statement() {
               <Match when={drawer() === 'pay'}><PayForm statement={s.latest} onDone={refetch} /></Match>
               <Match when={drawer() === 'onsite'}><OnsiteForm id={s.latest.enrollment_id} onDone={refetch} /></Match>
               <Match when={drawer() === 'discount'}><DiscountForm id={s.latest.enrollment_id} fees={s.latest.fees} onDone={() => { refetch(); setDrawer(null) }} /></Match>
-              <Match when={drawer() === 'refund'}><RefundForm id={s.latest.enrollment_id} onDone={() => { refetch(); setDrawer(null) }} /></Match>
+              <Match when={drawer() === 'refund'}><RefundForm id={s.latest.enrollment_id} credit={credit()} onDone={() => { refetch(); setDrawer(null) }} /></Match>
               <Match when={drawer() && typeof drawer() === 'object'}><PaymentReview payment={drawer()} onDone={() => { refetch(); setDrawer(null) }} /></Match>
             </Switch>
           </Drawer>

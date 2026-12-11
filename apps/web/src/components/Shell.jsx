@@ -2,6 +2,7 @@ import { A, useLocation } from '@solidjs/router'
 import { Banknote, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut } from '../lib/session'
+import ChildSwitcher from './ChildSwitcher'
 import DevSwitcher from './DevSwitcher'
 import School from './School'
 import { Drawer } from './ui'
@@ -20,7 +21,7 @@ const NAV = [
   { group: 'School setup', href: '/setup/rooms', label: 'Rooms', icon: DoorOpen, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/fees', label: 'Fees', icon: Banknote, permission: 'setup.view' },
   { group: 'Administration', href: '/users', label: 'Users', icon: Users, permission: 'users.manage' },
-  { group: 'Administration', href: '/billing/payment-details', label: 'Payment and receipts', icon: Landmark, permission: 'settings.manage' },
+  { group: 'Administration', href: '/billing/payment-details', label: 'Payments and refunds setup', icon: Landmark, permission: 'settings.manage' },
   { group: 'Administration', href: '/branding', label: 'School branding', icon: Palette, permission: 'settings.manage' },
   { group: 'System', href: '/audit-log', label: 'Audit log', icon: ScrollText, permission: 'audit.view' },
   { group: 'System', href: '/maintenance', label: 'Maintenance mode', icon: Wrench, permission: 'maintenance.manage' },
@@ -87,6 +88,7 @@ export default function Shell(props) {
             </button>
           </div>
         </header>
+        <ChildSwitcher />
         <main class="mx-auto max-w-5xl p-4 lg:p-6" classList={{ 'pb-24 lg:pb-6': tabs() }}>
           {props.children}
         </main>

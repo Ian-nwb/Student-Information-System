@@ -549,7 +549,7 @@ pub async fn has_active_enrollment(
 ) -> sqlx::Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM enrollments WHERE student_id = $1 AND school_year_id = $2 \
-         AND status NOT IN ('rejected', 'dropped'))",
+         AND status NOT IN ('rejected', 'dropped', 'withdrawn'))",
     )
     .bind(student_id)
     .bind(school_year_id)

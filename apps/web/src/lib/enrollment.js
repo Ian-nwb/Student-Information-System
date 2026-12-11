@@ -12,9 +12,10 @@ export const STATUSES = {
   enrolled: 'Enrolled',
   rejected: 'Rejected',
   dropped: 'Dropped',
+  withdrawn: 'Withdrawn',
 }
 
-export const statusTone = (s) => ({ enrolled: 'ok', rejected: 'danger', dropped: 'danger' })[s]
+export const statusTone = (s) => ({ enrolled: 'ok', rejected: 'danger', dropped: 'danger', withdrawn: 'danger' })[s]
 
 export const KINDS = { new: 'New student', transferee: 'Transferee', returning: 'Returning' }
 

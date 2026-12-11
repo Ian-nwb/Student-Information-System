@@ -1671,37 +1671,45 @@ async fn billing_flow(db: PgPool) {
         (Some(2_500_050), Some(1_500_050))
     );
     assert_eq!(soa["balance_centavos"], 600_050);
-    let (status, body, _) = call!(
-        srv,
-        POST,
-        &path,
-        admin,
-        discount("Sibling discount", 700_000)
-    );
-    assert!(
-        body["error"].as_str().unwrap().contains("refund"),
-        "{status} {body}"
-    );
     assert_eq!(
         call!(srv, POST, &path, admin, discount("Too much", 9_000_000)).0,
         400
     );
 
-    // Refunds: at most what was paid.
+    // Refunds return only money paid above the amount due.
     let refund = |amount: i64| {
         Some(json!({ "amount_centavos": amount, "reason": "Overpayment returned in cash." }))
     };
-    let path = format!("/api/statements/{cruz}/refunds");
-    assert_eq!(call!(srv, POST, &path, admin, refund(100_000)).0, 403);
-    assert_eq!(call!(srv, POST, &path, cashier, refund(5_000_000)).0, 400);
-    assert_eq!(call!(srv, POST, &path, cashier, refund(100_000)).0, 204);
+    let refunds = format!("/api/statements/{cruz}/refunds");
+    assert_eq!(
+        call!(srv, POST, &refunds, cashier, refund(100_000)).0,
+        400,
+        "nothing paid above the amount due"
+    );
+    // A sibling discount leaves 999.50 paid above the new amount due.
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &path,
+            admin,
+            discount("Sibling discount", 700_000)
+        )
+        .0,
+        204
+    );
+    let (_, soa, _) = call!(srv, GET, &statement, parent, None::<Value>);
+    assert_eq!(soa["balance_centavos"], -99_950);
+    assert_eq!(call!(srv, POST, &refunds, admin, refund(99_950)).0, 403);
+    assert_eq!(call!(srv, POST, &refunds, cashier, refund(100_000)).0, 400);
+    assert_eq!(call!(srv, POST, &refunds, cashier, refund(99_950)).0, 204);
     let (_, soa, _) = call!(srv, GET, &statement, parent, None::<Value>);
     assert_eq!(
         (
             soa["paid_centavos"].as_i64(),
             soa["balance_centavos"].as_i64()
         ),
-        (Some(800_000), Some(700_050))
+        (Some(800_050), Some(0))
     );
     let discount_id = soa["discounts"][0]["id"].as_i64().unwrap();
     assert_eq!(
@@ -1716,7 +1724,7 @@ async fn billing_flow(db: PgPool) {
         204
     );
     let (_, soa, _) = call!(srv, GET, &statement, parent, None::<Value>);
-    assert_eq!(soa["balance_centavos"], 1_700_050);
+    assert_eq!(soa["balance_centavos"], 1_000_000);
 
     // A full scholarship completes enrollment without a payment.
     sqlx::query("UPDATE school_years SET enrollment_closes_on = $2 WHERE id = $1")
@@ -1793,4 +1801,162 @@ async fn billing_flow(db: PgPool) {
             .any(|n| n["title"] == "Payment due soon"),
         "{notes}"
     );
+
+    // Withdrawal after the second week of classes: the school keeps the full amount due.
+    let withdraw = |on: chrono::NaiveDate| {
+        Some(json!({ "withdrawn_on": on, "reason": "Family moved to Cebu." }))
+    };
+    let path = format!("/api/enrollments/{cruz}/withdraw");
+    let now = services::billing::today();
+    assert_eq!(call!(srv, POST, &path, cashier, withdraw(now)).0, 403);
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &path,
+            registrar,
+            withdraw(now + chrono::Days::new(1))
+        )
+        .0,
+        400,
+        "future date"
+    );
+    let (status, result, _) = call!(srv, POST, &path, registrar, withdraw(now));
+    assert_eq!(
+        (status, result["charge_pct"].as_i64()),
+        (200, Some(100)),
+        "{result}"
+    );
+    assert_eq!(
+        result["refundable_centavos"], -1_000_000,
+        "still owes the rest"
+    );
+    assert_eq!(
+        call!(srv, POST, &path, registrar, withdraw(now)).0,
+        400,
+        "already withdrawn"
+    );
+    let (_, soa, _) = call!(srv, GET, &statement, parent, None::<Value>);
+    assert_eq!(
+        (soa["status"].as_str(), soa["balance_centavos"].as_i64()),
+        (Some("withdrawn"), Some(1_000_000))
+    );
+    let (_, paid, _) = call!(
+        srv,
+        POST,
+        &format!("/api/statements/{cruz}/onsite"),
+        cashier,
+        onsite(1_000_000)
+    );
+    assert!(
+        paid["receipt_number"].is_i64(),
+        "a withdrawn student can still pay what is owed: {paid}"
+    );
+
+    // Withdrawal in the first week of classes: 10% kept, the rest refunded.
+    let (_, body) = call_with!(
+        srv,
+        POST,
+        "/api/public/applications",
+        ("x-forwarded-for", "10.1.0.10"),
+        Some(application("Lim", 7, "lim@example.test"))
+    );
+    let lim = body["reference"].as_str().unwrap()[4..]
+        .parse::<i64>()
+        .unwrap();
+    let (status, _, _) = call!(
+        srv,
+        POST,
+        &format!("/api/enrollments/{lim}/register"),
+        registrar,
+        Some(json!({ "section_id": section }))
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/statements/{lim}/onsite"),
+            cashier,
+            onsite(2_000_000)
+        )
+        .0,
+        201
+    );
+    sqlx::query("UPDATE school_years SET starts_on = $2 WHERE id = $1")
+        .bind(sy)
+        .bind(now - chrono::Days::new(3))
+        .execute(&db)
+        .await
+        .unwrap();
+    let (_, result, _) = call!(
+        srv,
+        POST,
+        &format!("/api/enrollments/{lim}/withdraw"),
+        registrar,
+        withdraw(now)
+    );
+    // Fees for this later student: 95,000.50; 10% is 9,500.05.
+    assert_eq!(
+        (
+            result["charge_pct"].as_i64(),
+            result["charge_centavos"].as_i64()
+        ),
+        (Some(10), Some(950_005))
+    );
+    assert_eq!(result["refundable_centavos"], 1_049_995);
+    let refunds = format!("/api/statements/{lim}/refunds");
+    assert_eq!(
+        call!(srv, POST, &refunds, cashier, refund(1_049_995)).0,
+        204
+    );
+    let (_, soa, _) = call!(
+        srv,
+        GET,
+        &format!("/api/statements/{lim}"),
+        cashier,
+        None::<Value>
+    );
+    assert_eq!(soa["balance_centavos"], 0);
+    let (_, class, _) = call!(
+        srv,
+        GET,
+        &format!("/api/sections/{section}/students"),
+        owner,
+        None::<Value>
+    );
+    assert!(
+        class
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["enrollment_id"] != lim),
+        "slot released"
+    );
+
+    // The refund policy is the Admin's to change.
+    let policy = Some(json!({ "before_pct": 5, "week1_pct": 15, "week2_pct": 25 }));
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/billing/refund-policy",
+            cashier,
+            policy.clone()
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(srv, PUT, "/api/billing/refund-policy", admin, policy).0,
+        204
+    );
+    let (_, read, _) = call!(
+        srv,
+        GET,
+        "/api/billing/payment-details",
+        admin,
+        None::<Value>
+    );
+    assert_eq!(read["refund_charge_week1_pct"], 15);
 }

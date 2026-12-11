@@ -14,6 +14,7 @@ mod handlers;
 mod middleware;
 mod models;
 mod repositories;
+mod seed;
 mod services;
 #[cfg(test)]
 mod tests;
@@ -60,7 +61,12 @@ fn security_headers() -> DefaultHeaders {
 async fn main() -> std::io::Result<()> {
     dotenvy::dotenv().ok();
     env_logger::init_from_env(env_logger::Env::default().default_filter_or("info"));
-    let config = config::Config::from_env();
+    let mut config = config::Config::from_env();
+    // `sis-api seed` fills an empty database with a sample school year, then exits.
+    let seeding = std::env::args().nth(1).as_deref() == Some("seed");
+    if seeding {
+        config.smtp = None;
+    }
 
     let db = PgPoolOptions::new()
         .max_connections(8)
@@ -74,6 +80,11 @@ async fn main() -> std::io::Result<()> {
     // Development has an auth bypass, so it is never reachable from the network.
     let host = if development { "127.0.0.1" } else { "0.0.0.0" };
     let app = App::new(db, config);
+    if seeding {
+        return seed::run(&app)
+            .await
+            .map_err(|e| std::io::Error::other(format!("{e:?}")));
+    }
     services::users::bootstrap(&app)
         .await
         .expect("could not create the initial accounts");

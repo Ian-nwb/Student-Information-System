@@ -71,6 +71,8 @@ pub struct Statement {
     pub guardian_name: String,
     pub guardian_email: String,
     pub downpayment_centavos: i64,
+    pub withdrawn_on: Option<NaiveDate>,
+    pub withdrawal_reason: String,
     /// The downpayment is due when the enrollment period closes.
     pub enrollment_closes_on: Option<NaiveDate>,
     #[sqlx(skip)]
@@ -114,6 +116,9 @@ pub struct PaymentDetails {
     pub receipt_header: String,
     pub receipt_footer: String,
     pub next_receipt_number: i64,
+    pub refund_charge_before_pct: i16,
+    pub refund_charge_week1_pct: i16,
+    pub refund_charge_week2_pct: i16,
 }
 
 #[derive(sqlx::FromRow, Serialize)]

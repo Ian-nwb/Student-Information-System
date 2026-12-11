@@ -1,0 +1,1291 @@
+//! `sis-api seed`: fills an empty database with one realistic school year, for
+//! demos and staff training. Everything goes through the same services the
+//! screens use, so fees, statements, receipts and statuses follow the real rules.
+//! Dates are moved back afterwards so the history reads like a real year.
+
+use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveTime, TimeZone, Utc};
+
+use crate::{
+    App, dto,
+    error::{AppError, Result},
+    models::User,
+    repositories::users,
+    services::{auth, billing, enrollment, setup},
+};
+
+const PROOF: &[u8] = include_bytes!("../seed/proof-of-payment.png");
+const DOCUMENT: &[u8] = include_bytes!("../seed/document.pdf");
+const QR: &[u8] = include_bytes!("../seed/payment-qr.png");
+
+const SURNAMES: [&str; 48] = [
+    "Santos",
+    "Reyes",
+    "Cruz",
+    "Bautista",
+    "Ocampo",
+    "Garcia",
+    "Mendoza",
+    "Torres",
+    "Tomas",
+    "Andrada",
+    "Castillo",
+    "Flores",
+    "Villanueva",
+    "Ramos",
+    "Castro",
+    "Rivera",
+    "Aquino",
+    "Navarro",
+    "Salazar",
+    "Mercado",
+    "Domingo",
+    "Gonzales",
+    "Lopez",
+    "Fernandez",
+    "Aguilar",
+    "Manalo",
+    "Pascual",
+    "Soriano",
+    "Valdez",
+    "Gutierrez",
+    "Ignacio",
+    "Morales",
+    "Javier",
+    "Del Rosario",
+    "De Guzman",
+    "Panganiban",
+    "Macaraeg",
+    "Sison",
+    "Lacson",
+    "Dizon",
+    "Tolentino",
+    "Samonte",
+    "Cabrera",
+    "Evangelista",
+    "Robles",
+    "Lim",
+    "Tan",
+    "Yap",
+];
+const BOYS: [&str; 30] = [
+    "Juan Carlo",
+    "Miguel",
+    "Gabriel",
+    "Rafael",
+    "Joshua",
+    "Paolo",
+    "Angelo",
+    "Mark Anthony",
+    "John Paul",
+    "Christian",
+    "Nathaniel",
+    "Elijah",
+    "Ezekiel",
+    "Joaquin",
+    "Lorenzo",
+    "Matthew",
+    "Andrei",
+    "Kyle",
+    "Adrian",
+    "Jericho",
+    "Vincent",
+    "Daniel",
+    "Luis",
+    "Marco",
+    "Sebastian",
+    "Francis",
+    "Ivan",
+    "Bryan",
+    "Carlos",
+    "Dominic",
+];
+const GIRLS: [&str; 30] = [
+    "Maria Clara",
+    "Angela",
+    "Sofia",
+    "Isabella",
+    "Andrea",
+    "Patricia",
+    "Nicole",
+    "Bea",
+    "Kristine",
+    "Samantha",
+    "Althea",
+    "Bianca",
+    "Danica",
+    "Erika",
+    "Francesca",
+    "Gianna",
+    "Hannah",
+    "Janelle",
+    "Katrina",
+    "Lianne",
+    "Mikaela",
+    "Nina",
+    "Princess",
+    "Queenie",
+    "Rhea",
+    "Trisha",
+    "Ysabel",
+    "Zia",
+    "Camille",
+    "Denise",
+];
+const MOTHERS: [&str; 20] = [
+    "Maricel",
+    "Rowena",
+    "Jocelyn",
+    "Arlene",
+    "Marites",
+    "Lorna",
+    "Rachelle",
+    "Grace",
+    "Imelda",
+    "Cristina",
+    "Jennifer",
+    "Melanie",
+    "Rosario",
+    "Analyn",
+    "Sheila",
+    "Liezl",
+    "Charmaine",
+    "Divina",
+    "Elena",
+    "Gemma",
+];
+const FATHERS: [&str; 16] = [
+    "Ronaldo",
+    "Eduardo",
+    "Rogelio",
+    "Ferdinand",
+    "Arnel",
+    "Jun",
+    "Romeo",
+    "Danilo",
+    "Edgardo",
+    "Joel",
+    "Noel",
+    "Ricardo",
+    "Alvin",
+    "Benjie",
+    "Cesar",
+    "Dennis",
+];
+const STREETS: [&str; 10] = [
+    "Concepcion Uno, Marikina City",
+    "Sto. Nino, Marikina City",
+    "Parang, Marikina City",
+    "Malanday, Marikina City",
+    "San Roque, Antipolo City",
+    "Dela Paz, Antipolo City",
+    "Cainta, Rizal",
+    "Taytay, Rizal",
+    "Batasan Hills, Quezon City",
+    "Fairview, Quezon City",
+];
+const FLOWERS: [&str; 7] = [
+    "Sampaguita",
+    "Rosal",
+    "Ilang-Ilang",
+    "Camia",
+    "Dama de Noche",
+    "Waling-Waling",
+    "Gumamela",
+];
+const HEROES: [&str; 4] = ["Rizal", "Bonifacio", "Mabini", "Del Pilar"];
+// Class periods; recess after the second, lunch after the fourth.
+const PERIODS: [(&str, &str); 8] = [
+    ("07:30", "08:30"),
+    ("08:30", "09:30"),
+    ("09:45", "10:45"),
+    ("10:45", "11:45"),
+    ("12:45", "13:45"),
+    ("13:45", "14:45"),
+    ("14:45", "15:45"),
+    ("15:45", "16:45"),
+];
+
+/// Deterministic, so every seeded demo has the same people and numbers.
+struct Dice(u64);
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[self.below(items.len())]
+    }
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+}
+
+fn bad(message: impl Into<String>) -> AppError {
+    AppError::BadRequest(message.into())
+}
+
+fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(y, m, d).expect("valid date")
+}
+
+/// A Manila office-hours time on `day`.
+fn at(day: NaiveDate, dice: &mut Dice) -> DateTime<Utc> {
+    let time = NaiveTime::from_hms_opt(8 + dice.below(8) as u32, dice.below(60) as u32, 0).unwrap();
+    (Utc.from_utc_datetime(&day.and_time(time)) - chrono::Duration::hours(8)).min(Utc::now())
+}
+
+fn email_of(name: &str) -> String {
+    let plain: String = name.to_lowercase().replace([' ', '-'], "");
+    format!("{plain}@example.com")
+}
+
+async fn account(app: &App, name: &str, roles: &[&str], hash: &str) -> Result<User> {
+    let first = name.split(' ').next().unwrap_or(name);
+    let last = name.rsplit(' ').next().unwrap_or(name);
+    let address = email_of(&format!("{first}.{last}"));
+    let mut tx = app.db.begin().await?;
+    let id = users::insert(&mut tx, Some(&address), name, Some(hash), false).await?;
+    let roles: Vec<String> = roles.iter().map(|r| r.to_string()).collect();
+    users::set_roles(&mut tx, id, &roles).await?;
+    tx.commit().await?;
+    Ok(users::by_id(&app.db, id).await?.expect("just created"))
+}
+
+struct Child {
+    first: &'static str,
+    middle: &'static str,
+    sex: &'static str,
+    grade: i32,
+}
+
+struct Family {
+    surname: &'static str,
+    guardian: String,
+    relationship: &'static str,
+    email: String,
+    phone: String,
+    address: String,
+    children: Vec<Child>,
+}
+
+/// What happens to an application, and how the family pays.
+#[derive(Clone, Copy, PartialEq)]
+enum Plan {
+    Submitted,
+    UnderReview,
+    Rejected,
+    /// Registered, downpayment not yet paid.
+    Registered,
+    /// Pays in full at enrollment.
+    Full,
+    /// Pays the downpayment and this many installments.
+    Installments(usize),
+    /// Withdrew before classes started, or in the first week.
+    Withdrew,
+}
+
+/// Grade level, strand, name, capacity and adviser of a section.
+type SectionRow = (i32, Option<String>, String, i32, Option<i64>);
+
+struct Student {
+    enrollment_id: i64,
+    plan: Plan,
+    registered_on: Option<NaiveDate>,
+    guardian_email: String,
+}
+
+pub async fn run(app: &App) -> Result<()> {
+    let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM students")
+        .fetch_one(&app.db)
+        .await?;
+    if existing > 0 {
+        return Err(bad(
+            "This database already has students. Seed only a new, empty database.",
+        ));
+    }
+    let password = std::env::var("SEED_PASSWORD").unwrap_or_default();
+    if !(10..=72).contains(&password.len()) {
+        return Err(bad(
+            "Set SEED_PASSWORD (10 to 72 characters): every seeded account signs in with it",
+        ));
+    }
+    let hash = auth::hash_password(password).await?;
+    let mut dice = Dice(0x5eed_2026_0611);
+    let today = billing::today();
+    let y = if today.month() >= 6 {
+        today.year()
+    } else {
+        today.year() - 1
+    };
+
+    log::info!("seeding staff accounts");
+    account(app, "Teresita Lacson", &["owner"], &hash).await?;
+    let admin = account(app, "Ramon Bautista", &["admin"], &hash).await?;
+    let registrar = account(app, "Liza Mendoza", &["registrar"], &hash).await?;
+    let cashier = account(app, "Jocelyn Ramos", &["cashier"], &hash).await?;
+    account(app, "Arnel Pascual", &["hr"], &hash).await?;
+    account(app, "Rodel Santos", &["maintenance"], &hash).await?;
+    account(app, "Kevin Lim", &["it"], &hash).await?;
+    let mut teachers = Vec::new();
+    for name in [
+        // Kinder to Grade 6: one adviser teaches the class.
+        "Corazon Aquino-Reyes",
+        "Mila Fernandez",
+        "Gloria Manalo",
+        "Nenita Soriano",
+        "Lourdes Valdez",
+        "Perla Gutierrez",
+        "Teodora Ignacio",
+        // Junior High subject teachers.
+        "Jose Morales",
+        "Ana Javier",
+        "Benjamin Del Rosario",
+        "Carmela De Guzman",
+        "Diosdado Panganiban",
+        "Estela Macaraeg",
+        "Federico Sison",
+        "Herminia Dizon",
+        // Senior High subject teachers.
+        "Isidro Tolentino",
+        "Josefina Samonte",
+        "Leonardo Cabrera",
+        "Marilou Evangelista",
+        "Nestor Robles",
+        "Ofelia Tan",
+        "Patricio Yap",
+    ] {
+        teachers.push(account(app, name, &["faculty"], &hash).await?);
+    }
+    let (elementary, junior, senior) = (&teachers[0..7], &teachers[7..15], &teachers[15..22]);
+
+    log::info!("seeding school setup");
+    let previous = dto::setup::SchoolYear {
+        name: format!("{}-{}", y - 1, y),
+        starts_on: date(y - 1, 6, 16),
+        ends_on: date(y, 3, 31),
+        downpayment_centavos: 500_000,
+    };
+    setup::create_school_year(app, &admin, previous).await?;
+    let starts_on = date(y, 6, 15);
+    let year = dto::setup::SchoolYear {
+        name: format!("{}-{}", y, y + 1),
+        starts_on,
+        ends_on: date(y + 1, 3, 31),
+        downpayment_centavos: 500_000,
+    };
+    let sy = setup::create_school_year(app, &admin, year).await?;
+    setup::set_current_school_year(app, &admin, sy).await?;
+    let opens_on = date(y, 3, 2);
+    // Open while the year's applications are entered; closed again further down.
+    let closes_on = (today + Days::new(21)).max(date(y, 6, 30));
+    enrollment::set_period(
+        app,
+        &registrar,
+        sy,
+        dto::enrollment::Period {
+            opens_on: Some(opens_on),
+            closes_on: Some(closes_on),
+            document_mode: "both".into(),
+        },
+    )
+    .await?;
+    for due_on in [
+        date(y, 8, 15),
+        date(y, 10, 15),
+        date(y, 12, 15),
+        date(y + 1, 2, 15),
+    ] {
+        billing::add_due_date(
+            app,
+            &registrar,
+            dto::billing::NewDueDate {
+                school_year_id: sy,
+                due_on,
+            },
+        )
+        .await?;
+    }
+    billing::set_details(
+        app,
+        &admin,
+        dto::billing::PaymentDetails {
+            bank_name: "BDO Unibank".into(),
+            bank_account_name: "Your School Name, Inc.".into(),
+            bank_account_number: "0012 3456 7890".into(),
+        },
+    )
+    .await?;
+    billing::set_qr(app, &admin, Some(QR.to_vec())).await?;
+    billing::set_receipt_settings(
+        app,
+        &admin,
+        dto::billing::ReceiptSettings {
+            receipt_title: "Official receipt".into(),
+            receipt_tin: "123-456-789-000".into(),
+            receipt_header:
+                "Your School Name, Inc.\nAddress of the school\nBIR Permit No. 0000-000-00000"
+                    .into(),
+            receipt_footer: "This receipt is valid for five years from the date of the permit."
+                .into(),
+            next_receipt_number: 1001,
+        },
+    )
+    .await?;
+
+    // Rooms: a homeroom per class plus shared rooms.
+    let mut rooms = Vec::new();
+    for name in ["Kinder Room"]
+        .into_iter()
+        .map(String::from)
+        .chain((1..=14).map(|n| format!("Room {}", 100 * (1 + (n - 1) / 5) + (n - 1) % 5 + 1)))
+        .chain(
+            [
+                "Science Laboratory",
+                "Computer Laboratory",
+                "Library",
+                "Covered Court",
+            ]
+            .map(String::from),
+        )
+    {
+        rooms.push(setup::save_room(app, &admin, None, dto::setup::Room { name }).await?);
+    }
+
+    // Subjects, by grade level. Senior High lists both semesters and both strands.
+    let mut subjects: Vec<(i32, Vec<(i64, &str)>)> = Vec::new();
+    for grade in 0..=12 {
+        let list: Vec<(&str, &str)> = match grade {
+            0 => vec![
+                ("KLL", "Language, Literacy and Communication"),
+                ("KMATH", "Mathematics"),
+                ("KENV", "Understanding the Physical and Natural Environment"),
+                ("KSED", "Socio-Emotional Development"),
+                ("KPHMD", "Physical Health and Motor Development"),
+                ("KCAD", "Creative and Aesthetic Development"),
+            ],
+            1..=6 => {
+                let mut l = vec![
+                    ("FIL", "Filipino"),
+                    ("ENG", "English"),
+                    ("MATH", "Mathematics"),
+                    ("AP", "Araling Panlipunan"),
+                    ("GMRC", "Good Manners and Right Conduct"),
+                    ("MAPEH", "Music, Arts, Physical Education and Health"),
+                ];
+                if grade >= 3 {
+                    l.push(("SCI", "Science"));
+                }
+                if grade >= 4 {
+                    l.push(("EPP", "Edukasyong Pantahanan at Pangkabuhayan"));
+                }
+                l
+            }
+            7..=10 => vec![
+                ("FIL", "Filipino"),
+                ("ENG", "English"),
+                ("MATH", "Mathematics"),
+                ("SCI", "Science"),
+                ("AP", "Araling Panlipunan"),
+                ("VE", "Values Education"),
+                ("MAPEH", "Music, Arts, Physical Education and Health"),
+                ("TLE", "Technology and Livelihood Education"),
+            ],
+            11 => vec![
+                ("ORALCOM", "Oral Communication in Context"),
+                (
+                    "KPWKP",
+                    "Komunikasyon at Pananaliksik sa Wika at Kulturang Pilipino",
+                ),
+                ("GENMATH", "General Mathematics"),
+                ("ELS", "Earth and Life Science"),
+                ("PERDEV", "Personal Development"),
+                ("PEH1", "Physical Education and Health 1"),
+                ("PRECAL", "Pre-Calculus"),
+                ("BUSMATH", "Business Mathematics"),
+                ("RWS", "Reading and Writing Skills"),
+                (
+                    "PPTTP",
+                    "Pagbasa at Pagsusuri ng Iba't Ibang Teksto Tungo sa Pananaliksik",
+                ),
+                ("STATPROB", "Statistics and Probability"),
+                ("PHYSCI", "Physical Science"),
+                ("UCSP", "Understanding Culture, Society and Politics"),
+                ("PEH2", "Physical Education and Health 2"),
+                ("BASCAL", "Basic Calculus"),
+                (
+                    "FABM1",
+                    "Fundamentals of Accountancy, Business and Management 1",
+                ),
+            ],
+            _ => vec![
+                ("EAPP", "English for Academic and Professional Purposes"),
+                (
+                    "21CLIT",
+                    "21st Century Literature from the Philippines and the World",
+                ),
+                ("MIL", "Media and Information Literacy"),
+                ("PR1", "Practical Research 1"),
+                ("CPAR", "Contemporary Philippine Arts from the Regions"),
+                ("PEH3", "Physical Education and Health 3"),
+                ("GENBIO1", "General Biology 1"),
+                ("BUSFIN", "Business Finance"),
+                ("PR2", "Practical Research 2"),
+                (
+                    "PHILO",
+                    "Introduction to the Philosophy of the Human Person",
+                ),
+                ("ENTREP", "Entrepreneurship"),
+                ("III", "Inquiries, Investigations and Immersion"),
+                ("EMPTECH", "Empowerment Technologies"),
+                ("PEH4", "Physical Education and Health 4"),
+                ("GENPHY1", "General Physics 1"),
+                ("APPECO", "Applied Economics"),
+            ],
+        };
+        let mut ids = Vec::new();
+        for (code, name) in list {
+            let code = if grade <= 10 && grade > 0 {
+                format!("{code}{grade}")
+            } else {
+                code.to_owned()
+            };
+            let id = setup::save_subject(
+                app,
+                &admin,
+                None,
+                dto::setup::Subject {
+                    grade_level_id: grade,
+                    code: code.clone(),
+                    name: name.into(),
+                },
+            )
+            .await?;
+            ids.push((id, name));
+        }
+        subjects.push((grade, ids));
+    }
+
+    // Sections, their teaching loads and the weekly schedule.
+    log::info!("seeding sections and schedules");
+    let mut sections: Vec<(i64, i32, Option<&str>)> = Vec::new();
+    let shs = [
+        (11, "STEM", "Einstein"),
+        (11, "ABM", "Pacioli"),
+        (12, "STEM", "Newton"),
+        (12, "ABM", "Smith"),
+    ];
+    for (index, room) in rooms.iter().take(15).enumerate() {
+        let (grade, strand, name, adviser) = match index {
+            0..=6 => (index as i32, None, FLOWERS[index], elementary[index].id),
+            7..=10 => (index as i32, None, HEROES[index - 7], junior[index - 7].id),
+            _ => {
+                let (g, s, n) = shs[index - 11];
+                (g, Some(s), n, senior[index - 11].id)
+            }
+        };
+        let section = setup::create_section(
+            app,
+            &admin,
+            dto::setup::NewSection {
+                school_year_id: sy,
+                grade_level_id: grade,
+                details: dto::setup::SectionDetails {
+                    name: name.into(),
+                    strand: strand.map(Into::into),
+                    capacity: if grade == 0 { 25 } else { 35 },
+                    adviser_id: Some(adviser),
+                },
+            },
+        )
+        .await?;
+        sections.push((section, grade, strand));
+        let list = &subjects[grade as usize].1;
+        // Each entry: subject, teacher, semester, period. Subject teachers move
+        // one period per section, so no teacher is in two rooms at once.
+        let mut load: Vec<(i64, i64, Option<i16>, usize)> = Vec::new();
+        match grade {
+            0..=6 => {
+                for (p, (subject, _)) in list.iter().enumerate() {
+                    load.push((*subject, adviser, None, p));
+                }
+            }
+            7..=10 => {
+                let shift = index - 7;
+                for (j, (subject, _)) in list.iter().enumerate() {
+                    load.push((*subject, junior[j].id, None, (j + shift) % 8));
+                }
+            }
+            _ => {
+                let shift = index - 11;
+                let stem = strand == Some("STEM");
+                for semester in [1i16, 2] {
+                    let base = if semester == 1 { 0 } else { 8 };
+                    // Six core subjects, then the strand subject.
+                    let mut picks: Vec<usize> = (base..base + 6).collect();
+                    picks.push(base + if stem { 6 } else { 7 });
+                    for (j, pick) in picks.into_iter().enumerate() {
+                        load.push((list[pick].0, senior[j].id, Some(semester), (j + shift) % 8));
+                    }
+                }
+            }
+        }
+        for (subject, teacher, semester, period) in load {
+            let offering = setup::create_offering(
+                app,
+                &admin,
+                dto::setup::NewOffering {
+                    section_id: section,
+                    subject_id: subject,
+                    details: dto::setup::OfferingDetails {
+                        teacher_id: Some(teacher),
+                        semester,
+                    },
+                },
+            )
+            .await?;
+            for day in 1..=5 {
+                let (starts_at, ends_at) = PERIODS[period];
+                setup::add_slot(
+                    app,
+                    &admin,
+                    offering,
+                    dto::setup::Slot {
+                        day,
+                        starts_at: starts_at.into(),
+                        ends_at: ends_at.into(),
+                        room_id: Some(*room),
+                    },
+                )
+                .await?;
+            }
+        }
+    }
+
+    add_fees(app, &admin, sy).await?;
+
+    // Families. The Dela Cruz family has three children, for the child switcher.
+    log::info!("seeding families and applications");
+    let mut families = vec![Family {
+        surname: "Dela Cruz",
+        guardian: "Maricel Dela Cruz".into(),
+        relationship: "Mother",
+        email: "maricel.delacruz@example.com".into(),
+        phone: "+639171234567".into(),
+        address: "Blk 4 Lot 12, Concepcion Uno, Marikina City".into(),
+        children: vec![
+            Child {
+                first: "Juan Miguel",
+                middle: "Santos",
+                sex: "male",
+                grade: 8,
+            },
+            Child {
+                first: "Sofia",
+                middle: "Santos",
+                sex: "female",
+                grade: 5,
+            },
+            Child {
+                first: "Gabriel",
+                middle: "Santos",
+                sex: "male",
+                grade: 2,
+            },
+        ],
+    }];
+    let mut used = std::collections::HashSet::from(["Maricel Dela Cruz".to_owned()]);
+    // About ten students a class, some of them siblings.
+    let mut seats: Vec<i32> = (0..=12)
+        .flat_map(|g| std::iter::repeat_n(g, if g >= 11 { 18 } else { 10 }))
+        .collect();
+    while !seats.is_empty() {
+        let surname = dice.pick(&SURNAMES);
+        let mother = dice.chance(75);
+        let guardian = format!(
+            "{} {surname}",
+            if mother {
+                dice.pick(&MOTHERS)
+            } else {
+                dice.pick(&FATHERS)
+            }
+        );
+        if !used.insert(guardian.clone()) {
+            continue;
+        }
+        let kids = match dice.below(10) {
+            0 if dice.chance(50) => 3,
+            1 => 2,
+            _ => 1,
+        }
+        .min(seats.len());
+        let mut children = Vec::new();
+        for _ in 0..kids {
+            let grade = seats.swap_remove(dice.below(seats.len()));
+            let girl = dice.chance(50);
+            children.push(Child {
+                first: if girl {
+                    dice.pick(&GIRLS)
+                } else {
+                    dice.pick(&BOYS)
+                },
+                middle: dice.pick(&SURNAMES),
+                sex: if girl { "female" } else { "male" },
+                grade,
+            });
+        }
+        let first_name = guardian.split(' ').next().unwrap();
+        families.push(Family {
+            surname,
+            email: email_of(&format!("{first_name}.{surname}")),
+            relationship: if mother { "Mother" } else { "Father" },
+            guardian,
+            phone: format!("+63917{:07}", dice.next() % 10_000_000),
+            address: format!(
+                "{} {}, {}",
+                dice.below(200) + 1,
+                dice.pick(&[
+                    "Rizal St.",
+                    "Mabini St.",
+                    "Sampaguita St.",
+                    "Molave St.",
+                    "Narra St."
+                ]),
+                dice.pick(&STREETS)
+            ),
+            children,
+        });
+    }
+
+    let section_for = |grade: i32, strand: Option<&str>| {
+        sections
+            .iter()
+            .find(|s| s.1 == grade && s.2 == strand)
+            .map(|s| s.0)
+            .expect("section exists")
+    };
+    let season_days = (date(y, 6, 10) - opens_on).num_days() as u64;
+    let mut students: Vec<Student> = Vec::new();
+    let mut lrn = 0;
+    let mut later = Vec::new();
+    for (f, family) in families.iter().enumerate() {
+        for (c, child) in family.children.iter().enumerate() {
+            let strand = (child.grade >= 11).then(|| if dice.chance(60) { "STEM" } else { "ABM" });
+            let plan = if f == 0 {
+                Plan::Installments(2)
+            } else {
+                match dice.below(100) {
+                    0..=4 => Plan::Submitted,
+                    5..=7 => Plan::UnderReview,
+                    8..=9 => Plan::Rejected,
+                    10..=13 => Plan::Registered,
+                    14..=27 => Plan::Full,
+                    28..=29 => Plan::Withdrew,
+                    30..=41 => Plan::Installments(0),
+                    42..=59 => Plan::Installments(1),
+                    _ => Plan::Installments(2),
+                }
+            };
+            if matches!(plan, Plan::Submitted | Plan::UnderReview) {
+                later.push((f, c, strand, plan));
+                continue;
+            }
+            let applied_on = opens_on + Days::new(dice.next() % season_days);
+            let (id, _, kinds) =
+                apply_child(app, family, child, strand, y, &mut lrn, &mut dice).await?;
+            let mut registered_on = None;
+            match plan {
+                Plan::Rejected => {
+                    enrollment::start_review(app, &registrar, id).await?;
+                    for kind in kinds.iter().take(kinds.len() / 2 + 1) {
+                        enrollment::complete_document(app, &registrar, id, kind, true).await?;
+                    }
+                    {
+                        let reason = "The name on the PSA birth certificate does not match the application. \
+                                      Please apply again with the name as written on the certificate.";
+                        enrollment::reject(app, &registrar, id, reason).await?;
+                    }
+                }
+                _ => {
+                    enrollment::start_review(app, &registrar, id).await?;
+                    for kind in &kinds {
+                        enrollment::complete_document(app, &registrar, id, kind, true).await?;
+                    }
+                    enrollment::register(app, &registrar, id, section_for(child.grade, strand))
+                        .await?;
+                    registered_on =
+                        Some((applied_on + Days::new(1 + dice.below(5) as u64)).min(today));
+                }
+            }
+            let decided =
+                registered_on.or((plan == Plan::Rejected).then(|| applied_on + Days::new(3)));
+            sqlx::query("UPDATE enrollments SET submitted_at = $2, decided_at = CASE WHEN decided_at IS NULL THEN NULL ELSE $3 END WHERE id = $1")
+                .bind(id)
+                .bind(at(applied_on, &mut dice))
+                .bind(at(decided.unwrap_or(applied_on), &mut dice))
+                .execute(&app.db)
+                .await?;
+            students.push(Student {
+                enrollment_id: id,
+                plan,
+                registered_on,
+                guardian_email: family.email.clone(),
+            });
+        }
+    }
+
+    // Scholarships and discounts, granted before anything is paid.
+    log::info!("seeding discounts and payments");
+    let mut siblings_seen = std::collections::HashSet::new();
+    let mut full_given = false;
+    for (n, s) in students.iter().enumerate() {
+        if s.registered_on.is_none() {
+            continue;
+        }
+        let soa = billing::statement(app, s.enrollment_id).await?;
+        let tuition = soa
+            .fees
+            .iter()
+            .find(|f| f.name == "Tuition")
+            .map_or(0, |f| f.amount_centavos);
+        let discount = if !siblings_seen.insert(s.guardian_email.clone()) {
+            Some(("Sibling discount (5% of Tuition)".to_owned(), tuition / 20))
+        } else if n % 23 == 7 {
+            Some((
+                "Academic scholarship (50% of Tuition)".to_owned(),
+                tuition / 2,
+            ))
+        } else if s.plan == Plan::Registered && !full_given {
+            full_given = true;
+            Some(("Full academic scholarship".to_owned(), soa.total_centavos))
+        } else {
+            None
+        };
+        if let Some((name, amount_centavos)) = discount {
+            billing::add_discount(
+                app,
+                &admin,
+                s.enrollment_id,
+                dto::billing::NewDiscount {
+                    name,
+                    amount_centavos,
+                },
+            )
+            .await?;
+        }
+    }
+
+    // Payments, oldest first, so receipt numbers follow the dates.
+    struct Planned {
+        on: NaiveDate,
+        enrollment_id: i64,
+        amount: i64,
+        method: &'static str,
+        pending: bool,
+    }
+    let mut planned = Vec::new();
+    for s in &students {
+        let Some(registered_on) = s.registered_on else {
+            continue;
+        };
+        let soa = billing::statement(app, s.enrollment_id).await?;
+        if soa.total_centavos == 0 {
+            continue;
+        }
+        let mut pay = |on: NaiveDate, amount: i64, dice: &mut Dice| {
+            let method = match dice.below(10) {
+                0..=4 => "onsite",
+                5..=7 => "bank",
+                _ => "qr",
+            };
+            if on < today {
+                planned.push(Planned {
+                    on,
+                    enrollment_id: s.enrollment_id,
+                    amount,
+                    method,
+                    pending: false,
+                });
+            }
+        };
+        let paid_on = registered_on + Days::new(dice.below(4) as u64);
+        match s.plan {
+            Plan::Full => pay(paid_on, soa.total_centavos, &mut dice),
+            Plan::Withdrew => pay(paid_on, soa.total_centavos, &mut dice),
+            Plan::Installments(k) => {
+                for (i, installment) in soa.installments.iter().enumerate().take(k + 1) {
+                    let on = match installment.due_on {
+                        Some(due) if i > 0 => due - Days::new(dice.below(10) as u64),
+                        _ => paid_on,
+                    };
+                    pay(on, installment.amount_centavos, &mut dice);
+                }
+                // A few families have just sent proof of the next installment.
+                if let Some(next) = soa.installments.get(k + 1)
+                    && k > 0
+                    && dice.chance(12)
+                {
+                    planned.push(Planned {
+                        on: today - Days::new(dice.below(3) as u64),
+                        enrollment_id: s.enrollment_id,
+                        amount: next.amount_centavos,
+                        method: if dice.chance(50) { "bank" } else { "qr" },
+                        pending: true,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    planned.sort_by_key(|p| p.on);
+    let mut rejected_one = false;
+    for p in &planned {
+        let when = at(p.on, &mut dice);
+        let payment = if p.method == "onsite" {
+            billing::record_onsite(
+                app,
+                &cashier,
+                p.enrollment_id,
+                dto::billing::Onsite {
+                    amount_centavos: p.amount,
+                    reference: String::new(),
+                },
+            )
+            .await?
+            .0
+        } else {
+            let soa = billing::statement(app, p.enrollment_id).await?;
+            let parent = users::by_email(&app.db, &soa.guardian_email)
+                .await?
+                .expect("guardian account");
+            let reference = format!(
+                "{}-{}-{:04}",
+                if p.method == "bank" { "BDO" } else { "GC" },
+                p.on.format("%Y%m%d"),
+                dice.below(10_000)
+            );
+            let upload = billing::Upload {
+                method: p.method.into(),
+                amount_centavos: p.amount,
+                reference,
+                file: PROOF.to_vec(),
+            };
+            let id = billing::submit(app, &parent, p.enrollment_id, upload).await?;
+            if !p.pending {
+                billing::post(app, &cashier, id).await?;
+            } else if !rejected_one {
+                rejected_one = true;
+                billing::reject(app, &cashier, id, "The reference number does not match our bank statement. Please check and send it again.").await?;
+            }
+            id
+        };
+        sqlx::query(
+            "UPDATE payments SET submitted_at = $2, decided_at = CASE WHEN decided_at IS NULL THEN NULL ELSE $2 + interval '3 hours' END WHERE id = $1",
+        )
+        .bind(payment)
+        .bind(when)
+        .execute(&app.db)
+        .await?;
+    }
+
+    // Withdrawals: before classes the whole payment comes back; in week one, 90% of the year is written off.
+    log::info!("seeding withdrawals");
+    let mut refunded_one = false;
+    for s in &students {
+        if s.plan != Plan::Withdrew {
+            continue;
+        }
+        // The first family withdrew before classes, the others in the first week.
+        let before_classes = !refunded_one;
+        let withdrawn_on = if before_classes {
+            starts_on - Days::new(5)
+        } else {
+            starts_on + Days::new(3)
+        };
+        let result = billing::withdraw(
+            app,
+            &registrar,
+            s.enrollment_id,
+            dto::billing::Withdraw {
+                withdrawn_on: withdrawn_on.min(today),
+                reason: "The family is moving to Cebu City for work.".into(),
+            },
+        )
+        .await?;
+        if !refunded_one && result.refundable_centavos > 0 {
+            refunded_one = true;
+            billing::refund(
+                app,
+                &cashier,
+                s.enrollment_id,
+                dto::billing::NewRefund {
+                    amount_centavos: result.refundable_centavos,
+                    reason: "Withdrawal per the refund policy, returned in cash.".into(),
+                },
+            )
+            .await?;
+        }
+    }
+
+    // Past July, this year's enrollment is closed and early enrollment for next
+    // year is open, where the pending and returning applications go.
+    let late = today > date(y, 7, 31);
+    if late {
+        log::info!("seeding early enrollment for next school year");
+        enrollment::set_period(
+            app,
+            &registrar,
+            sy,
+            dto::enrollment::Period {
+                opens_on: Some(opens_on),
+                closes_on: Some(date(y, 7, 31)),
+                document_mode: "both".into(),
+            },
+        )
+        .await?;
+        let next = setup::create_school_year(
+            app,
+            &admin,
+            dto::setup::SchoolYear {
+                name: format!("{}-{}", y + 1, y + 2),
+                starts_on: date(y + 1, 6, 14),
+                ends_on: date(y + 2, 3, 31),
+                downpayment_centavos: 500_000,
+            },
+        )
+        .await?;
+        enrollment::set_period(
+            app,
+            &registrar,
+            next,
+            dto::enrollment::Period {
+                opens_on: Some(today - Days::new(30)),
+                closes_on: Some(date(y + 1, 5, 29)),
+                document_mode: "both".into(),
+            },
+        )
+        .await?;
+        add_fees(app, &admin, next).await?;
+        let rows: Vec<SectionRow> = sqlx::query_as(
+            "SELECT grade_level_id, strand, name, capacity, adviser_id FROM sections WHERE school_year_id = $1 ORDER BY id",
+        )
+        .bind(sy)
+        .fetch_all(&app.db)
+        .await?;
+        for (grade_level_id, strand, name, capacity, adviser_id) in rows {
+            setup::create_section(
+                app,
+                &admin,
+                dto::setup::NewSection {
+                    school_year_id: next,
+                    grade_level_id,
+                    details: dto::setup::SectionDetails {
+                        name,
+                        strand,
+                        capacity,
+                        adviser_id,
+                    },
+                },
+            )
+            .await?;
+        }
+        for due_on in [
+            date(y + 1, 8, 16),
+            date(y + 1, 10, 15),
+            date(y + 1, 12, 15),
+            date(y + 2, 2, 15),
+        ] {
+            billing::add_due_date(
+                app,
+                &registrar,
+                dto::billing::NewDueDate {
+                    school_year_id: next,
+                    due_on,
+                },
+            )
+            .await?;
+        }
+    }
+    for (f, c, strand, plan) in later {
+        let family = &families[f];
+        let (id, token, kinds) = apply_child(
+            app,
+            family,
+            &family.children[c],
+            strand,
+            if late { y + 1 } else { y },
+            &mut lrn,
+            &mut dice,
+        )
+        .await?;
+        if plan == Plan::Submitted {
+            // The family uploaded the first document online.
+            if let (Some(token), Some(kind)) = (&token, kinds.first()) {
+                enrollment::upload_document(app, token, kind, DOCUMENT.to_vec()).await?;
+            }
+        } else {
+            enrollment::start_review(app, &registrar, id).await?;
+            for kind in kinds.iter().take(kinds.len() / 2 + 1) {
+                enrollment::complete_document(app, &registrar, id, kind, true).await?;
+            }
+        }
+        sqlx::query("UPDATE enrollments SET submitted_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(at(today - Days::new(dice.below(10) as u64), &mut dice))
+            .execute(&app.db)
+            .await?;
+    }
+    if late {
+        // The Dela Cruz family re-enrolls two of its children from the parent account.
+        let parent = users::by_email(&app.db, "maricel.delacruz@example.com")
+            .await?
+            .expect("parent account");
+        let children: Vec<i64> = sqlx::query_scalar(
+            "SELECT student_id FROM student_guardians WHERE user_id = $1 ORDER BY student_id",
+        )
+        .bind(parent.id)
+        .fetch_all(&app.db)
+        .await?;
+        for student in children.iter().take(2) {
+            enrollment::reenroll(
+                app,
+                &parent,
+                *student,
+                dto::enrollment::Reenroll {
+                    strand: None,
+                    consent: true,
+                },
+            )
+            .await?;
+        }
+    }
+
+    // Every family account signs in with the seed password too.
+    sqlx::query("UPDATE users SET password_hash = $1 WHERE password_hash IS NULL AND NOT is_demo")
+        .bind(&hash)
+        .execute(&app.db)
+        .await?;
+    let counts: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM enrollments), (SELECT count(*) FROM payments), (SELECT count(*) FROM users)",
+    )
+    .fetch_one(&app.db)
+    .await?;
+    log::info!(
+        "seeded {} applications, {} payments and {} accounts",
+        counts.0,
+        counts.1,
+        counts.2
+    );
+    Ok(())
+}
+
+/// Fees per grade level, in centavos.
+async fn add_fees(app: &App, admin: &User, sy: i64) -> Result<()> {
+    for grade in 0..=12 {
+        let fees: Vec<(&str, i64)> = match grade {
+            0 => vec![
+                ("Tuition", 2_800_000),
+                ("Miscellaneous", 650_000),
+                ("Books and learning materials", 350_000),
+            ],
+            1..=3 => vec![
+                ("Tuition", 3_200_000),
+                ("Miscellaneous", 750_000),
+                ("Books and learning materials", 450_000),
+            ],
+            4..=6 => vec![
+                ("Tuition", 3_400_000),
+                ("Miscellaneous", 750_000),
+                ("Books and learning materials", 500_000),
+                ("Computer", 200_000),
+            ],
+            7..=10 => vec![
+                ("Tuition", 3_800_000),
+                ("Miscellaneous", 850_000),
+                ("Books and learning materials", 550_000),
+                ("Science laboratory", 250_000),
+                ("Computer", 250_000),
+            ],
+            _ => vec![
+                ("Tuition", 4_200_000),
+                ("Miscellaneous", 900_000),
+                ("Laboratory", 300_000),
+                ("Computer", 250_000),
+            ],
+        };
+        for (name, amount_centavos) in fees {
+            setup::create_fee(
+                app,
+                admin,
+                dto::setup::NewFee {
+                    school_year_id: sy,
+                    grade_level_id: grade,
+                    details: dto::setup::FeeDetails {
+                        name: name.into(),
+                        amount_centavos,
+                    },
+                },
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Sends the public application form for one child; returns the enrollment id,
+/// the document upload token and the documents asked for.
+async fn apply_child(
+    app: &App,
+    family: &Family,
+    child: &Child,
+    strand: Option<&str>,
+    y: i32,
+    lrn: &mut usize,
+    dice: &mut Dice,
+) -> Result<(i64, Option<String>, Vec<String>)> {
+    let born = date(
+        y - 5 - child.grade,
+        1 + dice.below(12) as u32,
+        1 + dice.below(28) as u32,
+    );
+    *lrn += 1;
+    let applied = enrollment::apply(
+        app,
+        dto::enrollment::Apply {
+            last_name: family.surname.into(),
+            first_name: child.first.into(),
+            middle_name: child.middle.into(),
+            suffix: String::new(),
+            sex: child.sex.into(),
+            birthdate: born,
+            lrn: (child.grade > 0).then(|| format!("136540{:06}", lrn)),
+            address: family.address.clone(),
+            student_email: None,
+            grade_level_id: child.grade,
+            strand: strand.map(Into::into),
+            kind: if dice.chance(85) {
+                "new".into()
+            } else {
+                "transferee".into()
+            },
+            previous_school: "Marikina Elementary School".into(),
+            guardian_name: family.guardian.clone(),
+            guardian_relationship: family.relationship.into(),
+            guardian_email: family.email.clone(),
+            guardian_phone: family.phone.clone(),
+            consent: true,
+        },
+    )
+    .await?;
+    let id: i64 = applied.reference[4..].parse().expect("reference number");
+    let kinds =
+        sqlx::query_scalar("SELECT kind FROM enrollment_documents WHERE enrollment_id = $1")
+            .bind(id)
+            .fetch_all(&app.db)
+            .await?;
+    Ok((id, applied.upload_token, kinds))
+}

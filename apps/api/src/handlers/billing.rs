@@ -288,6 +288,28 @@ pub async fn refund(
     Ok(HttpResponse::NoContent().finish())
 }
 
+pub async fn refund_policy(
+    auth: Auth,
+    app: web::Data<App>,
+    body: web::Json<dto::RefundPolicy>,
+) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    check(&body.0)?;
+    service::set_refund_policy(&app, &auth.user, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn withdraw(
+    auth: Auth,
+    app: web::Data<App>,
+    id: web::Path<i64>,
+    body: web::Json<dto::Withdraw>,
+) -> Result<HttpResponse> {
+    auth.require("enrollment.manage")?;
+    check(&body.0)?;
+    Ok(HttpResponse::Ok().json(service::withdraw(&app, &auth.user, *id, body.0).await?))
+}
+
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/billing/due-dates", web::get().to(due_dates))
         .route("/billing/due-dates", web::post().to(add_due_date))
@@ -298,6 +320,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/billing/payment-details", web::get().to(details))
         .route("/billing/payment-details", web::put().to(set_details))
         .route("/billing/receipt-settings", web::put().to(receipt_settings))
+        .route("/billing/refund-policy", web::put().to(refund_policy))
+        .route("/enrollments/{id}/withdraw", web::post().to(withdraw))
         .route("/statements/{id}/discounts", web::post().to(add_discount))
         .route("/discounts/{id}", web::delete().to(remove_discount))
         .route("/statements/{id}/refunds", web::post().to(refund))

@@ -216,7 +216,8 @@ fn check_amount(amount: i64, account: &repo::Account) -> Result<()> {
 }
 
 fn check_open(account: &repo::Account) -> Result<()> {
-    if !["registered", "enrolled"].contains(&account.status.as_str()) {
+    // A withdrawn student may still owe the withdrawal charge.
+    if !["registered", "enrolled", "withdrawn"].contains(&account.status.as_str()) {
         return Err(bad(
             "This registration is no longer active. Contact the Registrar.",
         ));
@@ -563,12 +564,6 @@ pub async fn add_discount(
             peso(account.total_centavos)
         )));
     }
-    if account.total_centavos - d.amount_centavos < account.paid_centavos {
-        return Err(bad(format!(
-            "This would leave {} already paid above what is owed. Record a refund first.",
-            peso(account.paid_centavos - (account.total_centavos - d.amount_centavos))
-        )));
-    }
     repo::insert_discount(
         &mut tx,
         enrollment_id,
@@ -640,11 +635,23 @@ pub async fn refund(app: &App, actor: &User, enrollment_id: i64, r: dto::NewRefu
         .await?
         .ok_or(AppError::NotFound)?;
     account.amount_check(r.amount_centavos)?;
-    if r.amount_centavos > account.paid_centavos {
-        return Err(bad(format!(
-            "A refund cannot be more than the {} paid",
-            peso(account.paid_centavos)
-        )));
+    // Only money paid above what is owed goes back; a discount or withdrawal creates that credit.
+    // A dropped registration owes nothing, so everything paid on it can go back.
+    let owed = if account.status == "dropped" {
+        0
+    } else {
+        account.total_centavos
+    };
+    let credit = account.paid_centavos - owed;
+    if r.amount_centavos > credit {
+        return Err(bad(if credit > 0 {
+            format!(
+                "Only the {} paid above the amount due can be refunded",
+                peso(credit)
+            )
+        } else {
+            "Nothing was paid above the amount due, so there is nothing to refund".to_owned()
+        }));
     }
     repo::insert_refund(
         &mut tx,
@@ -675,6 +682,133 @@ pub async fn refund(app: &App, actor: &User, enrollment_id: i64, r: dto::NewRefu
     );
     notify(app, enrollment_id, "Refund recorded", &text).await?;
     Ok(())
+}
+
+// Withdrawal and the refund policy
+
+/// Percent of the amount due the school keeps when a student withdraws on
+/// `withdrawn_on`, with classes starting on `classes_start`.
+pub fn withdrawal_charge_pct(
+    withdrawn_on: NaiveDate,
+    classes_start: NaiveDate,
+    policy: &RefundPolicy,
+) -> i16 {
+    match (withdrawn_on - classes_start).num_days() {
+        ..0 => policy.before,
+        0..=6 => policy.week1,
+        7..=13 => policy.week2,
+        _ => 100,
+    }
+}
+
+pub struct RefundPolicy {
+    pub before: i16,
+    pub week1: i16,
+    pub week2: i16,
+}
+
+pub async fn set_refund_policy(app: &App, actor: &User, p: dto::RefundPolicy) -> Result<()> {
+    repo::set_refund_policy(&app.db, p.before_pct, p.week1_pct, p.week2_pct).await?;
+    let detail = format!(
+        "before {}%, week 1 {}%, week 2 {}%",
+        p.before_pct, p.week1_pct, p.week2_pct
+    );
+    audit::insert(&app.db, actor.id, "billing.refund_policy", &detail).await?;
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+pub struct Withdrawal {
+    pub charge_pct: i16,
+    pub charge_centavos: i64,
+    /// Positive: owed to the family. Negative: still owed to the school.
+    pub refundable_centavos: i64,
+}
+
+/// Withdraws a registered or enrolled student and releases the slot. The
+/// school keeps the share of the amount due set by the refund policy; the rest
+/// is written off, so anything paid above the charge shows as a refund due.
+pub async fn withdraw(
+    app: &App,
+    actor: &User,
+    enrollment_id: i64,
+    w: dto::Withdraw,
+) -> Result<Withdrawal> {
+    let reason = w.reason.trim();
+    if w.withdrawn_on > today() {
+        return Err(bad("The withdrawal date cannot be in the future"));
+    }
+    let details = repo::payment_details(&app.db).await?;
+    let policy = RefundPolicy {
+        before: details.refund_charge_before_pct,
+        week1: details.refund_charge_week1_pct,
+        week2: details.refund_charge_week2_pct,
+    };
+    let mut tx = app.db.begin().await?;
+    let account = repo::lock_account(&mut tx, enrollment_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !["registered", "enrolled"].contains(&account.status.as_str()) {
+        return Err(bad(
+            "Only a registered or enrolled student can be withdrawn",
+        ));
+    }
+    let classes_start = repo::classes_start(&mut tx, enrollment_id).await?;
+    let pct = withdrawal_charge_pct(w.withdrawn_on, classes_start, &policy);
+    let charge = account.total_centavos * i64::from(pct) / 100;
+    let written_off = account.total_centavos - charge;
+    if written_off > 0 {
+        let name = format!(
+            "Withdrawal on {}: {pct}% of the amount due charged under the refund policy",
+            w.withdrawn_on.format("%b %-d, %Y")
+        );
+        repo::insert_discount(&mut tx, enrollment_id, &name, written_off, actor.id).await?;
+    }
+    repo::mark_withdrawn(&mut tx, enrollment_id, w.withdrawn_on, reason, actor.id).await?;
+    tx.commit().await?;
+
+    let refundable = account.paid_centavos - charge;
+    let s = statement(app, enrollment_id).await?;
+    audit::insert(
+        &app.db,
+        actor.id,
+        "enrollment.withdraw",
+        &format!(
+            "{} on {}: charged {pct}% ({})",
+            s.student_name,
+            w.withdrawn_on,
+            peso(charge)
+        ),
+    )
+    .await?;
+    let money = match refundable {
+        r if r > 0 => format!(
+            "{} will be refunded. The Cashier will contact you.",
+            peso(r)
+        ),
+        r if r < 0 => format!("{} is still owed to the school.", peso(-r)),
+        _ => "Nothing is owed and nothing is refunded.".to_owned(),
+    };
+    let text = format!(
+        "{} was withdrawn from {} on {}. Under the refund policy the school keeps {pct}% of the amount due ({}). {money}",
+        s.student_name,
+        s.school_year,
+        w.withdrawn_on.format("%B %-d, %Y"),
+        peso(charge)
+    );
+    notify(app, enrollment_id, "Withdrawal recorded", &text).await?;
+    email::send(
+        app,
+        &s.guardian_email,
+        "Withdrawal recorded",
+        format!("Hello {},\n\n{text}\n", s.guardian_name),
+    )
+    .await;
+    Ok(Withdrawal {
+        charge_pct: pct,
+        charge_centavos: charge,
+        refundable_centavos: refundable,
+    })
 }
 
 // Reminders
@@ -796,6 +930,22 @@ mod tests {
         assert_eq!(reminder_kind(due, d("2026-08-16")), Some("past_due"));
         assert_eq!(reminder_kind(due, d("2026-08-22")), Some("past_due"));
         assert_eq!(reminder_kind(due, d("2026-08-23")), None);
+    }
+
+    #[test]
+    fn withdrawal_charge_follows_the_policy() {
+        let policy = RefundPolicy {
+            before: 0,
+            week1: 10,
+            week2: 20,
+        };
+        let start = d("2026-06-08");
+        assert_eq!(withdrawal_charge_pct(d("2026-06-01"), start, &policy), 0);
+        assert_eq!(withdrawal_charge_pct(d("2026-06-08"), start, &policy), 10);
+        assert_eq!(withdrawal_charge_pct(d("2026-06-14"), start, &policy), 10);
+        assert_eq!(withdrawal_charge_pct(d("2026-06-15"), start, &policy), 20);
+        assert_eq!(withdrawal_charge_pct(d("2026-06-21"), start, &policy), 20);
+        assert_eq!(withdrawal_charge_pct(d("2026-06-22"), start, &policy), 100);
     }
 
     #[test]
