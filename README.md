@@ -365,6 +365,8 @@ erDiagram
 
 ## Build plan
 
+Status, order and size of the remaining work are in `docs/Roadmap.md`.
+
 | Phase | Scope |
 |-------|-------|
 | 1. Foundation | Repository setup, Actix and SolidJS skeleton, auth, roles and permissions, Superadmin user management, maintenance mode, branding settings, notifications, mobile-first app shell, landing page, development mode, Render deploy |
