@@ -75,3 +75,5 @@ pub struct Maintenance {
 pub struct LoginAs {
     pub role: String,
 }
+
+pub mod setup;

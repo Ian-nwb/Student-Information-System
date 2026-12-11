@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Bell, Ellipsis, House, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { Banknote, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut } from '../lib/session'
 import DevSwitcher from './DevSwitcher'
@@ -9,6 +9,12 @@ import { Drawer } from './ui'
 const NAV = [
   { group: 'General', href: '/', label: 'Home', icon: House },
   { group: 'General', href: '/notifications', label: 'Notifications', icon: Bell },
+  { group: 'General', href: '/my/schedule', label: 'My schedule', icon: CalendarClock, role: 'faculty' },
+  { group: 'School setup', href: '/setup/school-years', label: 'School years', icon: CalendarRange, permission: 'setup.view' },
+  { group: 'School setup', href: '/setup/sections', label: 'Sections and schedules', icon: LayoutGrid, permission: 'setup.view', end: false },
+  { group: 'School setup', href: '/setup/subjects', label: 'Subjects', icon: BookOpen, permission: 'setup.view' },
+  { group: 'School setup', href: '/setup/rooms', label: 'Rooms', icon: DoorOpen, permission: 'setup.view' },
+  { group: 'School setup', href: '/setup/fees', label: 'Fees', icon: Banknote, permission: 'setup.view' },
   { group: 'Administration', href: '/users', label: 'Users', icon: Users, permission: 'users.manage' },
   { group: 'Administration', href: '/branding', label: 'School branding', icon: Palette, permission: 'settings.manage' },
   { group: 'System', href: '/audit-log', label: 'Audit log', icon: ScrollText, permission: 'audit.view' },
@@ -16,7 +22,7 @@ const NAV = [
 ]
 
 function Nav(props) {
-  const items = () => NAV.filter((i) => !i.permission || can(i.permission))
+  const items = () => NAV.filter((i) => (!i.permission || can(i.permission)) && (!i.role || hasRole(i.role)))
   const groups = () => [...new Set(items().map((i) => i.group))]
   return (
     <nav aria-label="Main">
@@ -28,7 +34,7 @@ function Nav(props) {
               {(item) => (
                 <A
                   href={item.href}
-                  end
+                  end={item.end ?? true}
                   class="flex min-h-11 items-center gap-3 rounded-md px-3 text-sm md:min-h-9"
                   activeClass="bg-canvas font-medium text-accent"
                   inactiveClass="hover:bg-canvas"

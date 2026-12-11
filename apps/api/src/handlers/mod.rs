@@ -14,6 +14,7 @@ use crate::{
 mod auth;
 mod notifications;
 mod settings;
+mod setup;
 mod users;
 
 fn check(input: &impl Validate) -> Result<()> {
@@ -67,6 +68,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
         )
         .route("/notifications", web::get().to(notifications::list))
         .route("/notifications/read", web::post().to(notifications::read));
+    setup::configure(cfg);
     // The auth bypass does not exist at all outside development.
     if development {
         cfg.route("/dev/login-as", web::post().to(auth::login_as));

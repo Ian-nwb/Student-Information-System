@@ -1,0 +1,100 @@
+use chrono::{NaiveDate, NaiveTime};
+use serde::Serialize;
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct SchoolYear {
+    pub id: i64,
+    pub name: String,
+    pub starts_on: NaiveDate,
+    pub ends_on: NaiveDate,
+    pub is_current: bool,
+    pub downpayment_centavos: i64,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct GradeLevel {
+    pub id: i32,
+    pub name: String,
+    pub stage: String,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Subject {
+    pub id: i64,
+    pub grade_level_id: i32,
+    pub code: String,
+    pub name: String,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Room {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Person {
+    pub id: i64,
+    pub full_name: String,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Section {
+    pub id: i64,
+    pub school_year_id: i64,
+    pub grade_level_id: i32,
+    pub grade_level: String,
+    pub name: String,
+    pub strand: Option<String>,
+    pub capacity: i32,
+    pub adviser_id: Option<i64>,
+    pub adviser: Option<String>,
+    pub offerings: i64,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Slot {
+    pub id: i64,
+    pub offering_id: i64,
+    pub day: i16,
+    pub starts_at: NaiveTime,
+    pub ends_at: NaiveTime,
+    pub room_id: Option<i64>,
+    pub room: Option<String>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Offering {
+    pub id: i64,
+    pub section_id: i64,
+    pub subject_id: i64,
+    pub subject_code: String,
+    pub subject: String,
+    pub teacher_id: Option<i64>,
+    pub teacher: Option<String>,
+    pub semester: Option<i16>,
+    #[sqlx(skip)]
+    pub slots: Vec<Slot>,
+}
+
+/// A row of someone's weekly timetable.
+#[derive(sqlx::FromRow, Serialize)]
+pub struct TimetableRow {
+    pub day: i16,
+    pub starts_at: NaiveTime,
+    pub ends_at: NaiveTime,
+    pub room: Option<String>,
+    pub subject: String,
+    pub section: String,
+    pub grade_level: String,
+    pub semester: Option<i16>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct FeeItem {
+    pub id: i64,
+    pub school_year_id: i64,
+    pub grade_level_id: i32,
+    pub name: String,
+    pub amount_centavos: i64,
+}

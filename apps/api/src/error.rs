@@ -57,6 +57,18 @@ impl From<sqlx::Error> for AppError {
             sqlx::Error::Database(d) if d.is_unique_violation() => {
                 Self::Conflict("That record already exists")
             }
+            // Deleting a row others still point at.
+            sqlx::Error::Database(d)
+                if d.is_foreign_key_violation() && d.message().starts_with("update or delete") =>
+            {
+                Self::Conflict("This is still in use. Remove what depends on it first.")
+            }
+            sqlx::Error::Database(d) if d.is_foreign_key_violation() => {
+                Self::BadRequest("A linked record does not exist".into())
+            }
+            sqlx::Error::Database(d) if d.is_check_violation() => {
+                Self::BadRequest("Some values are not allowed".into())
+            }
             _ => Self::Internal(e.to_string()),
         }
     }

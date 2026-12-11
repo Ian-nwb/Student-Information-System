@@ -1,0 +1,92 @@
+import { Plus } from 'lucide-solid'
+import { createResource, createSignal, Show } from 'solid-js'
+import { Async, Badge, createAction, DataTable, Drawer, Field, formatDate, Message, PageHeader, peso, toCentavos } from '../../components/ui'
+import { api } from '../../lib/api'
+import { can } from '../../lib/session'
+
+function YearForm(props) {
+  const year = props.year
+  const { busy, error, run } = createAction()
+
+  function submit(e) {
+    e.preventDefault()
+    const form = Object.fromEntries(new FormData(e.currentTarget))
+    const downpayment = toCentavos(form.downpayment)
+    if (Number.isNaN(downpayment)) return run(() => Promise.reject(new Error('Enter the downpayment as an amount, for example 5000')))
+    const body = { name: form.name, starts_on: form.starts_on, ends_on: form.ends_on, downpayment_centavos: downpayment }
+    run(() => (year ? api(`/setup/school-years/${year.id}`, { method: 'PUT', body }) : api('/setup/school-years', { method: 'POST', body }))).then(
+      (ok) => ok && props.onSaved(),
+    )
+  }
+
+  const makeCurrent = () =>
+    run(() => api(`/setup/school-years/${year.id}/current`, { method: 'POST' })).then((ok) => ok && props.onSaved())
+
+  return (
+    <form class="space-y-4" onSubmit={submit}>
+      <Message tone="danger">{error()}</Message>
+      <Field label="Name" hint="For example 2026-2027.">
+        <input class="input" name="name" value={year?.name ?? ''} required maxlength="20" />
+      </Field>
+      <div class="grid grid-cols-2 gap-3">
+        <Field label="Start date">
+          <input class="input" name="starts_on" type="date" value={year?.starts_on ?? ''} required />
+        </Field>
+        <Field label="End date">
+          <input class="input" name="ends_on" type="date" value={year?.ends_on ?? ''} required />
+        </Field>
+      </div>
+      <Field label="Required downpayment (PHP)" hint="Students stay Registered until this is paid.">
+        <input class="input" name="downpayment" inputmode="decimal" value={year ? year.downpayment_centavos / 100 : 5000} required />
+      </Field>
+      <div class="flex flex-wrap gap-2">
+        <button class="btn btn-primary" disabled={busy()}>{year ? 'Save changes' : 'Create school year'}</button>
+        <Show when={year && !year.is_current}>
+          <button type="button" class="btn" disabled={busy()} onClick={makeCurrent}>Make current</button>
+        </Show>
+      </div>
+    </form>
+  )
+}
+
+export default function SchoolYears() {
+  const [data, { refetch }] = createResource(() => api('/setup/lookups'))
+  const [editing, setEditing] = createSignal(null)
+  const manage = can('setup.manage')
+  const status = (y) => (y.is_current ? <Badge tone="ok">Current</Badge> : null)
+  const dates = (y) => `${formatDate(y.starts_on)} to ${formatDate(y.ends_on)}`
+
+  return (
+    <>
+      <PageHeader title="School years">
+        <Show when={manage}>
+          <button class="btn btn-primary" onClick={() => setEditing({})}><Plus size={16} /> New school year</button>
+        </Show>
+      </PageHeader>
+      <Async resource={data} refetch={refetch} rows={(d) => d.school_years} empty="No school years yet. Create the first one to start setting up sections and fees.">
+        {(rows) => (
+          <DataTable
+            rows={rows()}
+            onSelect={manage ? (year) => setEditing({ year }) : undefined}
+            columns={[
+              { label: 'Name', cell: (y) => <span class="font-medium">{y.name}</span> },
+              { label: 'Dates', cell: dates },
+              { label: 'Downpayment', cell: (y) => peso(y.downpayment_centavos) },
+              { label: 'Status', cell: status },
+            ]}
+            mobile={(y) => (
+              <>
+                <span class="flex items-center justify-between gap-2"><span class="font-medium">{y.name}</span>{status(y)}</span>
+                <span class="block text-sm text-muted">{dates(y)}</span>
+                <span class="block text-sm">Downpayment {peso(y.downpayment_centavos)}</span>
+              </>
+            )}
+          />
+        )}
+      </Async>
+      <Drawer open={!!editing()} onClose={() => setEditing(null)} title={editing()?.year ? 'Edit school year' : 'New school year'}>
+        <YearForm year={editing().year} onSaved={() => { refetch(); setEditing(null) }} />
+      </Drawer>
+    </>
+  )
+}

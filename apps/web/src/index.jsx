@@ -21,6 +21,13 @@ const Branding = lazy(() => import('./pages/Branding'))
 const MaintenanceMode = lazy(() => import('./pages/MaintenanceMode'))
 const Notifications = lazy(() => import('./pages/Notifications'))
 const Users = lazy(() => import('./pages/Users'))
+const MySchedule = lazy(() => import('./pages/MySchedule'))
+const SchoolYears = lazy(() => import('./pages/setup/SchoolYears'))
+const Sections = lazy(() => import('./pages/setup/Sections'))
+const SectionSchedule = lazy(() => import('./pages/setup/SectionSchedule'))
+const Subjects = lazy(() => import('./pages/setup/Subjects'))
+const Rooms = lazy(() => import('./pages/setup/Rooms'))
+const Fees = lazy(() => import('./pages/setup/Fees'))
 
 function Layout(props) {
   const location = useLocation()
@@ -81,6 +88,13 @@ function App() {
         <Route path="/branding" component={guard(Branding, 'settings.manage')} />
         <Route path="/audit-log" component={guard(AuditLog, 'audit.view')} />
         <Route path="/maintenance" component={guard(MaintenanceMode, 'maintenance.manage')} />
+        <Route path="/my/schedule" component={guard(MySchedule)} />
+        <Route path="/setup/school-years" component={guard(SchoolYears, 'setup.view')} />
+        <Route path="/setup/sections" component={guard(Sections, 'setup.view')} />
+        <Route path="/setup/sections/:id" component={guard(SectionSchedule, 'setup.view')} />
+        <Route path="/setup/subjects" component={guard(Subjects, 'setup.view')} />
+        <Route path="/setup/rooms" component={guard(Rooms, 'setup.view')} />
+        <Route path="/setup/fees" component={guard(Fees, 'setup.view')} />
         <Route path="*" component={NotFound} />
       </Router>
     </Show>

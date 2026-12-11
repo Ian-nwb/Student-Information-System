@@ -1,0 +1,218 @@
+import { A, useNavigate, useParams } from '@solidjs/router'
+import { ChevronLeft, Pencil, Plus } from 'lucide-solid'
+import { createResource, createSignal, For, Show } from 'solid-js'
+import { Async, Badge, createAction, DAYS, Drawer, Field, hhmm, Message, PageHeader } from '../../components/ui'
+import { api } from '../../lib/api'
+import { can } from '../../lib/session'
+import SectionForm from './SectionForm'
+
+const SEMESTERS = { 1: '1st semester', 2: '2nd semester' }
+
+function OfferingForm(props) {
+  const offering = props.offering
+  const shs = props.section.grade_level_id >= 11
+  const { busy, error, run } = createAction()
+  const done = (ok) => ok && props.onSaved()
+
+  function submit(e) {
+    e.preventDefault()
+    const form = Object.fromEntries(new FormData(e.currentTarget))
+    const details = {
+      teacher_id: form.teacher_id ? Number(form.teacher_id) : null,
+      semester: shs ? Number(form.semester) : null,
+    }
+    run(() =>
+      offering
+        ? api(`/setup/offerings/${offering.id}`, { method: 'PUT', body: details })
+        : api('/setup/offerings', { method: 'POST', body: { ...details, section_id: props.section.id, subject_id: Number(form.subject_id) } }),
+    ).then(done)
+  }
+
+  const remove = () =>
+    confirm(`Remove ${offering.subject} from this section? Its class times are removed too.`) &&
+    run(() => api(`/setup/offerings/${offering.id}`, { method: 'DELETE' })).then(done)
+
+  return (
+    <form class="space-y-4" onSubmit={submit}>
+      <Message tone="danger">{error()}</Message>
+      <Show when={!offering} fallback={<p class="font-medium">{offering.subject_code} {offering.subject}</p>}>
+        <Field label="Subject" hint={props.subjects.length ? '' : `No ${props.section.grade_level} subjects yet. Add them on the Subjects page.`}>
+          <select class="input" name="subject_id" required>
+            <For each={props.subjects}>{(s) => <option value={s.id}>{s.code} {s.name}</option>}</For>
+          </select>
+        </Field>
+      </Show>
+      <Field label="Teacher">
+        <select class="input" name="teacher_id">
+          <option value="">Not assigned yet</option>
+          <For each={props.faculty}>{(f) => <option value={f.id} selected={f.id === offering?.teacher_id}>{f.full_name}</option>}</For>
+        </select>
+      </Field>
+      <Show when={shs}>
+        <Field label="Semester">
+          <select class="input" name="semester" required>
+            <For each={[1, 2]}>{(n) => <option value={n} selected={n === offering?.semester}>{SEMESTERS[n]}</option>}</For>
+          </select>
+        </Field>
+      </Show>
+      <div class="flex flex-wrap gap-2">
+        <button class="btn btn-primary" disabled={busy()}>{offering ? 'Save changes' : 'Add subject'}</button>
+        <Show when={offering}>
+          <button type="button" class="btn btn-danger" disabled={busy()} onClick={remove}>Remove subject</button>
+        </Show>
+      </div>
+    </form>
+  )
+}
+
+function SlotForm(props) {
+  const { busy, error, run } = createAction()
+  function submit(e) {
+    e.preventDefault()
+    const form = Object.fromEntries(new FormData(e.currentTarget))
+    const body = { day: Number(form.day), starts_at: form.starts_at, ends_at: form.ends_at, room_id: form.room_id ? Number(form.room_id) : null }
+    run(() => api(`/setup/offerings/${props.offering.id}/slots`, { method: 'POST', body })).then((ok) => ok && props.onSaved())
+  }
+  return (
+    <form class="space-y-4" onSubmit={submit}>
+      <p class="font-medium">{props.offering.subject_code} {props.offering.subject}</p>
+      <Message tone="danger">{error()}</Message>
+      <Field label="Day">
+        <select class="input" name="day">
+          <For each={DAYS}>{(d, i) => <option value={i() + 1}>{d}</option>}</For>
+        </select>
+      </Field>
+      <div class="grid grid-cols-2 gap-3">
+        <Field label="Start">
+          <input class="input" name="starts_at" type="time" step="300" value="08:00" required />
+        </Field>
+        <Field label="End">
+          <input class="input" name="ends_at" type="time" step="300" value="09:00" required />
+        </Field>
+      </div>
+      <Field label="Room">
+        <select class="input" name="room_id">
+          <option value="">No room</option>
+          <For each={props.rooms}>{(r) => <option value={r.id}>{r.name}</option>}</For>
+        </select>
+      </Field>
+      <button class="btn btn-primary" disabled={busy()}>Add class time</button>
+    </form>
+  )
+}
+
+export default function SectionSchedule() {
+  const params = useParams()
+  const navigate = useNavigate()
+  const manage = can('setup.manage')
+  const [section, { refetch: refetchSection }] = createResource(() => params.id, (id) => api(`/setup/sections/${id}`))
+  const [offerings, { refetch }] = createResource(() => params.id, (id) => api(`/setup/sections/${id}/offerings`))
+  const [lookups] = createResource(() => api('/setup/lookups'))
+  const [subjects] = createResource(() => section.latest?.grade_level_id, (g) => api(`/setup/subjects?grade_level_id=${g}`))
+  const [drawer, setDrawer] = createSignal(null) // { kind: 'section' | 'offering' | 'slot', offering? }
+  const { error, run } = createAction()
+  const close = () => setDrawer(null)
+  const saved = () => { refetch(); refetchSection(); close() }
+
+  const removeSlot = (slot) =>
+    confirm(`Remove ${DAYS[slot.day - 1]} ${hhmm(slot.starts_at)}-${hhmm(slot.ends_at)}?`) &&
+    run(() => api(`/setup/slots/${slot.id}`, { method: 'DELETE' })).then((ok) => ok && refetch())
+
+  const title = () => {
+    const s = section.latest
+    return s ? `${s.grade_level} ${s.name}${s.strand ? ` (${s.strand})` : ''}` : 'Section'
+  }
+
+  return (
+    <>
+      <A href="/setup/sections" class="mb-2 inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0">
+        <ChevronLeft size={16} /> Sections
+      </A>
+      <PageHeader title={title()}>
+        <Show when={manage && section.latest}>
+          <button class="btn" onClick={() => setDrawer({ kind: 'section' })}><Pencil size={16} /> Edit section</button>
+          <button class="btn btn-primary" onClick={() => setDrawer({ kind: 'offering' })}><Plus size={16} /> Add subject</button>
+        </Show>
+      </PageHeader>
+      <Show when={section.latest}>
+        <p class="mb-4 text-sm text-muted">
+          Capacity {section.latest.capacity}. Adviser {section.latest.adviser ?? 'not assigned'}.
+        </p>
+      </Show>
+      <Message tone="danger">{error()}</Message>
+      <Async resource={offerings} refetch={refetch} empty="No subjects in this section yet.">
+        {(rows) => (
+          <ul class="space-y-3">
+            <For each={rows()}>
+              {(o) => (
+                <li class="panel">
+                  <div class="flex flex-wrap items-start justify-between gap-2 border-b border-line px-4 py-3">
+                    <div>
+                      <p class="font-medium"><span class="font-mono text-sm">{o.subject_code}</span> {o.subject}</p>
+                      <p class="text-sm text-muted">{o.teacher ?? 'No teacher assigned'}</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <Show when={o.semester}><Badge>{SEMESTERS[o.semester]}</Badge></Show>
+                      <Show when={manage}>
+                        <button class="btn" onClick={() => setDrawer({ kind: 'offering', offering: o })}>Edit</button>
+                        <button class="btn" onClick={() => setDrawer({ kind: 'slot', offering: o })}><Plus size={16} /> Time</button>
+                      </Show>
+                    </div>
+                  </div>
+                  <Show when={o.slots.length} fallback={<p class="px-4 py-3 text-sm text-muted">No class times yet.</p>}>
+                    <ul class="divide-y divide-line">
+                      <For each={o.slots}>
+                        {(slot) => (
+                          <li class="flex items-center justify-between gap-3 px-4 py-1 text-sm">
+                            <span>
+                              <span class="inline-block w-24">{DAYS[slot.day - 1]}</span>
+                              <span class="font-mono tabular-nums">{hhmm(slot.starts_at)}-{hhmm(slot.ends_at)}</span>
+                              <span class="text-muted">{slot.room ? `, ${slot.room}` : ''}</span>
+                            </span>
+                            <Show when={manage}>
+                              <button class="btn border-0 btn-danger" aria-label={`Remove ${DAYS[slot.day - 1]} ${hhmm(slot.starts_at)}`} onClick={() => removeSlot(slot)}>
+                                Remove
+                              </button>
+                            </Show>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </Show>
+                </li>
+              )}
+            </For>
+          </ul>
+        )}
+      </Async>
+
+      <Drawer
+        open={!!drawer()}
+        onClose={close}
+        title={{ section: 'Edit section', offering: drawer()?.offering ? 'Edit subject' : 'Add subject', slot: 'Add class time' }[drawer()?.kind]}
+      >
+        <Show when={drawer().kind === 'section'}>
+          <SectionForm
+            section={section.latest}
+            gradeLevels={lookups.latest?.grade_levels ?? []}
+            faculty={lookups.latest?.faculty ?? []}
+            onSaved={saved}
+            onDeleted={() => navigate('/setup/sections', { replace: true })}
+          />
+        </Show>
+        <Show when={drawer().kind === 'offering'}>
+          <OfferingForm
+            section={section.latest}
+            offering={drawer().offering}
+            subjects={subjects.latest ?? []}
+            faculty={lookups.latest?.faculty ?? []}
+            onSaved={saved}
+          />
+        </Show>
+        <Show when={drawer().kind === 'slot'}>
+          <SlotForm offering={drawer().offering} rooms={lookups.latest?.rooms ?? []} onSaved={saved} />
+        </Show>
+      </Drawer>
+    </>
+  )
+}

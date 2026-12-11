@@ -1,5 +1,5 @@
 import { X } from 'lucide-solid'
-import { createEffect, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show } from 'solid-js'
 
 export const when = (iso) =>
   new Date(iso).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })
@@ -106,7 +106,7 @@ export function DataTable(props) {
                   <For each={props.columns}>{(c) => <td class="px-4 py-2 align-top">{c.cell(row)}</td>}</For>
                   <Show when={props.onSelect}>
                     <td class="px-4 py-1 text-right">
-                      <button class="btn" onClick={() => props.onSelect(row)}>Edit</button>
+                      <button class="btn" onClick={() => props.onSelect(row)}>{props.selectLabel ?? 'Edit'}</button>
                     </td>
                   </Show>
                 </tr>
@@ -160,5 +160,65 @@ export function Drawer(props) {
         </div>
       </Show>
     </dialog>
+  )
+}
+
+/** Busy and error state for a form or button. `run` resolves to true on success. */
+export function createAction() {
+  const [busy, setBusy] = createSignal(false)
+  const [error, setError] = createSignal('')
+  async function run(fn) {
+    setBusy(true)
+    setError('')
+    try {
+      await fn()
+      return true
+    } catch (e) {
+      setError(e.message)
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { busy, error, run }
+}
+
+const pesoFormat = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' })
+export const peso = (centavos) => pesoFormat.format(centavos / 100)
+
+/** "12,500.50" to 1250050. NaN when it is not a valid amount. */
+export function toCentavos(text) {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(text).replaceAll(',', '').trim())
+  return match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : NaN
+}
+
+export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+export const hhmm = (time) => time.slice(0, 5)
+export const formatDate = (iso) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString('en-PH', { dateStyle: 'medium' })
+
+/** Rows of a weekly timetable grouped by day. `rows` need day, starts_at, ends_at. */
+export function Timetable(props) {
+  const days = () => DAYS.map((name, i) => ({ name, rows: props.rows.filter((r) => r.day === i + 1) })).filter((d) => d.rows.length)
+  return (
+    <div class="space-y-3">
+      <For each={days()}>
+        {(day) => (
+          <section class="panel">
+            <h2 class="border-b border-line px-4 py-2 text-sm font-semibold">{day.name}</h2>
+            <ul class="divide-y divide-line">
+              <For each={day.rows}>
+                {(row) => (
+                  <li class="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2 text-sm">
+                    <span class="font-mono tabular-nums">{hhmm(row.starts_at)}-{hhmm(row.ends_at)}</span>
+                    <span>{props.children(row)}</span>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </section>
+        )}
+      </For>
+    </div>
   )
 }

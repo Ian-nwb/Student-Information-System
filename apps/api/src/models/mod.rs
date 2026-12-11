@@ -59,3 +59,5 @@ pub struct Notification {
     pub read_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
+
+pub mod setup;

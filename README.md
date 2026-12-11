@@ -2,7 +2,7 @@
 
 An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
-> Status: Phase 1 (foundation) is built: sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Everything else below is still the plan.
+> Status: Phase 1 (foundation) and Phase 2 (school setup) are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Everything else below is still the plan.
 
 ## Running locally
 
