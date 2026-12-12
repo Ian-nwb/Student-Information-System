@@ -12,19 +12,20 @@ Status of the build plan in the README, the order of the remaining work, and the
 | 4. Billing | Due dates, statements of account, QR / bank / cash payments with verification, official receipts, scholarships and discounts, withdrawals with refund policy, refunds, reminders, receipt wording per school |
 | 5. Academics | DepEd class records (DO 8, s. 2015), grade locking and release, adviser attendance with CSV import and template, SF9 report card |
 | 6. Registrar services | Document requests from the portal and the public graduate form, fees and processing days per document, matching graduates to student records, fees paid through billing with official receipts, release tracking |
+| 7. HR, part 1 | Employee records with schedule and pay details (HR and Owner only), time in and out with a camera photo, lates / undertime / overtime / absences per cutoff, HR corrections with a reason, holidays, photo retention |
 | Extras | Child switcher for parents, sample school seeder, user guide (`docs/User-Guide.pdf`) |
 
 ## Remaining, in order
 
 | # | Phase | Size | Scope | Depends on |
 |---|-------|------|-------|------------|
-| 7 | HR and payroll | L | Employee records; camera daily time record (time in and out with a photo in Cloudinary, server time, no facial recognition, HR manual entries with a reason); leave credits and approvals; semi-monthly payroll with SSS, PhilHealth, Pag-IBIG and BIR tables HR can edit; payslips; remittance and bank exports | Users, file storage |
+| 7 | HR and payroll, parts 2 and 3 | M to L | Leave credits and approvals; semi-monthly payroll with SSS, PhilHealth, Pag-IBIG and BIR tables HR can edit; payslips; remittance and bank exports | Users, file storage |
 | 8 | LMS, e-library, evaluation | M | Class announcements and materials, research repository with Admin approval, faculty evaluation forms and results | Class offerings |
 | 9 | Ticketing | S | Maintenance and IT tickets, queues, comments, notifications | Users |
 | 10 | Reports | M | CSV export on every table, PDF documents, Owner dashboard (enrollment, collections, receivables, payroll totals) | All modules |
 | 11 | Hardening | S | Demo reset before a presentation, audit log review, end-to-end tests, user guide chapters for the new modules, Render deploy check with real keys | All modules |
 
-Remaining effort is about five and a half phase units. For a demonstration with less time, take the core of 7 (employee records, camera time record, payslip from a simple payroll run), then 11. Leave 8, 9 and 10 for after the pitch.
+Remaining effort is about five phase units. For a demonstration with less time, take a payslip from a simple payroll run in 7, then 11. Leave 8, 9 and 10 for after the pitch.
 
 ## Backlog
 

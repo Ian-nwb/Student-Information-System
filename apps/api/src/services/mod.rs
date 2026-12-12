@@ -4,6 +4,7 @@ pub mod billing;
 pub mod documents;
 pub mod email;
 pub mod enrollment;
+pub mod hr;
 pub mod limiter;
 pub mod settings;
 pub mod setup;

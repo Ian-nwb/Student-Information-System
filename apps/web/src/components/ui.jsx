@@ -194,6 +194,8 @@ export function toCentavos(text) {
 
 export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 export const hhmm = (time) => time.slice(0, 5)
+/** Today in the Philippines, as YYYY-MM-DD. */
+export const manila = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' })
 export const formatDate = (iso) =>
   new Date(`${iso}T00:00:00`).toLocaleDateString('en-PH', { dateStyle: 'medium' })
 

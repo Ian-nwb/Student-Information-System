@@ -1,0 +1,108 @@
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use serde::Serialize;
+
+#[derive(sqlx::FromRow, Serialize, Clone)]
+pub struct Employee {
+    pub id: i64,
+    pub user_id: i64,
+    pub full_name: String,
+    pub email: Option<String>,
+    pub employee_number: String,
+    pub position: String,
+    pub department: String,
+    pub employment_type: String,
+    pub pay_basis: String,
+    pub rate_centavos: i64,
+    pub allowance_centavos: i64,
+    pub sss_number: String,
+    pub philhealth_number: String,
+    pub pagibig_number: String,
+    pub tin: String,
+    pub bank_account: String,
+    pub hired_on: NaiveDate,
+    pub separated_on: Option<NaiveDate>,
+    pub break_starts_at: Option<NaiveTime>,
+    pub break_ends_at: Option<NaiveTime>,
+    #[sqlx(skip)]
+    pub shifts: Vec<Shift>,
+}
+
+#[derive(sqlx::FromRow, Serialize, Clone)]
+pub struct Shift {
+    #[serde(skip)]
+    pub employee_id: i64,
+    /// 1 is Monday, 7 is Sunday.
+    pub day: i16,
+    pub starts_at: NaiveTime,
+    pub ends_at: NaiveTime,
+}
+
+/// A staff account that has no employee record yet.
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Candidate {
+    pub user_id: i64,
+    pub full_name: String,
+    pub email: Option<String>,
+    pub roles: String,
+}
+
+#[derive(sqlx::FromRow, Serialize, Clone)]
+pub struct TimeEntry {
+    pub id: i64,
+    #[serde(skip)]
+    pub employee_id: i64,
+    pub day: NaiveDate,
+    pub time_in: NaiveTime,
+    pub time_out: Option<NaiveTime>,
+    pub has_in_photo: bool,
+    pub has_out_photo: bool,
+    pub void: bool,
+    pub edited_by: Option<String>,
+    pub edited_at: Option<DateTime<Utc>>,
+    pub edit_reason: String,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Holiday {
+    pub day: NaiveDate,
+    pub name: String,
+}
+
+/// One calendar day of an employee's time record. Minutes are against the work schedule.
+#[derive(Serialize)]
+pub struct Day {
+    pub day: NaiveDate,
+    pub starts_at: Option<NaiveTime>,
+    pub ends_at: Option<NaiveTime>,
+    pub holiday: Option<String>,
+    pub entries: Vec<TimeEntry>,
+    pub absent: bool,
+    /// A past day with a time in but no time out, for HR to complete.
+    pub incomplete: bool,
+    pub late: i32,
+    pub undertime: i32,
+    pub overtime: i32,
+}
+
+#[derive(Serialize, Default)]
+pub struct Totals {
+    pub present: i32,
+    pub absent: i32,
+    pub incomplete: i32,
+    pub late: i32,
+    pub undertime: i32,
+    pub overtime: i32,
+}
+
+/// An employee's time record for a date range, without pay details.
+#[derive(Serialize)]
+pub struct TimeRecord {
+    pub employee_id: i64,
+    pub full_name: String,
+    pub employee_number: String,
+    pub position: String,
+    pub department: String,
+    pub has_schedule: bool,
+    pub totals: Totals,
+    pub days: Vec<Day>,
+}

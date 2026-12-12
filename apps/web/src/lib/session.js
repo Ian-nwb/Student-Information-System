@@ -9,6 +9,8 @@ export const { me, setMe, school, setSchool, bootError, setBootError } = createR
 })
 
 export const can = (permission) => !!me()?.permissions.includes(permission)
+/** Roles with a time record. */
+export const STAFF = ['faculty', 'registrar', 'cashier', 'hr', 'maintenance', 'it', 'admin', 'owner']
 export const hasRole = (role) => !!me()?.roles.includes(role)
 
 export async function loadSchool() {

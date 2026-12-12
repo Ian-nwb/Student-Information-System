@@ -88,7 +88,7 @@ async fn main() -> std::io::Result<()> {
     services::users::bootstrap(&app)
         .await
         .expect("could not create the initial accounts");
-    // Drops overdue registrations and sends payment reminders, at startup and every 10 minutes.
+    // Drops overdue registrations, sends payment reminders and deletes expired photos, at startup and every 10 minutes.
     let job = app.clone();
     actix_web::rt::spawn(async move {
         let mut tick = actix_web::rt::time::interval(std::time::Duration::from_secs(600));
@@ -103,6 +103,11 @@ async fn main() -> std::io::Result<()> {
                 Ok(0) => {}
                 Ok(n) => log::info!("sent {n} payment reminders"),
                 Err(e) => log::error!("sending payment reminders failed: {e:?}"),
+            }
+            match services::hr::purge_photos(&job).await {
+                Ok(0) => {}
+                Ok(n) => log::info!("deleted {n} expired time record photos"),
+                Err(e) => log::error!("deleting expired time record photos failed: {e:?}"),
             }
         }
     });

@@ -19,7 +19,7 @@ const MANAGE: &str = "billing.manage";
 const SCHEDULE: &str = "billing.schedule";
 const PAGE: i64 = 25;
 
-fn file_response(file: storage::File) -> HttpResponse {
+pub fn file_response(file: storage::File) -> HttpResponse {
     HttpResponse::Ok()
         .content_type(file.content_type)
         .insert_header((header::CACHE_CONTROL, "private, no-store"))

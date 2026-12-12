@@ -294,7 +294,7 @@ pub async fn update_offering(
     Ok(())
 }
 
-fn parse_time(value: &str) -> Result<NaiveTime> {
+pub fn parse_time(value: &str) -> Result<NaiveTime> {
     NaiveTime::parse_from_str(value, "%H:%M").map_err(|_| bad("Enter times as HH:MM"))
 }
 

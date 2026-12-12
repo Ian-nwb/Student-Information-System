@@ -10,7 +10,7 @@ use crate::{
     error::{AppError, Result},
     models::User,
     repositories::users,
-    services::{academics, auth, billing, documents, enrollment, setup},
+    services::{academics, auth, billing, documents, enrollment, hr, setup},
 };
 
 const PROOF: &[u8] = include_bytes!("../seed/proof-of-payment.png");
@@ -326,11 +326,11 @@ pub async fn run(app: &App, password: String) -> Result<()> {
     };
 
     log::info!("seeding staff accounts");
-    account(app, "Teresita Lacson", &["owner"], &hash).await?;
+    let owner = account(app, "Teresita Lacson", &["owner"], &hash).await?;
     let admin = account(app, "Ramon Bautista", &["admin"], &hash).await?;
     let registrar = account(app, "Liza Mendoza", &["registrar"], &hash).await?;
     let cashier = account(app, "Jocelyn Ramos", &["cashier"], &hash).await?;
-    account(app, "Arnel Pascual", &["hr"], &hash).await?;
+    let hr_staff = account(app, "Arnel Pascual", &["hr"], &hash).await?;
     account(app, "Rodel Santos", &["maintenance"], &hash).await?;
     account(app, "Kevin Lim", &["it"], &hash).await?;
     let mut teachers = Vec::new();
@@ -1169,6 +1169,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
 
     grades_and_attendance(app, sy, y, today, registrar.id).await?;
     document_requests(app, &registrar, &cashier).await?;
+    employees(app, &owner, &hr_staff, y, starts_on, today).await?;
 
     // Every family account signs in with the seed password too.
     sqlx::query("UPDATE users SET password_hash = $1 WHERE password_hash IS NULL AND NOT is_demo")
@@ -1239,6 +1240,140 @@ async fn add_fees(app: &App, admin: &User, sy: i64) -> Result<()> {
             .await?;
         }
     }
+    Ok(())
+}
+
+/// School days without classes or work, in the school year starting in `y`.
+fn holidays(y: i32) -> [(NaiveDate, &'static str); 10] {
+    [
+        (date(y, 8, 21), "Ninoy Aquino Day"),
+        (date(y, 8, 31), "National Heroes Day"),
+        (date(y, 11, 1), "All Saints' Day"),
+        (date(y, 11, 2), "All Souls' Day"),
+        (date(y, 11, 30), "Bonifacio Day"),
+        (date(y, 12, 8), "Feast of the Immaculate Conception"),
+        (date(y, 12, 25), "Christmas Day"),
+        (date(y, 12, 30), "Rizal Day"),
+        (date(y, 12, 31), "Last day of the year"),
+        (date(y + 1, 1, 1), "New Year's Day"),
+    ]
+}
+
+/// Employee records, and time records since the first day of classes. The
+/// entries have no photos; those start with the first real time in.
+async fn employees(
+    app: &App,
+    owner: &User,
+    hr_staff: &User,
+    y: i32,
+    starts_on: NaiveDate,
+    today: NaiveDate,
+) -> Result<()> {
+    log::info!("seeding employee and time records");
+    for (day, name) in holidays(y) {
+        let holiday = dto::hr::Holiday {
+            day,
+            name: name.into(),
+        };
+        hr::set_holiday(app, hr_staff, holiday).await?;
+    }
+    let staff = crate::repositories::hr::candidates(&app.db).await?;
+    let staff = staff.iter().filter(|s| {
+        s.user_id != owner.id
+            && s.email
+                .as_ref()
+                .is_some_and(|e| e.ends_with("@example.com"))
+    });
+    for (n, s) in staff.enumerate() {
+        let part_time = ["Ofelia Tan", "Patricio Yap"].contains(&s.full_name.as_str());
+        let (position, department, rate, start, end) = match s.roles.as_str() {
+            _ if part_time => (
+                "Subject Teacher",
+                "Senior High School",
+                35_000,
+                "08:00",
+                "12:00",
+            ),
+            "Admin" => (
+                "School Administrator",
+                "Administration",
+                4_200_000,
+                "08:00",
+                "17:00",
+            ),
+            "Registrar" => ("Registrar", "Administration", 3_000_000, "08:00", "17:00"),
+            "Cashier" => ("Cashier", "Finance", 2_600_000, "08:00", "17:00"),
+            "HR / Payroll" => ("HR Officer", "Administration", 3_200_000, "08:00", "17:00"),
+            "Maintenance Staff" => (
+                "Maintenance Staff",
+                "Facilities",
+                1_700_000,
+                "07:00",
+                "16:00",
+            ),
+            "IT Staff" => (
+                "IT Support Specialist",
+                "Administration",
+                2_800_000,
+                "08:00",
+                "17:00",
+            ),
+            _ => ("Teacher", "Academics", 2_900_000, "07:00", "16:00"),
+        };
+        let days: &[i16] = match position {
+            "Maintenance Staff" => &[1, 2, 3, 4, 5, 6],
+            _ if part_time => &[1, 3, 5],
+            _ => &[1, 2, 3, 4, 5],
+        };
+        let digits = |len: usize| format!("{:0len$}", 10_000_019 * (n as u64 + 7) % 10_u64.pow(8));
+        let details = dto::hr::EmployeeDetails {
+            employee_number: format!("EMP-{:03}", n + 1),
+            position: position.into(),
+            department: department.into(),
+            employment_type: if part_time { "part_time" } else { "full_time" }.into(),
+            pay_basis: if part_time { "hourly" } else { "monthly" }.into(),
+            rate_centavos: rate,
+            allowance_centavos: if part_time { 0 } else { 200_000 },
+            sss_number: digits(10),
+            philhealth_number: digits(12),
+            pagibig_number: digits(12),
+            tin: digits(9),
+            bank_account: digits(10),
+            hired_on: date(y - 1 - (n % 6) as i32, 6, 1),
+            separated_on: None,
+            break_starts_at: (!part_time).then(|| "12:00".into()),
+            break_ends_at: (!part_time).then(|| "13:00".into()),
+            shifts: days
+                .iter()
+                .map(|&day| dto::hr::Shift {
+                    day,
+                    starts_at: start.into(),
+                    ends_at: end.into(),
+                })
+                .collect(),
+        };
+        let employee = dto::hr::NewEmployee {
+            user_id: s.user_id,
+            details,
+        };
+        hr::create_employee(app, owner, employee).await?;
+    }
+    // Mostly on time, some late or early out, a few absences and forgotten time outs.
+    sqlx::query(
+        "INSERT INTO time_entries (employee_id, day, time_in, time_out) \
+         SELECT e.id, d.day, s.starts_at + make_interval(mins => CASE WHEN a < 880 THEN -(a % 20) ELSE a % 25 END), \
+         CASE WHEN b < 4 THEN NULL WHEN b < 950 THEN s.ends_at + make_interval(mins => b % 25) \
+         ELSE s.ends_at - make_interval(mins => b % 45) END \
+         FROM employees e JOIN employee_shifts s ON s.employee_id = e.id \
+         CROSS JOIN LATERAL (SELECT g::date AS day FROM generate_series($1::date, $2::date - 1, interval '1 day') g) d \
+         CROSS JOIN LATERAL (SELECT abs(hashtext(e.employee_number || d.day::text)) % 1000 AS a, \
+         abs(hashtext(d.day::text || e.employee_number)) % 1000 AS b) x \
+         WHERE extract(isodow FROM d.day) = s.day AND a < 980 AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.day = d.day)",
+    )
+    .bind(starts_on)
+    .bind(today)
+    .execute(&app.db)
+    .await?;
     Ok(())
 }
 
@@ -1515,14 +1650,7 @@ async fn grades_and_attendance(
     }
 
     // Weekdays from the first day of classes, less the holidays without classes.
-    let holidays = [
-        date(y, 8, 21),
-        date(y, 8, 31),
-        date(y, 11, 1),
-        date(y, 11, 2),
-        date(y, 11, 30),
-        date(y, 12, 8),
-    ];
+    let holidays = holidays(y).map(|(day, _)| day);
     sqlx::query(
         "INSERT INTO student_attendance (enrollment_id, day, status, recorded_by, recorded_at) \
          SELECT e.id, d.day, CASE WHEN r < 940 THEN 'present' WHEN r < 970 THEN 'late' \

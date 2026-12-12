@@ -16,6 +16,7 @@ mod auth;
 mod billing;
 mod documents;
 mod enrollment;
+mod hr;
 mod notifications;
 mod settings;
 mod setup;
@@ -76,6 +77,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
     enrollment::configure(cfg);
     billing::configure(cfg);
     documents::configure(cfg);
+    hr::configure(cfg);
     academics::configure(cfg);
     // The auth bypass does not exist at all outside development.
     if development {

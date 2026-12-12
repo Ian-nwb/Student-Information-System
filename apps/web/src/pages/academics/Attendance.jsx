@@ -2,12 +2,11 @@ import { A, useParams } from '@solidjs/router'
 import { ChevronLeft, Download, FileUp } from 'lucide-solid'
 import { createEffect, createResource, createSignal, For, Show } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { createAction, Drawer, Field, Message, PageHeader } from '../../components/ui'
+import { createAction, Drawer, Field, manila, Message, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
 import { ATTENDANCE, parseCsv } from '../../lib/academics'
 import { can } from '../../lib/session'
 
-const manila = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' })
 const STATUS_KEYS = Object.keys(ATTENDANCE)
 const countRows = (n) => `${n} ${n === 1 ? 'row' : 'rows'}`
 

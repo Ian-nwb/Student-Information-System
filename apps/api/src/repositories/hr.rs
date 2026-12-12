@@ -1,0 +1,356 @@
+use chrono::{NaiveDate, NaiveTime};
+use sqlx::{PgConnection, PgPool};
+
+use crate::{
+    dto::hr::EmployeeDetails,
+    models::hr::{Candidate, Employee, Holiday, Shift, TimeEntry},
+};
+
+// Employees
+
+const EMPLOYEE: &str = "SELECT e.id, e.user_id, u.full_name, u.email, e.employee_number, e.position, e.department, \
+     e.employment_type, e.pay_basis, e.rate_centavos, e.allowance_centavos, e.sss_number, e.philhealth_number, \
+     e.pagibig_number, e.tin, e.bank_account, e.hired_on, e.separated_on, e.break_starts_at, e.break_ends_at \
+     FROM employees e JOIN users u ON u.id = e.user_id";
+
+/// Everyone, or the one employee with this id, with their work schedules.
+pub async fn employees(db: &PgPool, id: Option<i64>) -> sqlx::Result<Vec<Employee>> {
+    let mut rows: Vec<Employee> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{EMPLOYEE} WHERE $1 IS NULL OR e.id = $1 ORDER BY u.full_name, e.id"
+    )))
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    let shifts: Vec<Shift> = sqlx::query_as(
+        "SELECT employee_id, day, starts_at, ends_at FROM employee_shifts WHERE $1 IS NULL OR employee_id = $1 ORDER BY day",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    for e in &mut rows {
+        e.shifts = shifts
+            .iter()
+            .filter(|s| s.employee_id == e.id)
+            .cloned()
+            .collect();
+    }
+    Ok(rows)
+}
+
+pub async fn employee_id_of(db: &PgPool, user_id: i64) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar("SELECT id FROM employees WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_optional(db)
+        .await
+}
+
+/// Active staff accounts without an employee record.
+pub async fn candidates(db: &PgPool) -> sqlx::Result<Vec<Candidate>> {
+    sqlx::query_as(
+        "SELECT u.id AS user_id, u.full_name, u.email, string_agg(r.name, ', ' ORDER BY r.id) AS roles FROM users u \
+         JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id \
+         WHERE u.active AND r.key NOT IN ('student', 'parent', 'superadmin') \
+         AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id = u.id) GROUP BY u.id ORDER BY u.full_name, u.id",
+    )
+    .fetch_all(db)
+    .await
+}
+
+pub struct Hours {
+    pub day: i16,
+    pub starts_at: NaiveTime,
+    pub ends_at: NaiveTime,
+}
+
+pub async fn insert_employee(
+    tx: &mut PgConnection,
+    user_id: i64,
+    d: &EmployeeDetails,
+    meal: Option<(NaiveTime, NaiveTime)>,
+) -> sqlx::Result<i64> {
+    let id = sqlx::query_scalar(
+        "INSERT INTO employees (user_id, employee_number, position, department, employment_type, pay_basis, rate_centavos, hired_on) \
+         VALUES ($1, $2, '', '', $3, $4, 0, $5) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(d.employee_number.trim())
+    .bind(&d.employment_type)
+    .bind(&d.pay_basis)
+    .bind(d.hired_on)
+    .fetch_one(&mut *tx)
+    .await?;
+    update_employee(tx, id, d, meal).await?;
+    Ok(id)
+}
+
+pub async fn update_employee(
+    tx: &mut PgConnection,
+    id: i64,
+    d: &EmployeeDetails,
+    meal: Option<(NaiveTime, NaiveTime)>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE employees SET employee_number = $2, position = $3, department = $4, employment_type = $5, pay_basis = $6, \
+         rate_centavos = $7, allowance_centavos = $8, sss_number = $9, philhealth_number = $10, pagibig_number = $11, \
+         tin = $12, bank_account = $13, hired_on = $14, separated_on = $15, break_starts_at = $16, break_ends_at = $17 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(d.employee_number.trim())
+    .bind(d.position.trim())
+    .bind(d.department.trim())
+    .bind(&d.employment_type)
+    .bind(&d.pay_basis)
+    .bind(d.rate_centavos)
+    .bind(d.allowance_centavos)
+    .bind(d.sss_number.trim())
+    .bind(d.philhealth_number.trim())
+    .bind(d.pagibig_number.trim())
+    .bind(d.tin.trim())
+    .bind(d.bank_account.trim())
+    .bind(d.hired_on)
+    .bind(d.separated_on)
+    .bind(meal.map(|m| m.0))
+    .bind(meal.map(|m| m.1))
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+pub async fn replace_shifts(tx: &mut PgConnection, id: i64, hours: &[Hours]) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM employee_shifts WHERE employee_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    for h in hours {
+        sqlx::query("INSERT INTO employee_shifts (employee_id, day, starts_at, ends_at) VALUES ($1, $2, $3, $4)")
+            .bind(id)
+            .bind(h.day)
+            .bind(h.starts_at)
+            .bind(h.ends_at)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+// Time entries
+
+const ENTRY: &str = "SELECT t.id, t.employee_id, t.day, t.time_in, t.time_out, t.in_photo_id IS NOT NULL AS has_in_photo, \
+     t.out_photo_id IS NOT NULL AS has_out_photo, t.void, u.full_name AS edited_by, t.edited_at, t.edit_reason \
+     FROM time_entries t LEFT JOIN users u ON u.id = t.edited_by";
+
+pub async fn entries(
+    db: &PgPool,
+    employee_id: Option<i64>,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> sqlx::Result<Vec<TimeEntry>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{ENTRY} WHERE ($1 IS NULL OR t.employee_id = $1) AND t.day BETWEEN $2 AND $3 ORDER BY t.day, t.time_in, t.id"
+    )))
+    .bind(employee_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn entry(db: &PgPool, id: i64) -> sqlx::Result<Option<TimeEntry>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{ENTRY} WHERE t.id = $1")))
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+/// Changes to one employee's time entries go one at a time.
+pub async fn lock_employee(tx: &mut PgConnection, id: i64) -> sqlx::Result<()> {
+    sqlx::query("SELECT 1 FROM employees WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Today's time in that has no time out yet.
+pub async fn open_entry(
+    db: impl sqlx::PgExecutor<'_>,
+    employee_id: i64,
+    day: NaiveDate,
+) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT id FROM time_entries WHERE employee_id = $1 AND day = $2 AND time_out IS NULL AND NOT void",
+    )
+    .bind(employee_id)
+    .bind(day)
+    .fetch_optional(db)
+    .await
+}
+
+/// Whether another entry covers part of this time. One without a time out runs to the end of the day.
+pub async fn overlaps(
+    tx: &mut PgConnection,
+    employee_id: i64,
+    day: NaiveDate,
+    time_in: NaiveTime,
+    time_out: Option<NaiveTime>,
+    except: Option<i64>,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM time_entries WHERE employee_id = $1 AND day = $2 AND NOT void \
+         AND id IS DISTINCT FROM $5 AND time_in < coalesce($4, time '24:00') AND coalesce(time_out, time '24:00') > $3)",
+    )
+    .bind(employee_id)
+    .bind(day)
+    .bind(time_in)
+    .bind(time_out)
+    .bind(except)
+    .fetch_one(tx)
+    .await
+}
+
+pub async fn clock_in(
+    tx: &mut PgConnection,
+    employee_id: i64,
+    day: NaiveDate,
+    time: NaiveTime,
+    photo: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO time_entries (employee_id, day, time_in, in_photo_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(employee_id)
+    .bind(day)
+    .bind(time)
+    .bind(photo)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+pub async fn clock_out(
+    tx: &mut PgConnection,
+    id: i64,
+    time: NaiveTime,
+    photo: i64,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE time_entries SET time_out = $2, out_photo_id = $3 WHERE id = $1")
+        .bind(id)
+        .bind(time)
+        .bind(photo)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+pub struct Manual<'a> {
+    pub time_in: NaiveTime,
+    pub time_out: Option<NaiveTime>,
+    pub void: bool,
+    pub reason: &'a str,
+    pub by: i64,
+}
+
+pub async fn insert_manual(
+    tx: &mut PgConnection,
+    employee_id: i64,
+    day: NaiveDate,
+    m: &Manual<'_>,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO time_entries (employee_id, day, time_in, time_out, edit_reason, edited_by, edited_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, now()) RETURNING id",
+    )
+    .bind(employee_id)
+    .bind(day)
+    .bind(m.time_in)
+    .bind(m.time_out)
+    .bind(m.reason)
+    .bind(m.by)
+    .fetch_one(tx)
+    .await
+}
+
+pub async fn correct(tx: &mut PgConnection, id: i64, m: &Manual<'_>) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE time_entries SET time_in = $2, time_out = $3, void = $4, edit_reason = $5, edited_by = $6, edited_at = now() \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(m.time_in)
+    .bind(m.time_out)
+    .bind(m.void)
+    .bind(m.reason)
+    .bind(m.by)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// The employee's user and the file of a time in or time out photo.
+pub async fn photo(
+    db: &PgPool,
+    entry_id: i64,
+    time_in: bool,
+) -> sqlx::Result<Option<(i64, Option<i64>)>> {
+    sqlx::query_as(
+        "SELECT e.user_id, CASE WHEN $2 THEN t.in_photo_id ELSE t.out_photo_id END FROM time_entries t \
+         JOIN employees e ON e.id = t.employee_id WHERE t.id = $1",
+    )
+    .bind(entry_id)
+    .bind(time_in)
+    .fetch_optional(db)
+    .await
+}
+
+/// Photos from before a date, a batch at a time.
+pub async fn photos_before(db: &PgPool, day: NaiveDate) -> sqlx::Result<Vec<i64>> {
+    sqlx::query_scalar(
+        "SELECT in_photo_id FROM time_entries WHERE day < $1 AND in_photo_id IS NOT NULL \
+         UNION ALL SELECT out_photo_id FROM time_entries WHERE day < $1 AND out_photo_id IS NOT NULL LIMIT 200",
+    )
+    .bind(day)
+    .fetch_all(db)
+    .await
+}
+
+// Holidays and settings
+
+pub async fn holidays(db: &PgPool, from: NaiveDate, to: NaiveDate) -> sqlx::Result<Vec<Holiday>> {
+    sqlx::query_as("SELECT day, name FROM holidays WHERE day BETWEEN $1 AND $2 ORDER BY day")
+        .bind(from)
+        .bind(to)
+        .fetch_all(db)
+        .await
+}
+
+pub async fn set_holiday(db: &PgPool, day: NaiveDate, name: &str) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO holidays (day, name) VALUES ($1, $2) ON CONFLICT (day) DO UPDATE SET name = excluded.name")
+        .bind(day)
+        .bind(name)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn delete_holiday(db: &PgPool, day: NaiveDate) -> sqlx::Result<u64> {
+    let done = sqlx::query("DELETE FROM holidays WHERE day = $1")
+        .bind(day)
+        .execute(db)
+        .await?;
+    Ok(done.rows_affected())
+}
+
+pub async fn photo_days(db: &PgPool) -> sqlx::Result<i32> {
+    sqlx::query_scalar("SELECT time_photo_days FROM settings")
+        .fetch_one(db)
+        .await
+}
+
+pub async fn set_photo_days(db: &PgPool, days: i32) -> sqlx::Result<()> {
+    sqlx::query("UPDATE settings SET time_photo_days = $1")
+        .bind(days)
+        .execute(db)
+        .await?;
+    Ok(())
+}

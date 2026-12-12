@@ -157,6 +157,50 @@ pub async fn get(app: &App, id: i64) -> Result<File> {
     })
 }
 
+/// Deletes the file from Cloudinary, then its row.
+pub async fn delete(app: &App, id: i64) -> Result<()> {
+    let public_id: Option<String> =
+        sqlx::query_scalar("SELECT cloudinary_public_id FROM files WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or(AppError::NotFound)?;
+    if let Some(public_id) = public_id {
+        let cloud = app.config.cloudinary.as_ref().ok_or_else(|| {
+            AppError::Internal("file is in Cloudinary but Cloudinary is not configured".into())
+        })?;
+        let timestamp = chrono::Utc::now().timestamp().to_string();
+        let signature = sign(
+            &format!("public_id={public_id}&timestamp={timestamp}&type=private"),
+            &cloud.api_secret,
+        );
+        app.http
+            .post(format!(
+                "https://api.cloudinary.com/v1_1/{}/raw/destroy",
+                cloud.cloud_name
+            ))
+            .multipart(
+                reqwest::multipart::Form::new()
+                    .text("api_key", cloud.api_key.clone())
+                    .text("public_id", public_id)
+                    .text("timestamp", timestamp)
+                    .text("type", "private")
+                    .text("signature", signature),
+            )
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|e| {
+                AppError::Internal(format!("Cloudinary delete failed: {}", e.without_url()))
+            })?;
+    }
+    sqlx::query("DELETE FROM files WHERE id = $1")
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    Ok(())
+}
+
 fn describe(allowed: &[&str]) -> String {
     allowed
         .iter()

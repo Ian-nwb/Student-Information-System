@@ -1,7 +1,7 @@
 import { A } from '@solidjs/router'
 import { For, Show } from 'solid-js'
 import { PageHeader } from '../components/ui'
-import { hasRole, me } from '../lib/session'
+import { hasRole, me, STAFF } from '../lib/session'
 import MyStudents from './MyStudents'
 
 export default function Home() {
@@ -9,6 +9,7 @@ export default function Home() {
   return (
     <>
       <PageHeader title={family() ? (hasRole('parent') ? 'My children' : 'My enrollment') : 'Home'}>
+        <Show when={STAFF.some(hasRole)}><A href="/my/time-record" class="btn btn-primary">Time in or out</A></Show>
         <A href="/notifications" class="btn">View notifications</A>
       </PageHeader>
       <Show

@@ -3,6 +3,7 @@ pub mod audit;
 pub mod billing;
 pub mod documents;
 pub mod enrollment;
+pub mod hr;
 pub mod notifications;
 pub mod settings;
 pub mod setup;

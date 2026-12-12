@@ -2575,3 +2575,269 @@ async fn balance_is_paid_once(db: PgPool) {
     }
     assert_eq!(tried, 10);
 }
+
+#[sqlx::test]
+async fn time_record_flow(db: PgPool) {
+    // Development mode keeps photos in the database instead of Cloudinary.
+    let app = start(db.clone(), true).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let hr = invite!(srv, root, "hr@example.test", "hr");
+    let admin = invite!(srv, root, "admin@example.test", "admin");
+    let teacher = invite!(srv, root, "teacher@example.test", "faculty");
+    let other = invite!(srv, root, "other@example.test", "faculty");
+    let student = invite!(srv, root, "student@example.test", "student");
+    let none = || None::<Value>;
+    macro_rules! user_id {
+        ($cookie:expr) => {
+            call!(srv, GET, "/api/auth/me", $cookie, none()).1["id"]
+                .as_i64()
+                .unwrap()
+        };
+    }
+    macro_rules! clock {
+        ($cookie:expr, $action:expr, $photo:expr) => {{
+            let (content_type, body) = multipart(&[("action", $action)], $photo);
+            let req = test::TestRequest::post()
+                .uri("/api/my/time-clock")
+                .cookie(Cookie::clone($cookie.as_ref().unwrap()))
+                .insert_header(("content-type", content_type))
+                .set_payload(body)
+                .to_request();
+            test::call_service(&srv, req).await.status().as_u16()
+        }};
+    }
+    const PHOTO: Option<&[u8]> = Some(&[0xFF, 0xD8, 0xFF, 0xE0, 1, 2]);
+
+    // Pay details are for HR and the Owner only, and nobody handles their own.
+    let today = services::billing::today();
+    let week = |d: u64| today - chrono::Days::new(d);
+    let employee = |user: i64, number: &str| {
+        json!({ "user_id": user, "employee_number": number, "position": "Teacher", "department": "Academics",
+            "employment_type": "full_time", "pay_basis": "monthly", "rate_centavos": 2_900_000,
+            "allowance_centavos": 0, "sss_number": "", "philhealth_number": "", "pagibig_number": "", "tin": "",
+            "bank_account": "", "hired_on": week(60), "separated_on": null, "break_starts_at": "12:00",
+            "break_ends_at": "13:00", "shifts": (1..=7).map(|day| json!({ "day": day, "starts_at": "08:00",
+            "ends_at": "17:00" })).collect::<Vec<_>>() })
+    };
+    let employees = "/api/hr/employees";
+    assert_eq!(call!(srv, GET, employees, admin, none()).0, 403);
+    assert_eq!(call!(srv, GET, employees, teacher, none()).0, 403);
+    assert_eq!(call!(srv, GET, employees, root, none()).0, 403);
+    assert_eq!(clock!(teacher, "in", PHOTO), 400, "no employee record yet");
+    let (status, body, _) = call!(
+        srv,
+        POST,
+        employees,
+        hr,
+        Some(employee(user_id!(teacher), "EMP-1"))
+    );
+    assert_eq!(status, 201, "{body}");
+    let id = body["id"].as_i64().unwrap();
+    for (who, number, status) in [
+        (user_id!(teacher), "EMP-2", 400),
+        (user_id!(student), "EMP-2", 400),
+        (user_id!(other), "EMP-1", 409),
+        (user_id!(hr), "EMP-2", 403),
+    ] {
+        let body = Some(employee(who, number));
+        assert_eq!(
+            call!(srv, POST, employees, hr, body).0,
+            status,
+            "{who} {number}"
+        );
+    }
+    let hr_record = call!(
+        srv,
+        POST,
+        employees,
+        owner,
+        Some(employee(user_id!(hr), "EMP-2"))
+    )
+    .1;
+    let hr_record = hr_record["id"].as_i64().unwrap();
+    let path = format!("/api/hr/employees/{hr_record}");
+    let raise = employee(0, "EMP-2");
+    assert_eq!(
+        call!(srv, PUT, &path, hr, Some(raise.clone())).0,
+        403,
+        "own pay"
+    );
+    let mut bad = raise;
+    bad["break_ends_at"] = Value::Null;
+    assert_eq!(call!(srv, PUT, &path, owner, Some(bad)).0, 400);
+
+    // Clocking needs a photo and goes in, then out.
+    assert_eq!(clock!(teacher, "out", PHOTO), 400);
+    assert_eq!(clock!(teacher, "in", None), 400);
+    assert_eq!(clock!(teacher, "in", Some(b"%PDF-1.4")), 400);
+    assert_eq!(clock!(teacher, "in", PHOTO), 204);
+    assert_eq!(clock!(teacher, "in", PHOTO), 400);
+    // A second must pass between the two, so move the time in back.
+    sqlx::query("UPDATE time_entries SET time_in = '00:00'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(clock!(teacher, "out", PHOTO), 204);
+    let mine = format!("/api/my/time-record?from={}&to={today}", week(10));
+    let (_, record, _) = call!(srv, GET, &mine, teacher, none());
+    let record = &record["record"];
+    assert_eq!(
+        (&record["totals"]["present"], &record["totals"]["absent"]),
+        (&json!(1), &json!(10))
+    );
+    assert!(record.get("rate_centavos").is_none());
+    let entry = &record["days"][10]["entries"][0];
+    assert_eq!(
+        (&entry["has_in_photo"], &entry["has_out_photo"]),
+        (&json!(true), &json!(true))
+    );
+    let entry = entry["id"].as_i64().unwrap();
+    let photo = format!("/api/time-entries/{entry}/photo/in");
+    for (who, status) in [(&teacher, 200), (&hr, 200), (&other, 404), (&admin, 404)] {
+        assert_eq!(call!(srv, GET, &photo, *who, none()).0, status);
+    }
+
+    // HR adds a missed day with a reason. The employee is told.
+    let add = format!("/api/hr/employees/{id}/time-entries");
+    let hours = |day: chrono::NaiveDate, time_in: &str, time_out: &str| {
+        Some(
+            json!({ "day": day, "time_in": time_in, "time_out": time_out, "reason": "Phone camera was broken" }),
+        )
+    };
+    assert_eq!(
+        call!(srv, POST, &add, teacher, hours(week(3), "08:15", "16:00")).0,
+        403
+    );
+    assert_eq!(
+        call!(srv, POST, &add, hr, hours(week(3), "08:15", "16:00")).0,
+        204
+    );
+    assert_eq!(
+        call!(srv, POST, &add, hr, hours(week(3), "15:00", "18:00")).0,
+        400,
+        "overlap"
+    );
+    assert_eq!(
+        call!(srv, POST, &add, hr, hours(week(3), "17:00", "16:30")).0,
+        400
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &add,
+            hr,
+            hours(today + chrono::Days::new(1), "08:00", "09:00")
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        call!(srv, POST, &add, hr, hours(week(61), "08:00", "09:00")).0,
+        400,
+        "before hiring"
+    );
+    let own = format!("/api/hr/employees/{hr_record}/time-entries");
+    assert_eq!(
+        call!(srv, POST, &own, hr, hours(week(3), "08:00", "17:00")).0,
+        403,
+        "own hours"
+    );
+    let news = call!(srv, GET, "/api/notifications", teacher, none()).1;
+    assert!(news.to_string().contains("Phone camera was broken"));
+    let all = format!("/api/hr/attendance?from={}&to={}", week(5), week(1));
+    let totals = |rows: &Value| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["employee_id"] == id)
+            .unwrap()["totals"]
+            .clone()
+    };
+    assert_eq!(
+        totals(&call!(srv, GET, &all, hr, none()).1),
+        json!({ "present": 1, "absent": 4, "incomplete": 0, "late": 15, "undertime": 60, "overtime": 0 })
+    );
+
+    // A holiday excuses everyone, and a voided entry no longer counts.
+    let holiday = Some(json!({ "day": week(4), "name": "Founders Day" }));
+    assert_eq!(call!(srv, POST, "/api/hr/holidays", hr, holiday).0, 204);
+    let record = format!(
+        "/api/hr/employees/{id}/time-record?from={}&to={}",
+        week(3),
+        week(3)
+    );
+    let record = call!(srv, GET, &record, hr, none()).1;
+    let manual = record["days"][0]["entries"][0]["id"].as_i64().unwrap();
+    let path = format!("/api/hr/time-entries/{manual}");
+    let fix = |void: bool, reason: &str| {
+        Some(json!({ "time_in": "08:00", "time_out": "17:00", "void": void, "reason": reason }))
+    };
+    assert_eq!(
+        call!(srv, PUT, &path, hr, fix(false, "")).0,
+        400,
+        "reason needed"
+    );
+    assert_eq!(
+        call!(srv, PUT, &path, hr, fix(false, "Guard logbook says 8:00")).0,
+        204
+    );
+    assert_eq!(totals(&call!(srv, GET, &all, hr, none()).1)["late"], 0);
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &path,
+            hr,
+            fix(true, "Recorded for the wrong person")
+        )
+        .0,
+        204
+    );
+    // Removing works even when the form's rounded times would not be valid.
+    let same_minute =
+        json!({ "time_in": "08:00", "time_out": "08:00", "void": true, "reason": "Still wrong" });
+    assert_eq!(call!(srv, PUT, &path, hr, Some(same_minute)).0, 204);
+    let after = totals(&call!(srv, GET, &all, hr, none()).1);
+    assert_eq!(
+        (&after["present"], &after["absent"]),
+        (&json!(0), &json!(4))
+    );
+
+    // Photos go after the retention period; the entry stays.
+    assert_eq!(services::hr::purge_photos(&app).await.unwrap(), 0);
+    sqlx::query("UPDATE time_entries SET day = day - 91 WHERE id = $1")
+        .bind(entry)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(services::hr::purge_photos(&app).await.unwrap(), 2);
+    assert_eq!(call!(srv, GET, &photo, teacher, none()).0, 404);
+    let left: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM files), (SELECT count(*) FROM time_entries WHERE id = $1)",
+    )
+    .bind(entry)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(left, (0, 1));
+}
+
+/// A double tap on time in stores one entry and one photo.
+#[sqlx::test]
+async fn double_tap_times_in_once(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let cashier = crate::repositories::users::by_email(&db, "jocelyn.ramos@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    let files = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM files").fetch_one(&db);
+    let before = files().await.unwrap();
+    let tap = || services::hr::clock(&app, &cashier, true, vec![0xFF, 0xD8, 0xFF, 0xE0]);
+    let (a, b) = futures_util::join!(tap(), tap());
+    assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
+    assert_eq!(files().await.unwrap(), before + 1);
+}

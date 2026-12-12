@@ -10,7 +10,7 @@ use crate::{
         User,
         documents::{DocumentRequest, DocumentType},
     },
-    repositories::{audit, billing as payments, documents as repo, enrollment, notifications},
+    repositories::{audit, billing as payments, documents as repo, enrollment, hr, notifications},
     services::{
         billing::{Upload, peso, proof_reference, today},
         email,
@@ -27,22 +27,28 @@ pub fn reference(id: i64) -> String {
     format!("DOC-{id:06}")
 }
 
-/// The date `days` school days after `from`.
-// shortcut: skips weekends only, add a holiday calendar if promised dates slip.
-fn school_days_after(from: NaiveDate, days: i32) -> NaiveDate {
+/// The date `days` school days after `from`, skipping weekends and holidays.
+fn school_days_after(from: NaiveDate, days: i32, holidays: &[NaiveDate]) -> NaiveDate {
+    let open = |d: NaiveDate| d.weekday().number_from_monday() <= 5 && !holidays.contains(&d);
     let mut date = from;
     let mut left = days;
-    while left > 0 || date.weekday().number_from_monday() > 5 {
+    while left > 0 || !open(date) {
         date = date + chrono::Days::new(1);
-        if date.weekday().number_from_monday() <= 5 {
+        if open(date) {
             left -= 1;
         }
     }
     date
 }
 
-fn ready_on(r: &DocumentRequest) -> NaiveDate {
-    school_days_after(today(), r.processing_days)
+async fn ready_on(app: &App, r: &DocumentRequest) -> Result<NaiveDate> {
+    let from = today();
+    let holidays: Vec<_> = hr::holidays(&app.db, from, from + chrono::Days::new(365))
+        .await?
+        .iter()
+        .map(|h| h.day)
+        .collect();
+    Ok(school_days_after(from, r.processing_days, &holidays))
 }
 
 fn long_date(date: NaiveDate) -> String {
@@ -165,7 +171,7 @@ pub async fn approve(app: &App, actor: &User, id: i64, student_id: Option<i64>) 
     if r.status != "requested" {
         return Err(bad("This request was already decided"));
     }
-    let date = ready_on(&r);
+    let date = ready_on(app, &r).await?;
     let what = format!("The request for {} ({})", r.document, reference(id));
     let (title, text) = if let (Some(number), Some(birthdate)) =
         (&r.graduate_number, r.graduate_birthdate)
@@ -393,7 +399,7 @@ async fn settle(
         reference(r.id)
     );
     if r.status == "for_payment" {
-        let date = ready_on(r);
+        let date = ready_on(app, r).await?;
         repo::set_status(&mut tx, r.id, "processing", Some(date), None).await?;
         text += &format!(" The document should be ready on {}.", long_date(date));
     }
@@ -443,10 +449,11 @@ mod tests {
     fn processing_days_skip_weekends() {
         let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
         // December 11, 2026 is a Friday.
-        assert_eq!(school_days_after(day(11), 0), day(11));
-        assert_eq!(school_days_after(day(11), 1), day(14));
-        assert_eq!(school_days_after(day(11), 5), day(18));
-        assert_eq!(school_days_after(day(12), 0), day(14));
-        assert_eq!(school_days_after(day(12), 1), day(14));
+        assert_eq!(school_days_after(day(11), 0, &[]), day(11));
+        assert_eq!(school_days_after(day(11), 1, &[]), day(14));
+        assert_eq!(school_days_after(day(11), 5, &[]), day(18));
+        assert_eq!(school_days_after(day(12), 0, &[]), day(14));
+        assert_eq!(school_days_after(day(12), 1, &[]), day(14));
+        assert_eq!(school_days_after(day(11), 1, &[day(14)]), day(15));
     }
 }
