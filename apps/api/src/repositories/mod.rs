@@ -6,6 +6,7 @@ pub mod enrollment;
 pub mod hr;
 pub mod leave;
 pub mod notifications;
+pub mod payroll;
 pub mod settings;
 pub mod setup;
 pub mod users;

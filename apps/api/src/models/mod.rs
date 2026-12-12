@@ -66,4 +66,5 @@ pub mod documents;
 pub mod enrollment;
 pub mod hr;
 pub mod leave;
+pub mod payroll;
 pub mod setup;

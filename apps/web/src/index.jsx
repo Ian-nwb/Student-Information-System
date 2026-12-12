@@ -49,6 +49,12 @@ const MyTimeRecord = lazy(() => import('./pages/hr/MyTimeRecord'))
 const Employees = lazy(() => import('./pages/hr/Employees'))
 const EmployeeAttendance = lazy(() => import('./pages/hr/EmployeeAttendance'))
 const Holidays = lazy(() => import('./pages/setup/Holidays'))
+const PayrollRuns = lazy(() => import('./pages/payroll/Runs'))
+const PayrollRun = lazy(() => import('./pages/payroll/Run'))
+const PayrollLoans = lazy(() => import('./pages/payroll/Loans'))
+const PayrollRates = lazy(() => import('./pages/payroll/Rates'))
+const Payslip = lazy(() => import('./pages/payroll/Payslip'))
+const MyPayslips = lazy(() => import('./pages/payroll/MyPayslips'))
 const MyLeave = lazy(() => import('./pages/hr/MyLeave'))
 const Leave = lazy(() => import('./pages/hr/Leave'))
 const EmployeeLeave = lazy(() => import('./pages/hr/EmployeeLeave'))
@@ -119,6 +125,12 @@ function App() {
         <Route path="/my/time-record" component={guard(MyTimeRecord)} />
         <Route path="/setup/holidays" component={guard(Holidays, 'holidays.manage')} />
         <Route path="/my/leave" component={guard(MyLeave)} />
+        <Route path="/my/payslips" component={guard(MyPayslips)} />
+        <Route path="/payslips/:id" component={guard(Payslip)} />
+        <Route path="/payroll" component={guard(PayrollRuns, 'hr.manage')} />
+        <Route path="/payroll/loans" component={guard(PayrollLoans, 'hr.manage')} />
+        <Route path="/payroll/rates" component={guard(PayrollRates, 'hr.manage')} />
+        <Route path="/payroll/:id" component={guard(PayrollRun, 'hr.manage')} />
         <Route path="/hr/leave" component={guard(Leave, 'hr.manage')} />
         <Route path="/hr/employees/:id/leave" component={guard(EmployeeLeave, 'hr.manage')} />
         <Route path="/hr/employees" component={guard(Employees, 'hr.manage')} />

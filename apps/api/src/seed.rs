@@ -3,14 +3,14 @@
 //! screens use, so fees, statements, receipts and statuses follow the real rules.
 //! Dates are moved back afterwards so the history reads like a real year.
 
-use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveTime, TimeZone, Utc};
 
 use crate::{
     App, dto,
     error::{AppError, Result},
     models::User,
     repositories::users,
-    services::{academics, auth, billing, documents, enrollment, hr, leave, setup},
+    services::{academics, auth, billing, documents, enrollment, hr, leave, payroll, setup},
 };
 
 const PROOF: &[u8] = include_bytes!("../seed/proof-of-payment.png");
@@ -1243,19 +1243,19 @@ async fn add_fees(app: &App, admin: &User, sy: i64) -> Result<()> {
     Ok(())
 }
 
-/// School days without classes or work, in the school year starting in `y`.
-fn holidays(y: i32) -> [(NaiveDate, &'static str); 10] {
+/// School days without classes or work, in the school year starting in `y`, and whether each is a regular holiday.
+fn holidays(y: i32) -> [(NaiveDate, &'static str, bool); 10] {
     [
-        (date(y, 8, 21), "Ninoy Aquino Day"),
-        (date(y, 8, 31), "National Heroes Day"),
-        (date(y, 11, 1), "All Saints' Day"),
-        (date(y, 11, 2), "All Souls' Day"),
-        (date(y, 11, 30), "Bonifacio Day"),
-        (date(y, 12, 8), "Feast of the Immaculate Conception"),
-        (date(y, 12, 25), "Christmas Day"),
-        (date(y, 12, 30), "Rizal Day"),
-        (date(y, 12, 31), "Last day of the year"),
-        (date(y + 1, 1, 1), "New Year's Day"),
+        (date(y, 8, 21), "Ninoy Aquino Day", false),
+        (date(y, 8, 31), "National Heroes Day", true),
+        (date(y, 11, 1), "All Saints' Day", false),
+        (date(y, 11, 2), "All Souls' Day", false),
+        (date(y, 11, 30), "Bonifacio Day", true),
+        (date(y, 12, 8), "Feast of the Immaculate Conception", false),
+        (date(y, 12, 25), "Christmas Day", true),
+        (date(y, 12, 30), "Rizal Day", true),
+        (date(y, 12, 31), "Last day of the year", false),
+        (date(y + 1, 1, 1), "New Year's Day", true),
     ]
 }
 
@@ -1270,10 +1270,11 @@ async fn employees(
     today: NaiveDate,
 ) -> Result<()> {
     log::info!("seeding employee and time records");
-    for (day, name) in holidays(y) {
+    for (day, name, regular) in holidays(y) {
         let holiday = dto::hr::Holiday {
             day,
             name: name.into(),
+            regular,
         };
         hr::set_holiday(app, hr_staff, holiday).await?;
     }
@@ -1430,11 +1431,16 @@ async fn employees(
             leave::decide(app, hr_staff, id, decision).await?;
         }
     }
-    // Mostly on time, some late or early out, a few absences and forgotten time outs.
+    let this_cutoff = date(
+        today.year(),
+        today.month(),
+        if today.day() > 15 { 16 } else { 1 },
+    );
+    // Mostly on time, some late or early out, a few absences, and forgotten time outs HR has yet to fix.
     sqlx::query(
         "INSERT INTO time_entries (employee_id, day, time_in, time_out) \
          SELECT e.id, d.day, s.starts_at + make_interval(mins => CASE WHEN a < 880 THEN -(a % 20) ELSE a % 25 END), \
-         CASE WHEN b < 4 THEN NULL WHEN b < 950 THEN s.ends_at + make_interval(mins => b % 25) \
+         CASE WHEN b < 4 AND d.day >= $3 THEN NULL WHEN b < 950 THEN s.ends_at + make_interval(mins => b % 25) \
          ELSE s.ends_at - make_interval(mins => b % 45) END \
          FROM employees e JOIN employee_shifts s ON s.employee_id = e.id \
          CROSS JOIN LATERAL (SELECT g::date AS day FROM generate_series($1::date, $2::date - 1, interval '1 day') g) d \
@@ -1445,8 +1451,62 @@ async fn employees(
     )
     .bind(starts_on)
     .bind(today)
+    .bind(this_cutoff)
     .execute(&app.db)
     .await?;
+
+    // Loans, then the last four ended payrolls: all released but the newest, which waits for the Owner.
+    let people = crate::repositories::hr::employees(&app.db, None).await?;
+    for (n, name, total_centavos, per_cutoff_centavos) in [
+        (9, "SSS salary loan", 2_400_000, 100_000),
+        (14, "Pag-IBIG multi-purpose loan", 1_800_000, 75_000),
+        (20, "Cash advance", 500_000, 100_000),
+    ] {
+        let loan = dto::payroll::NewLoan {
+            employee_id: people[n].id,
+            name: name.into(),
+            total_centavos,
+            per_cutoff_centavos,
+        };
+        payroll::add_loan(app, owner, loan).await?;
+    }
+    let mut cutoffs: Vec<NaiveDate> = (0..3)
+        .flat_map(|n| {
+            let month = date(today.year(), today.month(), 1) - Months::new(n);
+            [month, month + Days::new(15)]
+        })
+        .filter(|c| *c < this_cutoff && *c > starts_on)
+        .collect();
+    cutoffs.sort();
+    let skip = cutoffs.len().saturating_sub(4);
+    for (n, &cutoff) in cutoffs.iter().enumerate().skip(skip) {
+        let range = dto::hr::Range {
+            from: cutoff,
+            to: cutoff + Days::new(14),
+        };
+        for r in hr::time_records(app, &range, None).await? {
+            for d in r.days.iter().filter(|d| d.overtime >= 20) {
+                let overtime = dto::payroll::Overtime {
+                    day: d.day,
+                    minutes: d.overtime,
+                };
+                payroll::approve_overtime(app, owner, r.employee_id, overtime).await?;
+            }
+        }
+        let run = payroll::create(app, hr_staff, cutoff).await?;
+        let steps: &[&str] = if n + 1 == cutoffs.len() {
+            &["for_approval"]
+        } else {
+            &["for_approval", "approved", "released"]
+        };
+        for status in steps {
+            let step = dto::payroll::Step {
+                status: (*status).into(),
+                note: String::new(),
+            };
+            payroll::step(app, owner, true, run, step).await?;
+        }
+    }
     Ok(())
 }
 
@@ -1723,7 +1783,7 @@ async fn grades_and_attendance(
     }
 
     // Weekdays from the first day of classes, less the holidays without classes.
-    let holidays = holidays(y).map(|(day, _)| day);
+    let holidays = holidays(y).map(|(day, ..)| day);
     sqlx::query(
         "INSERT INTO student_attendance (enrollment_id, day, status, recorded_by, recorded_at) \
          SELECT e.id, d.day, CASE WHEN r < 940 THEN 'present' WHEN r < 970 THEN 'late' \

@@ -317,17 +317,25 @@ pub async fn photos_before(db: &PgPool, day: NaiveDate) -> sqlx::Result<Vec<i64>
 // Holidays and settings
 
 pub async fn holidays(db: &PgPool, from: NaiveDate, to: NaiveDate) -> sqlx::Result<Vec<Holiday>> {
-    sqlx::query_as("SELECT day, name FROM holidays WHERE day BETWEEN $1 AND $2 ORDER BY day")
-        .bind(from)
-        .bind(to)
-        .fetch_all(db)
-        .await
+    sqlx::query_as(
+        "SELECT day, name, regular FROM holidays WHERE day BETWEEN $1 AND $2 ORDER BY day",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(db)
+    .await
 }
 
-pub async fn set_holiday(db: &PgPool, day: NaiveDate, name: &str) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO holidays (day, name) VALUES ($1, $2) ON CONFLICT (day) DO UPDATE SET name = excluded.name")
+pub async fn set_holiday(
+    db: &PgPool,
+    day: NaiveDate,
+    name: &str,
+    regular: bool,
+) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO holidays (day, name, regular) VALUES ($1, $2, $3) ON CONFLICT (day) DO UPDATE SET name = excluded.name, regular = excluded.regular")
         .bind(day)
         .bind(name)
+        .bind(regular)
         .execute(db)
         .await?;
     Ok(())

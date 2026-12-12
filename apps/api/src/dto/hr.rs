@@ -81,6 +81,9 @@ pub struct Holiday {
     pub day: NaiveDate,
     #[validate(length(min = 2, max = 80, message = "Enter the name of the holiday"))]
     pub name: String,
+    /// A regular holiday, or else a special non-working day.
+    #[serde(default)]
+    pub regular: bool,
 }
 
 #[derive(Deserialize, Validate)]

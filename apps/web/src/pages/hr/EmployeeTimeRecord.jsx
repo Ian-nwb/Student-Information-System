@@ -3,7 +3,7 @@ import { ChevronLeft } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { createAction, Drawer, Field, formatDate, hhmm, manila, Message, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
-import { cutoffOf } from '../../lib/hr'
+import { cutoffOf, duration } from '../../lib/hr'
 import { CutoffPicker, Days, EntryDetail, Totals } from './TimeRecord'
 
 /** Corrects an entry, or adds one when there is none. The reason is shown to the employee. */
@@ -40,6 +40,29 @@ function EntryForm(props) {
   )
 }
 
+/** Only approved minutes are paid. */
+function OvertimeForm(props) {
+  const { busy, error, run } = createAction()
+  const save = (minutes) => run(() => api(`/hr/employees/${props.employeeId}/overtime`, { method: 'PUT', body: { day: props.day.day, minutes } })).then((ok) => ok && props.onSaved())
+  function submit(e) {
+    e.preventDefault()
+    save(Number(new FormData(e.currentTarget).get('minutes')))
+  }
+  return (
+    <form class="space-y-3 border-b border-line pb-6" onSubmit={submit}>
+      <h3 class="font-semibold">Overtime, {duration(props.day.overtime)}</h3>
+      <Field label="Minutes to pay" hint={props.day.overtime_approved == null ? 'Not decided yet, so none of it is paid.' : `${props.day.overtime_approved} minutes approved now.`}>
+        <input class="input tabular-nums" name="minutes" type="number" min="0" max={props.day.overtime} required value={props.day.overtime_approved ?? props.day.overtime} />
+      </Field>
+      <Message tone="danger">{error()}</Message>
+      <div class="flex gap-2">
+        <button class="btn btn-primary" disabled={busy()}>Approve overtime</button>
+        <button type="button" class="btn" disabled={busy()} onClick={() => save(0)}>Do not pay</button>
+      </div>
+    </form>
+  )
+}
+
 /** HR: one employee's cutoff, with photos, corrections and missed entries. */
 export default function EmployeeTimeRecord() {
   const params = useParams()
@@ -66,6 +89,7 @@ export default function EmployeeTimeRecord() {
       </Show>
       <Drawer open={!!day()} onClose={() => setDay(null)} title={day() ? formatDate(day().day) : ''}>
         <div class="space-y-6">
+          <Show when={day().overtime}><OvertimeForm employeeId={params.id} day={day()} onSaved={saved} /></Show>
           <For each={day().entries}>
             {(t) => (
               <section class="space-y-4 border-b border-line pb-6">

@@ -54,6 +54,9 @@ export function Photo(props) {
   )
 }
 
+/** How much of a day's overtime is paid. */
+const approvedText = (d) => (d.overtime_approved == null ? 'Not approved yet' : d.overtime_approved >= d.overtime ? 'Approved' : d.overtime_approved ? `${duration(d.overtime_approved)} approved` : 'Not paid')
+
 /** Every day of the cutoff up to today that has a schedule, a holiday or a time entry. */
 export function Days(props) {
   const shown = () => props.days.filter((d) => d.day <= manila() && (d.starts_at || d.holiday || d.entries.length))
@@ -85,7 +88,7 @@ export function Days(props) {
           { label: 'Time out', cell: (d) => times(d, 'out') },
           { label: 'Late', cell: (d) => duration(d.late) },
           { label: 'Undertime', cell: (d) => duration(d.undertime) },
-          { label: 'Overtime', cell: (d) => duration(d.overtime) },
+          { label: 'Overtime', cell: (d) => <>{duration(d.overtime)}<Show when={d.overtime}><span class="block text-xs text-muted">{approvedText(d)}</span></Show></> },
           { label: 'Status', cell: (d) => <span class="flex flex-wrap gap-1">{status(d)}<Show when={d.entries.some((t) => t.edited_by)}><Badge>Edited by HR</Badge></Show></span> },
         ]}
         mobile={(d) => (
@@ -99,7 +102,7 @@ export function Days(props) {
             </For>
             <Show when={d.late || d.undertime || d.overtime}>
               <span class="block text-sm text-muted">
-                {[d.late && `Late ${duration(d.late)}`, d.undertime && `Undertime ${duration(d.undertime)}`, d.overtime && `Overtime ${duration(d.overtime)}`].filter(Boolean).join(', ')}
+                {[d.late && `Late ${duration(d.late)}`, d.undertime && `Undertime ${duration(d.undertime)}`, d.overtime && `Overtime ${duration(d.overtime)} (${approvedText(d).toLowerCase()})`].filter(Boolean).join(', ')}
               </span>
             </Show>
           </>

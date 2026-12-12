@@ -66,6 +66,8 @@ pub struct TimeEntry {
 pub struct Holiday {
     pub day: NaiveDate,
     pub name: String,
+    /// A regular holiday, or else a special non-working day.
+    pub regular: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -95,6 +97,8 @@ pub struct Day {
     pub late: i32,
     pub undertime: i32,
     pub overtime: i32,
+    /// Overtime minutes HR approved for pay. None until HR decides.
+    pub overtime_approved: Option<i32>,
 }
 
 #[derive(Serialize, Default)]
@@ -108,6 +112,7 @@ pub struct Totals {
     pub late: i32,
     pub undertime: i32,
     pub overtime: i32,
+    pub overtime_approved: i32,
 }
 
 /// An employee's time record for a date range, without pay details.

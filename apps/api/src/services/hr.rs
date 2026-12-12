@@ -9,7 +9,7 @@ use crate::{
         User,
         hr::{Day, DayLeave, Employee, TimeEntry, TimeRecord, Totals},
     },
-    repositories::{audit, hr as repo, leave, notifications},
+    repositories::{audit, hr as repo, leave, notifications, payroll},
     services::{billing::today, setup::parse_time, storage},
 };
 
@@ -238,6 +238,7 @@ fn day_record(
         late,
         undertime,
         overtime,
+        overtime_approved: None,
         entries,
     }
 }
@@ -253,6 +254,7 @@ pub async fn time_records(
         return Err(bad("Choose a range of up to two months"));
     }
     let holidays = repo::holidays(&app.db, from, to).await?;
+    let approved = payroll::overtime(&app.db, employee_id, from, to).await?;
     let mut entries = std::collections::HashMap::<(i64, NaiveDate), Vec<TimeEntry>>::new();
     for t in repo::entries(&app.db, employee_id, from, to).await? {
         entries.entry((t.employee_id, t.day)).or_default().push(t);
@@ -284,14 +286,16 @@ pub async fn time_records(
             .take_while(|d| *d <= to)
             .map(|d| {
                 let holiday = holidays.iter().find(|h| h.day == d).map(|h| h.name.clone());
-                day_record(
+                let mut record = day_record(
                     &e,
                     d,
                     today,
                     holiday,
                     leaves.remove(&(e.id, d)),
                     entries.remove(&(e.id, d)).unwrap_or_default(),
-                )
+                );
+                record.overtime_approved = approved.get(&(e.id, d)).copied();
+                record
             })
             .collect();
         let mut totals = Totals::default();
@@ -307,6 +311,7 @@ pub async fn time_records(
             totals.late += d.late;
             totals.undertime += d.undertime;
             totals.overtime += d.overtime;
+            totals.overtime_approved += d.overtime_approved.unwrap_or(0).min(d.overtime);
         }
         out.push(TimeRecord {
             employee_id: e.id,
@@ -417,6 +422,7 @@ async fn save_entry(
 ) -> Result<()> {
     let e = employee(app, employee_id).await?;
     guard_self(actor, e.user_id)?;
+    super::payroll::guard_locked(app, day).await?;
     // Removing an entry keeps the times it was recorded with.
     let (time_in, time_out) = match entry.as_ref().filter(|_| t.void) {
         Some(e) => (e.time_in, e.time_out),
@@ -511,7 +517,7 @@ pub async fn correct_entry(app: &App, actor: &User, id: i64, t: dto::EntryTimes)
 // Holidays and settings
 
 pub async fn set_holiday(app: &App, actor: &User, h: dto::Holiday) -> Result<()> {
-    repo::set_holiday(&app.db, h.day, h.name.trim()).await?;
+    repo::set_holiday(&app.db, h.day, h.name.trim(), h.regular).await?;
     let detail = format!("{} {}", h.day, h.name.trim());
     audit::insert(&app.db, actor.id, "hr.holiday.set", &detail).await?;
     Ok(())

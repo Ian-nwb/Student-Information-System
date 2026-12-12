@@ -21,10 +21,26 @@ const CHECK: [(&str, &str); 5] = [
     ("al-Adha Holiday", "Second day, check the proclamation"),
 ];
 
+/// Regular holidays by law. The rest are special non-working days.
+const REGULAR: [&str; 11] = [
+    "New Year's Day",
+    "Maundy Thursday",
+    "Good Friday",
+    "Day of Valor",
+    "Labor Day",
+    "Independence Day",
+    "National Heroes",
+    "Bonifacio Day",
+    "Christmas Day",
+    "Rizal Day",
+    "Eid al-",
+];
+
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Found {
     pub day: NaiveDate,
     pub name: String,
+    pub regular: bool,
     /// Why someone should check this one before adding it.
     pub note: Option<&'static str>,
     pub added: bool,
@@ -51,8 +67,10 @@ fn parse(ics: &str, year: i32) -> Vec<Found> {
                 .find(|(part, _)| name.contains(part))
                 .map(|c| c.1)
                 .or(about.contains("tentative").then_some("Date not final"));
+            let regular = REGULAR.iter().any(|r| name.contains(r)) && !name.contains("Lunar");
             Some(Found {
                 day,
+                regular,
                 name: name.replace(" (tentative)", ""),
                 note,
                 added: false,
@@ -121,7 +139,7 @@ mod tests {
         let found = parse(&ics, 2027);
         let short: Vec<_> = found
             .iter()
-            .map(|f| (f.day.to_string(), f.name.as_str(), f.note))
+            .map(|f| (f.day.to_string(), f.name.as_str(), f.regular, f.note))
             .collect();
         assert_eq!(
             short,
@@ -129,10 +147,16 @@ mod tests {
                 (
                     "2027-02-25".into(),
                     "People Power Anniversary",
+                    false,
                     Some("Usually a special working day")
                 ),
-                ("2027-05-17".into(), "Eid al-Adha", Some("Date not final")),
-                ("2027-12-25".into(), "Christmas Day", None),
+                (
+                    "2027-05-17".into(),
+                    "Eid al-Adha",
+                    true,
+                    Some("Date not final")
+                ),
+                ("2027-12-25".into(), "Christmas Day", true, None),
             ]
         );
         assert!(parse("<html>not a calendar</html>", 2027).is_empty());

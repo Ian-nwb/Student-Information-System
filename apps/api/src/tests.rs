@@ -2758,7 +2758,7 @@ async fn time_record_flow(db: PgPool) {
     };
     assert_eq!(
         totals(&call!(srv, GET, &all, hr, none()).1),
-        json!({ "present": 1, "absent": 4.0, "leave": 0.0, "unpaid_leave": 0.0, "incomplete": 0, "late": 15, "undertime": 60, "overtime": 0 })
+        json!({ "present": 1, "absent": 4.0, "leave": 0.0, "unpaid_leave": 0.0, "incomplete": 0, "late": 15, "undertime": 60, "overtime": 0, "overtime_approved": 0 })
     );
 
     // A holiday excuses everyone, and a voided entry no longer counts.
@@ -3186,7 +3186,7 @@ async fn half_days_proof_and_carry_over(db: PgPool) {
     assert_eq!(
         totals,
         json!({ "present": 1, "absent": 0.5, "leave": 1.0, "unpaid_leave": 0.0, "incomplete": 0,
-            "late": 10, "undertime": 0, "overtime": 0 })
+            "late": 10, "undertime": 0, "overtime": 0, "overtime_approved": 0 })
     );
 
     // A certificate is for the employee and HR only. A new one replaces the old.
@@ -3291,4 +3291,292 @@ async fn half_days_proof_and_carry_over(db: PgPool) {
     let path = format!("/api/holidays?from={}&to={}", day(40), day(41));
     let saved = call!(srv, GET, &path, hr, none()).1;
     assert_eq!(saved.as_array().unwrap().len(), 2);
+}
+
+/// From time records to a released payslip.
+#[sqlx::test]
+async fn payroll_flow(db: PgPool) {
+    let app = start(db, false).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let hr = invite!(srv, root, "hr@example.test", "hr");
+    let admin = invite!(srv, root, "admin@example.test", "admin");
+    let teacher = invite!(srv, root, "teacher@example.test", "faculty");
+    let none = || None::<Value>;
+    let shifts: Vec<Value> = (1..=5)
+        .map(|day| json!({ "day": day, "starts_at": "08:00", "ends_at": "17:00" }))
+        .collect();
+    let mut ids = Vec::new();
+    for (who, by, number) in [(&teacher, &hr, "EMP-1"), (&hr, &owner, "EMP-2")] {
+        let user = call!(srv, GET, "/api/auth/me", who, none()).1["id"].clone();
+        let body = json!({ "user_id": user, "employee_number": number, "position": "Teacher", "department": "Academics",
+            "employment_type": "full_time", "pay_basis": "monthly", "rate_centavos": 2_610_000, "allowance_centavos": 100_000,
+            "sss_number": "34-1", "philhealth_number": "", "pagibig_number": "", "tin": "", "bank_account": "=1+1",
+            "hired_on": "2020-01-06", "break_starts_at": "12:00", "break_ends_at": "13:00", "shifts": shifts });
+        let (status, body, _) = call!(srv, POST, "/api/hr/employees", by, Some(body));
+        assert_eq!(status, 201, "{body}");
+        ids.push(body["id"].as_i64().unwrap());
+    }
+    // Weekdays of November 2026, 8 to 5. EMP-1 misses the 3rd, stays an hour on the 5th
+    // and forgets to time out on the 6th.
+    sqlx::query(
+        "INSERT INTO time_entries (employee_id, day, time_in, time_out) SELECT e.id, d::date, '08:00', \
+         CASE WHEN e.id = $1 AND d = '2026-11-06' THEN NULL WHEN e.id = $1 AND d = '2026-11-05' THEN time '18:00' ELSE time '17:00' END \
+         FROM employees e, generate_series(timestamp '2026-11-01', '2026-11-30', '1 day') d \
+         WHERE extract(isodow FROM d) < 6 AND NOT (e.id = $1 AND d = '2026-11-03')",
+    )
+    .bind(ids[0])
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    let runs = "/api/payroll/runs";
+    let new = |day: &str| Some(json!({ "starts_on": day }));
+    assert_eq!(call!(srv, POST, runs, admin, new("2026-11-01")).0, 403);
+    assert_eq!(call!(srv, GET, runs, teacher, none()).0, 403);
+    assert_eq!(call!(srv, POST, runs, hr, new("2026-11-02")).0, 400);
+    assert_eq!(
+        call!(srv, POST, runs, hr, new("2099-11-01")).0,
+        400,
+        "not ended"
+    );
+    let (status, body, _) = call!(srv, POST, runs, hr, new("2026-11-01"));
+    assert_eq!(status, 201, "{body}");
+    let run = format!("{runs}/{}", body["id"]);
+    assert_eq!(call!(srv, POST, runs, hr, new("2026-11-01")).0, 409);
+    let next = call!(srv, POST, runs, hr, new("2026-11-16"));
+    assert_eq!(
+        next.0, 400,
+        "the first half of the month has to be approved"
+    );
+
+    macro_rules! slip {
+        ($run:expr, $employee:expr) => {{
+            let (status, body, _) = call!(srv, GET, &$run, hr, none());
+            assert_eq!(status, 200, "{body}");
+            let slips = body["payslips"].as_array().unwrap();
+            slips
+                .iter()
+                .find(|s| s["employee_id"] == $employee)
+                .unwrap()
+                .clone()
+        }};
+    }
+    let amount = |slip: &Value, code: &str| -> i64 {
+        let lines = slip["lines"].as_array().unwrap().iter();
+        lines
+            .filter(|l| l["code"] == code)
+            .map(|l| l["amount_centavos"].as_i64().unwrap())
+            .sum()
+    };
+    let s = slip!(run, ids[0]);
+    assert_eq!(s["problem"], "1 without a time out");
+    assert_eq!(s["note"], "1 hr of overtime not approved");
+    assert_eq!(
+        (
+            amount(&s, "basic"),
+            amount(&s, "absent"),
+            amount(&s, "overtime")
+        ),
+        (1_305_000, 120_000, 0)
+    );
+
+    // Overtime is paid once approved, never above what was worked, and not by oneself.
+    let overtime = |id: i64| format!("/api/hr/employees/{id}/overtime");
+    let minutes = |m: i32| Some(json!({ "day": "2026-11-05", "minutes": m }));
+    assert_eq!(call!(srv, PUT, &overtime(ids[0]), hr, minutes(61)).0, 400);
+    assert_eq!(call!(srv, PUT, &overtime(ids[0]), hr, minutes(60)).0, 204);
+    assert_eq!(call!(srv, PUT, &overtime(ids[1]), hr, minutes(0)).0, 403);
+
+    // A forgotten time out stops the submission.
+    let status = format!("{run}/status");
+    let step = |s: &str| Some(json!({ "status": s, "note": "" }));
+    assert_eq!(call!(srv, POST, &status, hr, step("for_approval")).0, 400);
+    sqlx::query("UPDATE time_entries SET time_out = '17:00' WHERE time_out IS NULL")
+        .execute(&app.db)
+        .await
+        .unwrap();
+
+    // Adjustments and a loan, but nobody adds to their own pay.
+    let adjust = |slip: &Value| format!("/api/payroll/payslips/{}/adjustments", slip["id"]);
+    let refund = Some(
+        json!({ "earning": true, "label": "Uniform refund", "amount_centavos": 50_000, "taxable": false }),
+    );
+    assert_eq!(call!(srv, POST, &adjust(&s), hr, refund.clone()).0, 204);
+    assert_eq!(
+        call!(srv, POST, &adjust(&slip!(run, ids[1])), hr, refund.clone()).0,
+        403
+    );
+    let loan = |id: i64| {
+        Some(
+            json!({ "employee_id": id, "name": "SSS loan", "total_centavos": 150_000, "per_cutoff_centavos": 100_000 }),
+        )
+    };
+    assert_eq!(
+        call!(srv, POST, "/api/payroll/loans", hr, loan(ids[1])).0,
+        403
+    );
+    assert_eq!(
+        call!(srv, POST, "/api/payroll/loans", hr, loan(ids[0])).0,
+        204
+    );
+
+    let (code, body, _) = call!(srv, POST, &status, hr, step("for_approval"));
+    assert_eq!(code, 204, "{body}");
+    let s = slip!(run, ids[0]);
+    assert_eq!(
+        (
+            amount(&s, "overtime"),
+            amount(&s, "adjustment"),
+            amount(&s, "loan")
+        ),
+        (18_750, 50_000, 100_000)
+    );
+    assert_eq!(
+        s["gross_centavos"],
+        1_305_000 - 120_000 + 18_750 + 50_000 + 50_000
+    );
+    assert_eq!(
+        s["net_centavos"].as_i64().unwrap(),
+        s["gross_centavos"].as_i64().unwrap() - s["deductions_centavos"].as_i64().unwrap()
+    );
+
+    // Submitted: the numbers and the time records behind them stay as they are.
+    assert_eq!(
+        call!(srv, POST, &format!("{run}/compute"), hr, none()).0,
+        400
+    );
+    assert_eq!(call!(srv, DELETE, &run, hr, none()).0, 400);
+    assert_eq!(call!(srv, POST, &adjust(&s), hr, refund).0, 400);
+    assert_eq!(call!(srv, PUT, &overtime(ids[0]), hr, minutes(0)).0, 400);
+    let entry = Some(
+        json!({ "day": "2026-11-03", "time_in": "08:00", "time_out": "17:00", "reason": "Forgot" }),
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/hr/employees/{}/time-entries", ids[0]),
+            hr,
+            entry
+        )
+        .0,
+        400
+    );
+
+    // Only the Owner approves. Sending back needs a reason.
+    assert_eq!(call!(srv, POST, &status, hr, step("approved")).0, 403);
+    assert_eq!(call!(srv, POST, &status, owner, step("draft")).0, 400);
+    let back = Some(json!({ "status": "draft", "note": "Check the refund" }));
+    assert_eq!(call!(srv, POST, &status, owner, back).0, 204);
+    assert_eq!(call!(srv, POST, &status, owner, step("released")).0, 409);
+    assert_eq!(call!(srv, POST, &status, hr, step("for_approval")).0, 204);
+    assert_eq!(
+        amount(&slip!(run, ids[0]), "adjustment"),
+        50_000,
+        "adjustments survive a new computation"
+    );
+    assert_eq!(call!(srv, POST, &status, owner, step("approved")).0, 204);
+
+    // The employee sees the payslip only after release, and only their own.
+    let mine = format!("/api/payslips/{}", s["id"]);
+    assert_eq!(call!(srv, GET, &mine, teacher, none()).0, 404);
+    assert_eq!(
+        call!(srv, GET, "/api/my/payslips", teacher, none()).1,
+        json!([])
+    );
+    assert_eq!(call!(srv, POST, &status, hr, step("released")).0, 204);
+    assert_eq!(call!(srv, GET, &mine, teacher, none()).0, 200);
+    assert_eq!(call!(srv, GET, &mine, admin, none()).0, 404);
+    assert_eq!(
+        call!(srv, GET, "/api/my/payslips", teacher, none())
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let notice = call!(srv, GET, "/api/notifications", teacher, none())
+        .1
+        .to_string();
+    assert!(notice.contains("Payslip released"), "{notice}");
+
+    // The second half settles the month's contributions and takes the rest of the loan.
+    let (code, body, _) = call!(srv, POST, runs, hr, new("2026-11-16"));
+    assert_eq!(code, 201, "{body}");
+    let second = format!("{runs}/{}", body["id"]);
+    let last = slip!(second, ids[0]);
+    assert_eq!(amount(&last, "loan"), 50_000);
+    assert_eq!(amount(&s, "sss") + amount(&last, "sss"), 130_000);
+    assert_eq!(
+        amount(&s, "philhealth") + amount(&last, "philhealth"),
+        65_250
+    );
+    assert_eq!(amount(&s, "pagibig") + amount(&last, "pagibig"), 20_000);
+
+    // Files for the bank and the agencies.
+    macro_rules! csv {
+        ($uri:expr, $who:expr) => {{
+            let req = test::TestRequest::get()
+                .uri($uri)
+                .cookie($who.clone().unwrap());
+            let res = test::call_service(&srv, req.to_request()).await;
+            (
+                res.status().as_u16(),
+                String::from_utf8(test::read_body(res).await.to_vec()).unwrap(),
+            )
+        }};
+    }
+    assert_eq!(
+        csv!(&format!("{second}/bank.csv"), hr).0,
+        400,
+        "not approved yet"
+    );
+    let (code, bank) = csv!(&format!("{run}/bank.csv"), hr);
+    assert_eq!(code, 200);
+    assert!(bank.contains("'=1+1,Test Person,"), "{bank}");
+    assert_eq!(csv!(&format!("{run}/register.csv"), admin).0, 403);
+    assert_eq!(
+        csv!(&format!("{run}/register.csv"), hr).1.lines().count(),
+        3
+    );
+    let sss = csv!(
+        "/api/payroll/remittance.csv?month=2026-11-01&agency=sss",
+        hr
+    )
+    .1;
+    assert!(
+        sss.contains("34-1,Test Person,650.00,1300.00,15.00,1965.00"),
+        "{sss}"
+    );
+    assert_eq!(
+        csv!("/api/payroll/remittance.csv?month=2026-11-01&agency=x", hr).0,
+        400
+    );
+
+    // The tables are HR's to change, and keep a sane order.
+    let (_, tables, _) = call!(srv, GET, "/api/payroll/rates", hr, none());
+    let mut rates = tables["rates"].clone();
+    rates["brackets"] = tables["brackets"].clone();
+    rates["sss_employee"] = json!(6.0);
+    assert_eq!(
+        call!(srv, PUT, "/api/payroll/rates", admin, Some(rates.clone())).0,
+        403
+    );
+    assert_eq!(
+        call!(srv, PUT, "/api/payroll/rates", hr, Some(rates.clone())).0,
+        204
+    );
+    rates["brackets"].as_array_mut().unwrap().reverse();
+    assert_eq!(
+        call!(srv, PUT, "/api/payroll/rates", hr, Some(rates.clone())).0,
+        400
+    );
+    rates["brackets"] = tables["brackets"].clone();
+    rates["sss_employee"] = json!(600.0);
+    assert_eq!(
+        call!(srv, PUT, "/api/payroll/rates", hr, Some(rates)).0,
+        400
+    );
 }

@@ -1,6 +1,7 @@
 pub mod academics;
 pub mod auth;
 pub mod billing;
+pub mod csv;
 pub mod documents;
 pub mod email;
 pub mod enrollment;
@@ -8,6 +9,7 @@ pub mod holidays;
 pub mod hr;
 pub mod leave;
 pub mod limiter;
+pub mod payroll;
 pub mod settings;
 pub mod setup;
 pub mod storage;
