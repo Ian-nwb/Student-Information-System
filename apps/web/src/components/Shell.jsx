@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, CalendarCheck, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { Banknote, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut, STAFF } from '../lib/session'
 import ChildSwitcher from './ChildSwitcher'
@@ -29,6 +29,7 @@ const NAV = [
   { group: 'School setup', href: '/setup/subjects', label: 'Subjects', icon: BookOpen, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/rooms', label: 'Rooms', icon: DoorOpen, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/fees', label: 'Fees', icon: Banknote, permission: 'setup.view' },
+  { group: 'School setup', href: '/setup/holidays', label: 'Holidays', icon: CalendarFold, permission: 'holidays.manage' },
   { group: 'Administration', href: '/users', label: 'Users', icon: Users, permission: 'users.manage' },
   { group: 'Administration', href: '/billing/payment-details', label: 'Payments and refunds setup', icon: Landmark, permission: 'settings.manage' },
   { group: 'Administration', href: '/branding', label: 'School branding', icon: Palette, permission: 'settings.manage' },

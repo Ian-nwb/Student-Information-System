@@ -2763,7 +2763,7 @@ async fn time_record_flow(db: PgPool) {
 
     // A holiday excuses everyone, and a voided entry no longer counts.
     let holiday = Some(json!({ "day": week(4), "name": "Founders Day" }));
-    assert_eq!(call!(srv, POST, "/api/hr/holidays", hr, holiday).0, 204);
+    assert_eq!(call!(srv, POST, "/api/holidays", hr, holiday).0, 204);
     let record = format!(
         "/api/hr/employees/{id}/time-record?from={}&to={}",
         week(3),
@@ -2964,7 +2964,7 @@ async fn leave_flow(db: PgPool) {
     let own = Some(json!({ "year": year, "days": 90, "carried": 0 }));
     assert_eq!(call!(srv, PUT, &path, hr, own).0, 403, "own credits");
     let holiday = Some(json!({ "day": day(-9), "name": "Founders Day" }));
-    assert_eq!(call!(srv, POST, "/api/hr/holidays", hr, holiday).0, 204);
+    assert_eq!(call!(srv, POST, "/api/holidays", hr, holiday).0, 204);
     assert_eq!(counted!(sick), (0.0, 6.0), "a holiday gives the day back");
     assert_eq!(decide!(hr, sick, "approved", ""), 204);
     assert_eq!(decide!(hr, sick, "approved", ""), 409);
@@ -3268,13 +3268,27 @@ async fn half_days_proof_and_carry_over(db: PgPool) {
     assert_eq!(credits["custom"], false);
 
     // Holidays picked from the public calendar are added together.
-    let import = "/api/hr/holidays/import";
+    let import = "/api/holidays/import";
     let list = json!({ "holidays": [{ "day": day(40), "name": "Eid al-Fitr" }, { "day": day(41), "name": "Rizal Day" }] });
     assert_eq!(call!(srv, POST, import, teacher, Some(list.clone())).0, 403);
+    // The Admin sets holidays too, without seeing HR records.
+    let admin = sign_in!(srv, "ramon.bautista@example.com", PASSWORD);
+    let own = Some(json!({ "day": day(45), "name": "Foundation Day" }));
+    assert_eq!(call!(srv, POST, "/api/holidays", admin, own).0, 204);
+    let path = format!("/api/holidays/{}", day(45));
+    assert_eq!(call!(srv, DELETE, &path, teacher, none()).0, 403);
+    assert_eq!(call!(srv, DELETE, &path, admin, none()).0, 204);
+    for path in [
+        "/api/hr/photo-retention",
+        "/api/hr/leave",
+        "/api/hr/employees",
+    ] {
+        assert_eq!(call!(srv, GET, path, admin, none()).0, 403, "{path}");
+    }
     let empty = Some(json!({ "holidays": [] }));
     assert_eq!(call!(srv, POST, import, hr, empty).0, 400);
     assert_eq!(call!(srv, POST, import, hr, Some(list)).0, 204);
-    let path = format!("/api/hr/calendar?from={}&to={}", day(40), day(41));
+    let path = format!("/api/holidays?from={}&to={}", day(40), day(41));
     let saved = call!(srv, GET, &path, hr, none()).1;
-    assert_eq!(saved["holidays"].as_array().unwrap().len(), 2);
+    assert_eq!(saved.as_array().unwrap().len(), 2);
 }

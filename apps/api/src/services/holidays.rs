@@ -25,7 +25,7 @@ const CHECK: [(&str, &str); 5] = [
 pub struct Found {
     pub day: NaiveDate,
     pub name: String,
-    /// Why HR should check this one before adding it.
+    /// Why someone should check this one before adding it.
     pub note: Option<&'static str>,
     pub added: bool,
 }
@@ -63,7 +63,7 @@ fn parse(ics: &str, year: i32) -> Vec<Found> {
     found
 }
 
-/// The holidays of a year for HR to review. Nothing is saved here.
+/// The holidays of a year for review. Nothing is saved here.
 pub async fn philippines(app: &App, year: i32) -> Result<Vec<Found>> {
     let fetch = async {
         app.http

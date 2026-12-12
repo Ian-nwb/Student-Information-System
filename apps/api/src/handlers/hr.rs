@@ -15,6 +15,7 @@ use crate::{
 };
 
 const MANAGE: &str = "hr.manage";
+const HOLIDAYS: &str = "holidays.manage";
 
 // Employee records
 
@@ -152,18 +153,15 @@ pub async fn clock(auth: Auth, app: web::Data<App>, form: Multipart) -> Result<H
     Ok(HttpResponse::NoContent().finish())
 }
 
-// Holidays and settings
+// Holidays
 
-pub async fn calendar(
+pub async fn holiday_list(
     auth: Auth,
     app: web::Data<App>,
     q: web::Query<dto::Range>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
-    Ok(HttpResponse::Ok().json(json!({
-        "holidays": repo::holidays(&app.db, q.from, q.to).await?,
-        "photo_days": repo::photo_days(&app.db).await?,
-    })))
+    auth.require(HOLIDAYS)?;
+    Ok(HttpResponse::Ok().json(repo::holidays(&app.db, q.from, q.to).await?))
 }
 
 pub async fn set_holiday(
@@ -171,19 +169,19 @@ pub async fn set_holiday(
     app: web::Data<App>,
     body: web::Json<dto::Holiday>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    auth.require(HOLIDAYS)?;
     check(&body.0)?;
     service::set_holiday(&app, &auth.user, body.0).await?;
     Ok(HttpResponse::NoContent().finish())
 }
 
-/// Philippine holidays from the public calendar, for HR to pick from.
+/// Philippine holidays from the public calendar, to pick from.
 pub async fn philippine_holidays(
     auth: Auth,
     app: web::Data<App>,
     q: web::Query<Year>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    auth.require(HOLIDAYS)?;
     Ok(HttpResponse::Ok().json(holidays::philippines(&app, q.year).await?))
 }
 
@@ -192,7 +190,7 @@ pub async fn add_holidays(
     app: web::Data<App>,
     body: web::Json<dto::Holidays>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    auth.require(HOLIDAYS)?;
     check(&body.0)?;
     for h in body.0.holidays {
         service::set_holiday(&app, &auth.user, h).await?;
@@ -205,9 +203,17 @@ pub async fn remove_holiday(
     app: web::Data<App>,
     day: web::Path<chrono::NaiveDate>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    auth.require(HOLIDAYS)?;
     service::remove_holiday(&app, &auth.user, *day).await?;
     Ok(HttpResponse::NoContent().finish())
+}
+
+// Settings
+
+pub async fn photo_days(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    let days = repo::photo_days(&app.db).await?;
+    Ok(HttpResponse::Ok().json(json!({ "days": days })))
 }
 
 pub async fn photo_retention(
@@ -229,14 +235,12 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/hr/employees/{id}/time-entries", web::post().to(add_entry))
         .route("/hr/attendance", web::get().to(attendance))
         .route("/hr/time-entries/{id}", web::put().to(correct_entry))
-        .route("/hr/calendar", web::get().to(calendar))
-        .route("/hr/holidays", web::post().to(set_holiday))
-        .route(
-            "/hr/holidays/philippines",
-            web::get().to(philippine_holidays),
-        )
-        .route("/hr/holidays/import", web::post().to(add_holidays))
-        .route("/hr/holidays/{day}", web::delete().to(remove_holiday))
+        .route("/holidays", web::get().to(holiday_list))
+        .route("/holidays", web::post().to(set_holiday))
+        .route("/holidays/philippines", web::get().to(philippine_holidays))
+        .route("/holidays/import", web::post().to(add_holidays))
+        .route("/holidays/{day}", web::delete().to(remove_holiday))
+        .route("/hr/photo-retention", web::get().to(photo_days))
         .route("/hr/photo-retention", web::put().to(photo_retention))
         .route("/my/time-record", web::get().to(my_record))
         .route("/my/time-clock", web::post().to(clock))

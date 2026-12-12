@@ -68,6 +68,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 |--------|---------|--------|---------|-----------|---------|----|--------|----|-------|-------|------------|
 | Enrollment | Own | Own | View | Full | View | | | | View | Full | |
 | School setup (sections, capacity, schedules) | Own schedule | Own child | Own schedule | View | | | | | Full | Full | |
+| Holidays | | | | | | Full | | | Full | Full | |
 | Grades | Own | Own | Own classes | Full | | | | | View | Full | |
 | Student attendance | Own | Own | Own classes | View | | | | | View | Full | |
 | Billing and payments | Own | Own | | Due dates | Full | | | | View, discounts | Full | |
@@ -129,8 +130,8 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
   - Photos are stored in Cloudinary as private files, like payment receipts. Only HR and the employee can open them, and they are deleted after a retention period HR sets (Data Privacy Act).
   - If the camera is blocked or the phone has no camera, the employee cannot clock in. HR adds the entry by hand with a reason, which is logged.
   - The system computes absences, late minutes, undertime, and overtime against each employee's schedule. HR reviews each cutoff, with the photos beside each entry, and can correct, add or remove entries with a reason the employee sees. Nobody in HR can change their own time record or employee record; another HR user or the Owner does. Approved leave fills in automatically. Employees see their own record.
-  - HR keeps a list of holidays. Nobody is absent on them, and work on a holiday or rest day counts as overtime.
-  - HR can fill the list from Google's public calendar of Philippine holidays (no key needed) and ticks which ones to add. Tentative dates, days for Muslim areas only, and special working days start unticked, so HR compares the list with the Malacañang proclamation for the year.
+  - The Admin, HR or the Owner keeps the list of holidays under School setup. Nobody is absent on them, and work on a holiday or rest day counts as overtime.
+  - The list can be filled from Google's public calendar of Philippine holidays (no key needed), with a tick for each one to add. Tentative dates, days for Muslim areas only, and special working days start unticked, so compare the list with the Malacañang proclamation for the year.
   - Shortcut: an entry ends the day it started. Support shifts past midnight if a school has night guards on payroll.
   - Shortcut: a new work schedule also recounts past days. Keep schedule history if schools change hours in the middle of a cutoff.
 - **Student CSV import with column mapping:** attendance devices and files use different layouts, so the import screen asks which column holds the student number or LRN, the date, and the status. The adviser can download a template with the section's learners already listed. The mapping is saved and reused next time. Rows that do not match a learner are listed for review instead of being dropped.
@@ -163,7 +164,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
   - The system emails the reference number, fee, and release date. The graduate pays at the Cashier when claiming the document.
   - Flow: `Requested` → `Verified` → `Processing` → `Ready for Release` → `Released`. An unpaid document cannot be released.
 - The Registrar can reject a request with a reason until a payment is sent.
-- The expected date skips weekends and the holidays HR lists.
+- The expected date skips weekends and the school's holidays.
 - Documents are released onsite; the requester is emailed when ready.
 
 ### 6. HR and payroll
