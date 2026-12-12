@@ -2535,3 +2535,43 @@ async fn document_fee_is_paid_once(db: PgPool) {
     let (a, b) = futures_util::join!(pay(), pay());
     assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
 }
+
+/// Two cashiers take the full balance at once: one receipt, not two.
+#[sqlx::test]
+async fn balance_is_paid_once(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let cashier = crate::repositories::users::by_email(&db, "jocelyn.ramos@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    let ids: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM enrollments WHERE status = 'enrolled' ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let mut tried = 0;
+    for id in ids {
+        let balance = services::billing::statement(&app, id)
+            .await
+            .unwrap()
+            .balance_centavos;
+        if balance <= 0 {
+            continue;
+        }
+        let pay = || {
+            let cash = crate::dto::billing::Onsite {
+                amount_centavos: balance,
+                reference: String::new(),
+            };
+            services::billing::record_onsite(&app, &cashier, id, cash)
+        };
+        let (a, b) = futures_util::join!(pay(), pay());
+        assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
+        tried += 1;
+        if tried == 10 {
+            break;
+        }
+    }
+    assert_eq!(tried, 10);
+}

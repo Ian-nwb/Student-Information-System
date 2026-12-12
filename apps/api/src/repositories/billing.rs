@@ -280,14 +280,19 @@ impl Account {
     }
 }
 
-/// Locks the enrollment so concurrent payments see each other's totals.
+/// Locks the enrollment, then reads its totals. Two statements, because a query
+/// that waits for a lock still reads payments as they were before the wait.
 pub async fn lock_account(
     tx: &mut PgConnection,
     enrollment_id: i64,
 ) -> sqlx::Result<Option<Account>> {
+    sqlx::query("SELECT 1 FROM enrollments WHERE id = $1 FOR UPDATE")
+        .bind(enrollment_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT e.status, e.downpayment_centavos, {TOTALS} FROM enrollments e \
-         WHERE e.id = $1 AND e.downpayment_centavos IS NOT NULL FOR UPDATE"
+         WHERE e.id = $1 AND e.downpayment_centavos IS NOT NULL"
     )))
     .bind(enrollment_id)
     .fetch_optional(tx)
