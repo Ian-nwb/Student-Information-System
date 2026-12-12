@@ -3950,3 +3950,187 @@ async fn learning_flow(db: PgPool) {
     let changed = json!({ "title": "Evaluation", "semester": 1, "opens_on": today, "closes_on": today, "questions": ["A new statement"] });
     assert_eq!(call!(srv, PUT, &one, admin, Some(changed)).0, 400);
 }
+
+/// Who sees a ticket, and who can move it.
+#[sqlx::test]
+async fn ticket_flow(db: PgPool) {
+    let app = start(db, true).await;
+    let srv = service!(app);
+    let none = || None::<Value>;
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let teacher = invite!(srv, root, "teacher@example.test", "faculty");
+    let parent = invite!(srv, root, "parent@example.test", "parent");
+    let fixer = invite!(srv, root, "fixer@example.test", "maintenance");
+    let it = invite!(srv, root, "it@example.test", "it");
+    let id_of = |v: Value| v["id"].as_i64().unwrap();
+    let fixer_id = id_of(call!(srv, GET, "/api/auth/me", fixer, none()).1);
+    let it_id = id_of(call!(srv, GET, "/api/auth/me", it, none()).1);
+
+    let fields = |category| {
+        [
+            ("department", "maintenance"),
+            ("category", category),
+            ("location", "Room 101"),
+            ("priority", "high"),
+            ("body", "The light is broken"),
+        ]
+    };
+    const PHOTO: Option<&[u8]> = Some(&[0xFF, 0xD8, 0xFF, 1]);
+    assert_eq!(
+        send_form!(
+            srv,
+            POST,
+            "/api/tickets",
+            parent,
+            &fields("Electrical"),
+            None
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        send_form!(srv, POST, "/api/tickets", teacher, &fields("Printer"), None).0,
+        400,
+        "an IT category"
+    );
+    assert_eq!(
+        send_form!(
+            srv,
+            POST,
+            "/api/tickets",
+            teacher,
+            &fields("Electrical"),
+            Some(b"%PDF-1.7")
+        )
+        .0,
+        400
+    );
+    let (status, body) = send_form!(
+        srv,
+        POST,
+        "/api/tickets",
+        teacher,
+        &fields("Electrical"),
+        PHOTO
+    );
+    assert_eq!(status, 201, "{body}");
+    let path = format!("/api/tickets/{}", body["id"]);
+
+    // The filer, the department and the Owner see it. Each department sees only its own queue.
+    for (who, code) in [
+        (&teacher, 200),
+        (&fixer, 200),
+        (&owner, 200),
+        (&it, 404),
+        (&root, 404),
+        (&parent, 404),
+    ] {
+        assert_eq!(call!(srv, GET, &path, who, none()).0, code);
+        assert_eq!(
+            call!(srv, GET, &format!("{path}/photo"), who, none()).0,
+            code
+        );
+    }
+    let queue = "/api/tickets?status=active";
+    assert_eq!(call!(srv, GET, queue, fixer, none()).1["total"], 1);
+    assert_eq!(call!(srv, GET, queue, owner, none()).1["total"], 1);
+    assert_eq!(call!(srv, GET, queue, it, none()).1["total"], 0);
+    assert_eq!(
+        call!(srv, GET, "/api/tickets?department=maintenance", it, none()).0,
+        403
+    );
+    assert_eq!(call!(srv, GET, queue, teacher, none()).0, 403);
+    assert!(
+        call!(srv, GET, "/api/notifications", fixer, none())
+            .1
+            .to_string()
+            .contains("New ticket")
+    );
+
+    let step = |s: &str, note: &str| Some(json!({ "status": s, "note": note }));
+    let (assign, status) = (format!("{path}/assign"), format!("{path}/status"));
+    let to = |id: i64| Some(json!({ "user_id": id, "priority": "urgent" }));
+    assert_eq!(
+        call!(srv, POST, &status, fixer, step("in_progress", "")).0,
+        409,
+        "not assigned yet"
+    );
+    assert_eq!(call!(srv, POST, &assign, teacher, to(fixer_id)).0, 403);
+    assert_eq!(
+        call!(srv, POST, &assign, fixer, to(it_id)).0,
+        400,
+        "not in the department"
+    );
+    assert_eq!(call!(srv, POST, &assign, fixer, to(fixer_id)).0, 204);
+    assert_eq!(
+        call!(srv, POST, &status, teacher, step("in_progress", "")).0,
+        403
+    );
+    assert_eq!(
+        call!(srv, POST, &status, fixer, step("in_progress", "")).0,
+        204
+    );
+    let comment = format!("{path}/comments");
+    let body = || Some(json!({ "body": "It also buzzes" }));
+    assert_eq!(call!(srv, POST, &comment, it, body()).0, 404);
+    assert_eq!(call!(srv, POST, &comment, teacher, body()).0, 204);
+    assert!(
+        call!(srv, GET, "/api/notifications", fixer, none())
+            .1
+            .to_string()
+            .contains("It also buzzes")
+    );
+    assert_eq!(
+        call!(srv, POST, &status, fixer, step("resolved", "New tube")).0,
+        204
+    );
+    // Not fixed after all, then fixed and closed by the one who filed it.
+    assert_eq!(
+        call!(srv, POST, &status, teacher, step("in_progress", "")).0,
+        400,
+        "needs a reason"
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &status,
+            teacher,
+            step("in_progress", "Still dark")
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call!(srv, POST, &status, fixer, step("resolved", "")).0,
+        204
+    );
+    assert_eq!(
+        call!(srv, POST, &status, teacher, step("closed", "")).0,
+        204
+    );
+    assert_eq!(call!(srv, POST, &comment, teacher, body()).0, 400);
+    let view = call!(srv, GET, &path, teacher, none()).1;
+    assert_eq!(
+        (
+            view["ticket"]["status"].clone(),
+            view["ticket"]["priority"].clone()
+        ),
+        (json!("closed"), json!("urgent"))
+    );
+    assert_eq!(view["comments"].as_array().unwrap().len(), 7);
+    assert_eq!(
+        view["staff"],
+        json!([]),
+        "the staff list is for the department"
+    );
+    assert_eq!(
+        call!(srv, GET, "/api/my/tickets", teacher, none())
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

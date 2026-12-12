@@ -16,4 +16,5 @@ pub mod payroll;
 pub mod settings;
 pub mod setup;
 pub mod storage;
+pub mod tickets;
 pub mod users;

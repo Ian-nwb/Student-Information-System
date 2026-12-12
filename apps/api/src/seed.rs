@@ -1175,6 +1175,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
     document_requests(app, &registrar, &cashier).await?;
     employees(app, &owner, &hr_staff, y, starts_on, today).await?;
     learning(app, &admin, &teachers, sy, y, today).await?;
+    tickets(app, today).await?;
 
     // Every family account signs in with the seed password too.
     sqlx::query("UPDATE users SET password_hash = $1 WHERE password_hash IS NULL AND NOT is_demo")
@@ -1736,6 +1737,149 @@ async fn learning(
         today + Days::new(13),
     );
     evaluation::save(app, admin, None, open).await?;
+    Ok(())
+}
+
+/// Tickets at each step, filed by staff.
+async fn tickets(app: &App, today: NaiveDate) -> Result<()> {
+    log::info!("seeding tickets");
+    for (days, department, category, location, priority, description, status, by) in [
+        (
+            24,
+            "maintenance",
+            "Plumbing",
+            "Comfort room, second floor",
+            "high",
+            "The faucet does not close and the floor is wet.",
+            "closed",
+            "Corazon Aquino-Reyes",
+        ),
+        (
+            16,
+            "it",
+            "Printer",
+            "Registrar's office",
+            "normal",
+            "The printer prints blank pages after the toner was changed.",
+            "closed",
+            "Liza Mendoza",
+        ),
+        (
+            9,
+            "maintenance",
+            "Electrical",
+            "Room 103",
+            "normal",
+            "Two lights at the back of the room flicker.",
+            "resolved",
+            "Gloria Manalo",
+        ),
+        (
+            6,
+            "it",
+            "Projector and sound",
+            "Science Laboratory",
+            "high",
+            "The projector turns off after ten minutes.",
+            "in_progress",
+            "Carmela De Guzman",
+        ),
+        (
+            4,
+            "maintenance",
+            "Furniture and carpentry",
+            "Room 201",
+            "low",
+            "Three armchairs have loose armrests.",
+            "assigned",
+            "Jose Morales",
+        ),
+        (
+            2,
+            "maintenance",
+            "Air conditioning",
+            "Computer Laboratory",
+            "urgent",
+            "The air conditioner drips near the computers.",
+            "open",
+            "Isidro Tolentino",
+        ),
+        (
+            1,
+            "it",
+            "Internet",
+            "Library",
+            "normal",
+            "Wi-Fi does not reach the reading area.",
+            "open",
+            "Josefina Samonte",
+        ),
+        (
+            1,
+            "it",
+            "Account and sign-in",
+            "Faculty room",
+            "low",
+            "I need access to the shared drive for exam papers.",
+            "open",
+            "Ana Javier",
+        ),
+    ] {
+        let staff = if department == "it" {
+            "Kevin Lim"
+        } else {
+            "Rodel Santos"
+        };
+        let reached = ["open", "assigned", "in_progress", "resolved", "closed"]
+            .iter()
+            .position(|s| *s == status)
+            .unwrap_or(0);
+        let filed = at_noon(today - Days::new(days));
+        let hours = |h: i64| filed + chrono::Duration::hours(h);
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO tickets (department, category, location, priority, description, status, filed_by, assigned_to, created_at, \
+             resolved_at, closed_at) SELECT $1, $2, $3, $4, $5, $6, f.id, CASE WHEN $9 > 0 THEN s.id END, $10, \
+             CASE WHEN $9 > 2 THEN $11 END, CASE WHEN $9 > 3 THEN $12 END FROM users f, users s \
+             WHERE f.full_name = $7 AND s.full_name = $8 RETURNING id",
+        )
+        .bind(department)
+        .bind(category)
+        .bind(location)
+        .bind(priority)
+        .bind(description)
+        .bind(status)
+        .bind(by)
+        .bind(staff)
+        .bind(reached as i32)
+        .bind(filed)
+        .bind(hours(20))
+        .bind(hours(22))
+        .fetch_one(&app.db)
+        .await?;
+        let events = [
+            (
+                staff,
+                format!("Assigned to {staff}, {priority} priority"),
+                "",
+                1,
+            ),
+            (staff, "Started work".into(), "", 3),
+            (staff, "Resolved".into(), "Fixed and tested.", 20),
+            (by, "Closed".into(), "Working again, thank you.", 22),
+        ];
+        for (author, event, body, after) in events.into_iter().take(reached) {
+            sqlx::query(
+                "INSERT INTO ticket_comments (ticket_id, author_id, event, body, created_at) SELECT $1, id, $3, $4, $5 FROM users WHERE full_name = $2",
+            )
+            .bind(id)
+            .bind(author)
+            .bind(event)
+            .bind(body)
+            .bind(hours(after))
+            .execute(&app.db)
+            .await?;
+        }
+    }
     Ok(())
 }
 

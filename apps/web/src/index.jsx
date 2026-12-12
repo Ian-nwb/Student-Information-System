@@ -65,6 +65,9 @@ const Evaluation = lazy(() => import('./pages/learning/Evaluation'))
 const EvaluationResult = lazy(() => import('./pages/learning/EvaluationResult'))
 const MyResults = lazy(() => import('./pages/learning/MyResults'))
 const RateTeachers = lazy(() => import('./pages/learning/RateTeachers'))
+const MyTickets = lazy(() => import('./pages/tickets/MyTickets'))
+const TicketQueue = lazy(() => import('./pages/tickets/Queue'))
+const Ticket = lazy(() => import('./pages/tickets/Ticket'))
 const MyLeave = lazy(() => import('./pages/hr/MyLeave'))
 const Leave = lazy(() => import('./pages/hr/Leave'))
 const EmployeeLeave = lazy(() => import('./pages/hr/EmployeeLeave'))
@@ -87,10 +90,10 @@ function Layout(props) {
   )
 }
 
-/** Hides a page from users without the permission. The API enforces it too. */
+/** Hides a page from users without the permission, or any of a list. The API enforces it too. */
 const guard = (Page, permission) => () => (
   <Show when={me()} fallback={<Navigate href="/login" />}>
-    <Show when={!permission || can(permission)} fallback={<p class="panel p-4">You do not have access to this page.</p>}>
+    <Show when={!permission || [permission].flat().some(can)} fallback={<p class="panel p-4">You do not have access to this page.</p>}>
       <Page />
     </Show>
   </Show>
@@ -135,6 +138,9 @@ function App() {
         <Route path="/my/time-record" component={guard(MyTimeRecord)} />
         <Route path="/setup/holidays" component={guard(Holidays, 'holidays.manage')} />
         <Route path="/my/leave" component={guard(MyLeave)} />
+        <Route path="/my/tickets" component={guard(MyTickets, 'tickets.file')} />
+        <Route path="/tickets" component={guard(TicketQueue, ['tickets.maintenance', 'tickets.it'])} />
+        <Route path="/tickets/:id" component={guard(Ticket)} />
         <Route path="/announcements" component={guard(Announcements)} />
         <Route path="/classes" component={guard(Classes)} />
         <Route path="/classes/:id" component={guard(ClassPage)} />

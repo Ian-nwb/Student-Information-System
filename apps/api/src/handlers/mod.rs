@@ -25,6 +25,7 @@ mod notifications;
 pub mod payroll;
 mod settings;
 mod setup;
+mod tickets;
 mod users;
 
 fn check(input: &impl Validate) -> Result<()> {
@@ -89,6 +90,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
     lms::configure(cfg);
     library::configure(cfg);
     evaluation::configure(cfg);
+    tickets::configure(cfg);
     // The auth bypass does not exist at all outside development.
     if development {
         cfg.route("/dev/login-as", web::post().to(auth::login_as));
