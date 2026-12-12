@@ -369,7 +369,7 @@ erDiagram
 | `JWT_SECRET` | Signing key for session tokens |
 | `APP_ENV` | `development` or `production`. Development enables the auth bypass; Render uses `production`. |
 | `APP_URL` | Public URL, used in email links |
-| `SMTP_HOST`, `SMTP_PORT` | `smtp.gmail.com`, `587` |
+| `SMTP_HOST`, `SMTP_PORT` | `smtp.gmail.com`, `587` or `465` |
 | `SMTP_USER`, `SMTP_PASS` | Gmail address and app password |
 | `SMTP_FROM` | Sender name and address on outgoing email |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Cloudinary credentials |

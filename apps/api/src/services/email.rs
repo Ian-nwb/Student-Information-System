@@ -8,7 +8,13 @@ use crate::config::Smtp;
 pub type Mailer = AsyncSmtpTransport<Tokio1Executor>;
 
 pub fn mailer(smtp: &Smtp) -> Mailer {
-    Mailer::starttls_relay(&smtp.host)
+    // 465 is encrypted from the first byte; 587 upgrades after connecting.
+    let relay = if smtp.port == 465 {
+        Mailer::relay(&smtp.host)
+    } else {
+        Mailer::starttls_relay(&smtp.host)
+    };
+    relay
         .expect("SMTP_HOST is not a valid host name")
         .port(smtp.port)
         .credentials(Credentials::new(smtp.user.clone(), smtp.pass.clone()))
