@@ -17,11 +17,14 @@ pub struct FeeLine {
 #[derive(sqlx::FromRow, Serialize)]
 pub struct Payment {
     pub id: i64,
-    pub enrollment_id: i64,
+    /// A payment is for school fees (an enrollment) or for one document request.
+    pub enrollment_id: Option<i64>,
+    pub document_request_id: Option<i64>,
+    pub document: Option<String>,
     pub student_name: String,
     pub student_number: Option<String>,
-    pub grade_level: String,
-    pub school_year: String,
+    pub grade_level: Option<String>,
+    pub school_year: Option<String>,
     pub method: String,
     pub amount_centavos: i64,
     pub reference: String,

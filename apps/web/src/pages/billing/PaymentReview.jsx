@@ -1,7 +1,7 @@
 import { ExternalLink } from 'lucide-solid'
 import { createAction, Field, Message, peso, when } from '../../components/ui'
 import { api } from '../../lib/api'
-import { METHODS } from '../../lib/billing'
+import { METHODS, paidFor } from '../../lib/billing'
 
 /** The Cashier checks an uploaded receipt against the school's account, then posts or rejects it. */
 export default function PaymentReview(props) {
@@ -19,6 +19,7 @@ export default function PaymentReview(props) {
       <dl class="divide-y divide-line rounded-md border border-line text-sm">
         {[
           ['Student', `${p.student_name}${p.student_number ? ` (${p.student_number})` : ''}`],
+          ['For', paidFor(p)],
           ['Method', METHODS[p.method]],
           ['Amount', <span class="font-semibold tabular-nums">{peso(p.amount_centavos)}</span>],
           ['Reference', <span class="font-mono">{p.reference}</span>],

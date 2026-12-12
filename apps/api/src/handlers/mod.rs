@@ -14,6 +14,7 @@ use crate::{
 mod academics;
 mod auth;
 mod billing;
+mod documents;
 mod enrollment;
 mod notifications;
 mod settings;
@@ -74,6 +75,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
     setup::configure(cfg);
     enrollment::configure(cfg);
     billing::configure(cfg);
+    documents::configure(cfg);
     academics::configure(cfg);
     // The auth bypass does not exist at all outside development.
     if development {

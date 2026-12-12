@@ -10,7 +10,7 @@ use crate::{
     error::{AppError, Result},
     models::User,
     repositories::users,
-    services::{academics, auth, billing, enrollment, setup},
+    services::{academics, auth, billing, documents, enrollment, setup},
 };
 
 const PROOF: &[u8] = include_bytes!("../seed/proof-of-payment.png");
@@ -1168,6 +1168,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
     }
 
     grades_and_attendance(app, sy, y, today, registrar.id).await?;
+    document_requests(app, &registrar, &cashier).await?;
 
     // Every family account signs in with the seed password too.
     sqlx::query("UPDATE users SET password_hash = $1 WHERE password_hash IS NULL AND NOT is_demo")
@@ -1237,6 +1238,91 @@ async fn add_fees(app: &App, admin: &User, sy: i64) -> Result<()> {
             )
             .await?;
         }
+    }
+    Ok(())
+}
+
+/// Document fees, and one request at each of the main steps.
+async fn document_requests(app: &App, registrar: &User, cashier: &User) -> Result<()> {
+    log::info!("seeding document requests");
+    // In the order the migration lists them.
+    let fees = [
+        (15_000, 10),
+        (10_000, 5),
+        (5_000, 3),
+        (5_000, 3),
+        (5_000, 5),
+        (10_000, 5),
+    ];
+    let mut types = Vec::new();
+    for (t, (fee, processing_days)) in crate::repositories::documents::types(&app.db)
+        .await?
+        .iter()
+        .zip(fees)
+    {
+        let details = dto::documents::DocumentType {
+            fee_centavos: Some(fee),
+            processing_days,
+        };
+        documents::set_type(app, registrar, t.id, details).await?;
+        types.push(t.id);
+    }
+
+    let parent = users::by_email(&app.db, "maricel.delacruz@example.com")
+        .await?
+        .expect("parent account");
+    let children: Vec<i64> = sqlx::query_scalar(
+        "SELECT student_id FROM student_guardians WHERE user_id = $1 ORDER BY student_id",
+    )
+    .bind(parent.id)
+    .fetch_all(&app.db)
+    .await?;
+    let ask = |child: usize, kind: usize, purpose: &str| {
+        let request = dto::documents::NewRequest {
+            document_type_id: types[kind],
+            purpose: purpose.into(),
+        };
+        documents::request(app, &parent, children[child], request)
+    };
+    let released = ask(0, 2, "Barangay scholarship application").await?;
+    documents::approve(app, registrar, released, None).await?;
+    documents::record_cash(app, cashier, released, "").await?;
+    documents::advance(app, registrar, released, "ready").await?;
+    documents::advance(app, registrar, released, "released").await?;
+    let to_verify = ask(1, 3, "Math contest requirement").await?;
+    documents::approve(app, registrar, to_verify, None).await?;
+    let proof = billing::Upload {
+        method: "qr".into(),
+        amount_centavos: fees[3].0,
+        reference: "GC-DOC-4471".into(),
+        file: PROOF.to_vec(),
+    };
+    documents::submit_payment(app, &parent, to_verify, proof).await?;
+    ask(2, 1, "Copy for the family's records").await?;
+
+    // Two requests from the public form, for records the Registrar can match.
+    let graduates: Vec<(String, String, NaiveDate)> = sqlx::query_as(
+        "SELECT s.first_name || ' ' || s.last_name, s.student_number, s.birthdate FROM students s \
+         JOIN enrollments e ON e.student_id = s.id WHERE e.grade_level_id = 12 AND e.status = 'enrolled' \
+         ORDER BY s.id LIMIT 2",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for (n, (full_name, student_number, birthdate)) in graduates.into_iter().enumerate() {
+        documents::request_as_graduate(
+            app,
+            dto::documents::GraduateRequest {
+                document_type_id: types[if n == 0 { 0 } else { 5 }],
+                purpose: "College admission".into(),
+                email: email_of(&full_name),
+                full_name,
+                student_number,
+                birthdate,
+                phone: "0917 555 0142".into(),
+                consent: true,
+            },
+        )
+        .await?;
     }
     Ok(())
 }

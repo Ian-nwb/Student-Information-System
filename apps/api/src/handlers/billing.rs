@@ -158,9 +158,15 @@ pub async fn submit(
         20,
         Duration::from_secs(3600),
     )?;
+    let upload = read_proof(form).await?;
+    let payment = service::submit(&app, &auth.user, *id, upload).await?;
+    Ok(HttpResponse::Created().json(json!({ "id": payment })))
+}
+
+pub async fn read_proof(form: Multipart) -> Result<service::Upload> {
     let (fields, file) = storage::read_form(form).await?;
     let field = |name: &str| fields.get(name).cloned().unwrap_or_default();
-    let upload = service::Upload {
+    Ok(service::Upload {
         method: field("method"),
         amount_centavos: field("amount_centavos")
             .parse()
@@ -169,9 +175,7 @@ pub async fn submit(
         file: file
             .filter(|f| !f.is_empty())
             .ok_or_else(|| AppError::BadRequest("Attach the receipt".into()))?,
-    };
-    let payment = service::submit(&app, &auth.user, *id, upload).await?;
-    Ok(HttpResponse::Created().json(json!({ "id": payment })))
+    })
 }
 
 async fn enrollment_family(app: &App, auth: &Auth, enrollment_id: i64) -> Result<bool> {

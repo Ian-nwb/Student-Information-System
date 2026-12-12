@@ -41,12 +41,16 @@ const Statement = lazy(() => import('./pages/billing/Statement'))
 const DueDates = lazy(() => import('./pages/billing/DueDates'))
 const PaymentDetails = lazy(() => import('./pages/billing/PaymentDetails'))
 const Receipt = lazy(() => import('./pages/billing/Receipt'))
+const MyDocuments = lazy(() => import('./pages/documents/MyDocuments'))
+const DocumentRequests = lazy(() => import('./pages/documents/DocumentRequests'))
+const DocumentRequest = lazy(() => import('./pages/documents/DocumentRequest'))
+const RequestDocument = lazy(() => import('./pages/documents/RequestDocument'))
 const Apply = lazy(() => import('./pages/Apply'))
 const ApplyDocuments = lazy(() => import('./pages/ApplyDocuments'))
 
 function Layout(props) {
   const location = useLocation()
-  const open = () => ['/login', '/set-password', '/apply', '/apply/documents'].includes(location.pathname)
+  const open = () => ['/login', '/set-password', '/apply', '/apply/documents', '/request-document'].includes(location.pathname)
   const locked = () => school().maintenance_on && !hasRole('superadmin') && location.pathname !== '/login'
   return (
     <Show when={!locked()} fallback={<Maintenance />}>
@@ -100,6 +104,10 @@ function App() {
         <Route path="/set-password" component={SetPassword} />
         <Route path="/apply" component={Apply} />
         <Route path="/apply/documents" component={ApplyDocuments} />
+        <Route path="/request-document" component={RequestDocument} />
+        <Route path="/my/documents" component={guard(MyDocuments)} />
+        <Route path="/document-requests" component={guard(DocumentRequests, 'documents.view')} />
+        <Route path="/document-requests/:id" component={guard(DocumentRequest)} />
         <Route path="/enrollment" component={guard(Enrollments, 'enrollment.view')} />
         <Route path="/enrollment/:id" component={guard(EnrollmentDetail, 'enrollment.view')} />
         <Route path="/notifications" component={guard(Notifications)} />

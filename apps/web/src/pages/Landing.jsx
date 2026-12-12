@@ -22,6 +22,11 @@ export default function Landing() {
           <A href="/apply" class="btn w-full">Apply for enrollment</A>
         </div>
       </Show>
+      <div class="panel p-4">
+        <h2 class="mb-1 font-semibold">Graduates</h2>
+        <p class="mb-4 text-sm text-muted">Request Form 137, certificates and other school records. No account needed.</p>
+        <A href="/request-document" class="btn w-full">Request a document</A>
+      </div>
       <ul class="space-y-2 text-sm text-muted">
         <Show when={school().address}>
           <li class="flex gap-2"><MapPin size={16} class="mt-0.5 shrink-0" /> {school().address}</li>

@@ -10,7 +10,7 @@ use crate::{
         billing::{Installment, Payment, PaymentDetails, Statement},
     },
     repositories::{audit, billing as repo, notifications},
-    services::{email, storage},
+    services::{documents, email, storage},
 };
 
 fn bad(message: impl Into<String>) -> AppError {
@@ -129,11 +129,16 @@ pub async fn statement(app: &App, enrollment_id: i64) -> Result<Statement> {
 }
 
 pub async fn payment(app: &App, auth: &Auth, id: i64) -> Result<Payment> {
-    let p = repo::payment(&app.db, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    check_access(app, auth, p.enrollment_id).await?;
-    Ok(p)
+    check_payment_access(app, auth, id).await?;
+    repo::payment(&app.db, id).await?.ok_or(AppError::NotFound)
+}
+
+async fn check_payment_access(app: &App, auth: &Auth, id: i64) -> Result<()> {
+    if auth.can("billing.view") || repo::is_payment_family(&app.db, auth.user.id, id).await? {
+        Ok(())
+    } else {
+        Err(AppError::NotFound)
+    }
 }
 
 // Due dates
@@ -232,15 +237,21 @@ pub struct Upload {
     pub file: Vec<u8>,
 }
 
-/// A family sends proof of a QR or bank payment for the Cashier to verify.
-pub async fn submit(app: &App, user: &User, enrollment_id: i64, u: Upload) -> Result<i64> {
-    if !["qr", "bank"].contains(&u.method.as_str()) {
+/// Checks the method and returns the trimmed reference number.
+pub fn proof_reference<'a>(method: &str, reference: &'a str) -> Result<&'a str> {
+    if !["qr", "bank"].contains(&method) {
         return Err(bad("Choose QR or bank transfer"));
     }
-    let reference = u.reference.trim();
+    let reference = reference.trim();
     if !(4..=60).contains(&reference.len()) {
         return Err(bad("Enter the reference number from your receipt"));
     }
+    Ok(reference)
+}
+
+/// A family sends proof of a QR or bank payment for the Cashier to verify.
+pub async fn submit(app: &App, user: &User, enrollment_id: i64, u: Upload) -> Result<i64> {
+    let reference = proof_reference(&u.method, &u.reference)?;
     // Check the amount before uploading so a mistake does not store a file.
     let mut tx = app.db.begin().await?;
     let account = repo::lock_account(&mut tx, enrollment_id)
@@ -261,7 +272,7 @@ pub async fn submit(app: &App, user: &User, enrollment_id: i64, u: Upload) -> Re
     let id = repo::insert_payment(
         &mut tx,
         &repo::NewPayment {
-            enrollment_id,
+            paid_for: repo::PaidFor::Enrollment(enrollment_id),
             method: &u.method,
             amount_centavos: u.amount_centavos,
             reference,
@@ -281,7 +292,11 @@ pub async fn post(app: &App, actor: &User, id: i64) -> Result<i64> {
     let pending = repo::lock_pending(&mut tx, id)
         .await?
         .ok_or_else(|| bad("This payment was already verified or rejected"))?;
-    let account = repo::lock_account(&mut tx, pending.enrollment_id)
+    if let Some(request) = pending.document_request_id {
+        return documents::post_payment(app, actor, tx, id, request).await;
+    }
+    let enrollment_id = pending.enrollment_id.ok_or(AppError::NotFound)?;
+    let account = repo::lock_account(&mut tx, enrollment_id)
         .await?
         .ok_or(AppError::NotFound)?;
     check_open(&account)?;
@@ -295,7 +310,7 @@ pub async fn post(app: &App, actor: &User, id: i64) -> Result<i64> {
     repo::post(&mut tx, id, actor.id, number).await?;
     let enrolled = settle(
         &mut tx,
-        pending.enrollment_id,
+        enrollment_id,
         &without_self,
         pending.amount_centavos,
     )
@@ -304,7 +319,7 @@ pub async fn post(app: &App, actor: &User, id: i64) -> Result<i64> {
     after_posting(
         app,
         actor,
-        pending.enrollment_id,
+        enrollment_id,
         pending.amount_centavos,
         number,
         enrolled,
@@ -334,7 +349,7 @@ pub async fn record_onsite(
     let id = repo::insert_payment(
         &mut tx,
         &repo::NewPayment {
-            enrollment_id,
+            paid_for: repo::PaidFor::Enrollment(enrollment_id),
             method: "onsite",
             amount_centavos: o.amount_centavos,
             reference: o.reference.trim(),
@@ -442,8 +457,12 @@ pub async fn reject(app: &App, actor: &User, id: i64, reason: &str) -> Result<()
         p.student_name,
         p.reference
     );
-    notify(app, p.enrollment_id, "Payment not accepted", &text).await?;
-    let s = repo::statement(&app.db, p.enrollment_id)
+    if let Some(request) = p.document_request_id {
+        return documents::notify(app, request, "Payment not accepted", &text).await;
+    }
+    let enrollment_id = p.enrollment_id.ok_or(AppError::NotFound)?;
+    notify(app, enrollment_id, "Payment not accepted", &text).await?;
+    let s = repo::statement(&app.db, enrollment_id)
         .await?
         .ok_or(AppError::NotFound)?;
     email::send(
@@ -464,10 +483,7 @@ async fn notify(app: &App, enrollment_id: i64, title: &str, body: &str) -> Resul
 }
 
 pub async fn file(app: &App, auth: &Auth, payment_id: i64) -> Result<storage::File> {
-    let enrollment = repo::enrollment_of_payment(&app.db, payment_id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    check_access(app, auth, enrollment).await?;
+    check_payment_access(app, auth, payment_id).await?;
     let file_id = repo::payment_file_id(&app.db, payment_id)
         .await?
         .ok_or(AppError::NotFound)?;

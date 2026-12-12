@@ -170,12 +170,14 @@ pub async fn statements(
 
 // Payments
 
-const PAYMENT: &str = "SELECT p.id, p.enrollment_id, s.first_name || ' ' || s.last_name AS student_name, s.student_number, \
+const PAYMENT: &str = "SELECT p.id, p.enrollment_id, p.document_request_id, t.name AS document, s.first_name || ' ' || s.last_name AS student_name, s.student_number, \
      g.name AS grade_level, y.name AS school_year, p.method, p.amount_centavos, p.reference, \
      p.receipt_file_id IS NOT NULL AS has_file, p.status, p.rejection_reason, sb.full_name AS submitted_by, \
      p.submitted_at, db.full_name AS decided_by, p.decided_at, p.receipt_number \
-     FROM payments p JOIN enrollments e ON e.id = p.enrollment_id JOIN students s ON s.id = e.student_id \
-     JOIN grade_levels g ON g.id = e.grade_level_id JOIN school_years y ON y.id = e.school_year_id \
+     FROM payments p LEFT JOIN enrollments e ON e.id = p.enrollment_id \
+     LEFT JOIN grade_levels g ON g.id = e.grade_level_id LEFT JOIN school_years y ON y.id = e.school_year_id \
+     LEFT JOIN document_requests r ON r.id = p.document_request_id LEFT JOIN document_types t ON t.id = r.document_type_id \
+     JOIN students s ON s.id = coalesce(e.student_id, r.student_id) \
      LEFT JOIN users sb ON sb.id = p.submitted_by LEFT JOIN users db ON db.id = p.decided_by";
 
 pub async fn payment(db: &PgPool, id: i64) -> sqlx::Result<Option<Payment>> {
@@ -190,6 +192,15 @@ pub async fn statement_payments(db: &PgPool, enrollment_id: i64) -> sqlx::Result
         "{PAYMENT} WHERE p.enrollment_id = $1 ORDER BY p.submitted_at DESC, p.id DESC"
     )))
     .bind(enrollment_id)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn request_payments(db: &PgPool, request_id: i64) -> sqlx::Result<Vec<Payment>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{PAYMENT} WHERE p.document_request_id = $1 ORDER BY p.id DESC"
+    )))
+    .bind(request_id)
     .fetch_all(db)
     .await
 }
@@ -232,11 +243,19 @@ pub async fn payment_file_id(db: &PgPool, id: i64) -> sqlx::Result<Option<i64>> 
     )
 }
 
-pub async fn enrollment_of_payment(db: &PgPool, id: i64) -> sqlx::Result<Option<i64>> {
-    sqlx::query_scalar("SELECT enrollment_id FROM payments WHERE id = $1")
-        .bind(id)
-        .fetch_optional(db)
-        .await
+/// Whether the payment is for this user or their child. One for a graduate's
+/// request is not: it was made outside the portal.
+pub async fn is_payment_family(db: &PgPool, user_id: i64, id: i64) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM payments p LEFT JOIN enrollments e ON e.id = p.enrollment_id \
+         LEFT JOIN document_requests r ON r.id = p.document_request_id AND r.requested_by IS NOT NULL \
+         JOIN students s ON s.id = coalesce(e.student_id, r.student_id) WHERE p.id = $2 AND (s.user_id = $1 \
+         OR EXISTS (SELECT 1 FROM student_guardians g WHERE g.student_id = s.id AND g.user_id = $1)))",
+    )
+    .bind(user_id)
+    .bind(id)
+    .fetch_one(db)
+    .await
 }
 
 #[derive(sqlx::FromRow)]
@@ -275,8 +294,14 @@ pub async fn lock_account(
     .await
 }
 
+#[derive(Clone, Copy)]
+pub enum PaidFor {
+    Enrollment(i64),
+    DocumentRequest(i64),
+}
+
 pub struct NewPayment<'a> {
-    pub enrollment_id: i64,
+    pub paid_for: PaidFor,
     pub method: &'a str,
     pub amount_centavos: i64,
     pub reference: &'a str,
@@ -285,11 +310,16 @@ pub struct NewPayment<'a> {
 }
 
 pub async fn insert_payment(tx: &mut PgConnection, p: &NewPayment<'_>) -> sqlx::Result<i64> {
+    let (enrollment_id, document_request_id) = match p.paid_for {
+        PaidFor::Enrollment(id) => (Some(id), None),
+        PaidFor::DocumentRequest(id) => (None, Some(id)),
+    };
     sqlx::query_scalar(
-        "INSERT INTO payments (enrollment_id, method, amount_centavos, reference, receipt_file_id, submitted_by) \
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        "INSERT INTO payments (enrollment_id, document_request_id, method, amount_centavos, reference, receipt_file_id, \
+         submitted_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
     )
-    .bind(p.enrollment_id)
+    .bind(enrollment_id)
+    .bind(document_request_id)
     .bind(p.method)
     .bind(p.amount_centavos)
     .bind(p.reference)
@@ -301,12 +331,13 @@ pub async fn insert_payment(tx: &mut PgConnection, p: &NewPayment<'_>) -> sqlx::
 
 #[derive(sqlx::FromRow)]
 pub struct Pending {
-    pub enrollment_id: i64,
+    pub enrollment_id: Option<i64>,
+    pub document_request_id: Option<i64>,
     pub amount_centavos: i64,
 }
 
 pub async fn lock_pending(tx: &mut PgConnection, id: i64) -> sqlx::Result<Option<Pending>> {
-    sqlx::query_as("SELECT enrollment_id, amount_centavos FROM payments WHERE id = $1 AND status = 'pending' FOR UPDATE")
+    sqlx::query_as("SELECT enrollment_id, document_request_id, amount_centavos FROM payments WHERE id = $1 AND status = 'pending' FOR UPDATE")
         .bind(id)
         .fetch_optional(tx)
         .await

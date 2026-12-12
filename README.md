@@ -2,7 +2,7 @@
 
 An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
-> Status: Phases 1 to 5 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Employee attendance comes with HR and payroll in Phase 7. Parents with several children switch between them from the top bar. The user guide for every role is in `docs/User-Guide.pdf`. Everything else below is still the plan.
+> Status: Phases 1 to 6 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Employee attendance comes with HR and payroll in Phase 7. Parents with several children switch between them from the top bar. The user guide for every role is in `docs/User-Guide.pdf`. Everything else below is still the plan.
 
 ## Running locally
 
@@ -152,12 +152,14 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 
 ### 5. Document requests
 - Documents: Form 137 (SF10), certified true copy of SF9, certificate of enrollment, certificate of good moral character, certificate of grades, certificate of graduation.
-- Registrar sets the fee and processing days per document type.
+- Registrar sets the fee and processing days per document type. A document is offered once its fee is set; 0 means free, and blank stops offering it. A request keeps the fee it was sent with.
 - **Current students and parents** request from the portal. Flow: `Requested` → `For Payment` → `Processing` → `Ready for Release` → `Released`. Payment uses the same three methods as billing and is verified by the Cashier.
 - **Graduates** have no account. They use the public request form on the landing page: old student number, full name, birthdate, email, contact number, document, and purpose.
   - The Registrar matches the request to the student record. Requests that do not match are rejected with an email.
   - The system emails the reference number, fee, and release date. The graduate pays at the Cashier when claiming the document.
-  - Flow: `Requested` → `Verified` → `Processing` → `Ready for Release` → `Released`.
+  - Flow: `Requested` → `Verified` → `Processing` → `Ready for Release` → `Released`. An unpaid document cannot be released.
+- The Registrar can reject a request with a reason until a payment is sent.
+- Shortcut: the expected date skips weekends but not holidays. Add a holiday calendar if schools need exact dates.
 - Documents are released onsite; the requester is emailed when ready.
 
 ### 6. HR and payroll

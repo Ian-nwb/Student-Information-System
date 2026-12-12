@@ -3,112 +3,34 @@ import { ChevronLeft, Printer } from 'lucide-solid'
 import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { Badge, createAction, DataTable, Drawer, Field, formatDate, Message, PageHeader, peso, toCentavos, when } from '../../components/ui'
 import { api } from '../../lib/api'
-import { dueNow, METHODS, PAYMENT_STATUSES, paymentTone, soa } from '../../lib/billing'
+import { amountError, dueNow, METHODS, PAYMENT_STATUSES, paymentTone, soa } from '../../lib/billing'
 import { STATUSES, statusTone } from '../../lib/enrollment'
-import { can, school } from '../../lib/session'
+import { can } from '../../lib/session'
+import PayForm from './PayForm'
 import PaymentReview from './PaymentReview'
 
-const MAX_BYTES = 10 * 1024 * 1024
-
-function amountError(text) {
-  const c = toCentavos(text)
-  return Number.isNaN(c) || c <= 0 ? 'Enter the amount as a number, for example 5000 or 2500.50' : ''
-}
-
-/** Family: how to pay, and the form to send proof of a QR or bank payment. */
-function PayForm(props) {
+function StatementPayForm(props) {
   const s = props.statement
-  const [details] = createResource(() => api('/billing/payment-details'))
-  const [method, setMethod] = createSignal('qr')
-  const { busy, error, run } = createAction()
-  const [sent, setSent] = createSignal(false)
-  const owed = () => dueNow(s.installments)
-
-  function submit(e) {
-    e.preventDefault()
-    const form = new FormData(e.currentTarget)
-    const problem = amountError(form.get('amount'))
-    const file = form.get('file')
-    if (problem) return run(() => Promise.reject(new Error(problem)))
-    if (file.size > MAX_BYTES) return run(() => Promise.reject(new Error('Files must be 10 MB or smaller')))
-    form.set('amount_centavos', toCentavos(form.get('amount')))
-    form.delete('amount')
-    form.set('method', method())
-    run(() => api(`/statements/${s.enrollment_id}/payments`, { method: 'POST', form })).then((ok) => ok && (setSent(true), props.onDone()))
-  }
-
+  const owed = dueNow(s.installments)
   return (
-    <Show when={!sent()} fallback={<Message tone="ok">Sent. The Cashier will verify it, usually within one school day, and you will be notified.</Message>}>
-      <div class="space-y-4">
-        <Show when={owed()}>
-          <p class="text-sm">
-            Due now: <span class="font-semibold tabular-nums">{peso(owed().owed)}</span> for {owed().label.toLowerCase()}
-            {owed().due_on ? `, due ${formatDate(owed().due_on)}` : ''}. You can pay more or less than this.
-          </p>
+    <PayForm
+      url={`/statements/${s.enrollment_id}/payments`}
+      due={owed?.owed}
+      intro={
+        <Show when={owed}>
+          Due now: <span class="font-semibold tabular-nums">{peso(owed.owed)}</span> for {owed.label.toLowerCase()}
+          {owed.due_on ? `, due ${formatDate(owed.due_on)}` : ''}. You can pay more or less than this.
         </Show>
-        <fieldset>
-          <legend class="mb-1 text-sm font-medium">How are you paying?</legend>
-          <div class="grid gap-2">
-            <For each={Object.entries(METHODS)}>
-              {([value, label]) => (
-                <label class="flex min-h-11 items-center gap-3 rounded-md border border-line px-3 text-sm">
-                  <input type="radio" name="pick" value={value} checked={method() === value} onChange={() => setMethod(value)} class="accent-[var(--color-accent)]" />
-                  {label}
-                </label>
-              )}
-            </For>
-          </div>
-        </fieldset>
-
-        <Show when={details.latest}>
-          <Switch>
-            <Match when={method() === 'qr'}>
-              <Show when={details.latest.has_qr} fallback={<p class="text-sm text-muted">The school has not set up QR payments yet. Use bank transfer or pay at the Cashier.</p>}>
-                <img src="/api/billing/qr" alt="School payment QR code" class="mx-auto w-56 rounded-md border border-line" />
-                <p class="text-center text-sm text-muted">Scan with GCash, Maya or your bank app.</p>
-              </Show>
-            </Match>
-            <Match when={method() === 'bank'}>
-              <Show when={details.latest.bank_account_number} fallback={<p class="text-sm text-muted">The school has not set up bank transfers yet. Use QR or pay at the Cashier.</p>}>
-                <dl class="divide-y divide-line rounded-md border border-line text-sm">
-                  <For each={[['Bank', details.latest.bank_name], ['Account name', details.latest.bank_account_name], ['Account number', details.latest.bank_account_number]]}>
-                    {([label, value]) => (
-                      <div class="grid grid-cols-[8rem_1fr] gap-3 px-3 py-2"><dt class="text-muted">{label}</dt><dd class="font-mono">{value}</dd></div>
-                    )}
-                  </For>
-                </dl>
-              </Show>
-            </Match>
-            <Match when={method() === 'onsite'}>
-              <div class="rounded-md border border-line p-3 text-sm">
-                <p class="mb-2 font-medium">Payment slip</p>
-                <p>Show this screen at the Cashier's window of {school().school_name}.</p>
-                <p class="mt-2 font-mono">{soa(s.enrollment_id)}</p>
-                <p>{s.student_name}, {s.grade_level}</p>
-                <Show when={owed()}><p>Amount due now: <span class="font-semibold tabular-nums">{peso(owed().owed)}</span></p></Show>
-              </div>
-            </Match>
-          </Switch>
-        </Show>
-
-        <Show when={method() !== 'onsite'}>
-          <form class="space-y-4 border-t border-line pt-4" onSubmit={submit}>
-            <p class="text-sm font-medium">After paying, send the receipt</p>
-            <Message tone="danger">{error()}</Message>
-            <Field label="Amount paid (PHP)">
-              <input class="input tabular-nums" name="amount" inputmode="decimal" required value={owed() ? (owed().owed / 100).toFixed(2) : ''} />
-            </Field>
-            <Field label="Reference number" hint="From the app or deposit slip.">
-              <input class="input font-mono" name="reference" required minlength="4" maxlength="60" autocapitalize="characters" />
-            </Field>
-            <Field label="Receipt" hint="Screenshot or photo, PDF, JPG or PNG, up to 10 MB.">
-              <input class="input" name="file" type="file" accept="application/pdf,image/jpeg,image/png" required />
-            </Field>
-            <button class="btn btn-primary w-full" disabled={busy()}>{busy() ? 'Sending' : 'Send for verification'}</button>
-          </form>
-        </Show>
-      </div>
-    </Show>
+      }
+      slip={
+        <>
+          <p class="mt-2 font-mono">{soa(s.enrollment_id)}</p>
+          <p>{s.student_name}, {s.grade_level}</p>
+          <Show when={owed}><p>Amount due now: <span class="font-semibold tabular-nums">{peso(owed.owed)}</span></p></Show>
+        </>
+      }
+      onDone={props.onDone}
+    />
   )
 }
 
@@ -402,7 +324,7 @@ export default function Statement() {
             title={{ pay: 'Pay', onsite: 'Record cash payment', discount: 'Add scholarship or discount', refund: 'Record refund' }[drawer()] ?? 'Review payment'}
           >
             <Switch>
-              <Match when={drawer() === 'pay'}><PayForm statement={s.latest} onDone={refetch} /></Match>
+              <Match when={drawer() === 'pay'}><StatementPayForm statement={s.latest} onDone={refetch} /></Match>
               <Match when={drawer() === 'onsite'}><OnsiteForm id={s.latest.enrollment_id} onDone={refetch} /></Match>
               <Match when={drawer() === 'discount'}><DiscountForm id={s.latest.enrollment_id} fees={s.latest.fees} onDone={() => { refetch(); setDrawer(null) }} /></Match>
               <Match when={drawer() === 'refund'}><RefundForm id={s.latest.enrollment_id} credit={credit()} onDone={() => { refetch(); setDrawer(null) }} /></Match>

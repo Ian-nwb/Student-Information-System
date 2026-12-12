@@ -2,7 +2,7 @@ import { A } from '@solidjs/router'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { Async, Badge, DataTable, Drawer, PageHeader, Pager, peso, when } from '../../components/ui'
 import { api } from '../../lib/api'
-import { METHODS, PAYMENT_STATUSES, paymentTone } from '../../lib/billing'
+import { accountPath, METHODS, paidFor, PAYMENT_STATUSES, paymentTone } from '../../lib/billing'
 import { can } from '../../lib/session'
 import PaymentReview from './PaymentReview'
 
@@ -46,7 +46,7 @@ export default function Payments() {
               selectLabel="Review"
               columns={[
                 { label: 'Sent', cell: (p) => <span class="tabular-nums">{when(p.submitted_at)}</span> },
-                { label: 'Student', cell: (p) => <A href={`/statements/${p.enrollment_id}`} class="underline-offset-2 hover:underline">{p.student_name}</A> },
+                { label: 'Student', cell: (p) => <><A href={accountPath(p)} class="underline-offset-2 hover:underline">{p.student_name}</A><span class="block text-xs text-muted">{paidFor(p)}</span></> },
                 { label: 'Method', cell: (p) => METHODS[p.method] },
                 { label: 'Reference', cell: (p) => <span class="font-mono">{p.reference}</span> },
                 { label: 'Amount', cell: (p) => <span class="tabular-nums">{peso(p.amount_centavos)}</span> },
@@ -63,7 +63,7 @@ export default function Payments() {
                     <span class="tabular-nums">{peso(p.amount_centavos)}</span>
                   </span>
                   <span class="flex items-center justify-between gap-3 text-sm text-muted">
-                    <span>{METHODS[p.method]}, {p.reference || 'no reference'}</span>
+                    <span>{paidFor(p)}, {METHODS[p.method]}, {p.reference || 'no reference'}</span>
                     <Badge tone={paymentTone(p.status)}>{PAYMENT_STATUSES[p.status]}</Badge>
                   </span>
                 </span>

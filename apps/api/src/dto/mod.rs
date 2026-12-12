@@ -79,5 +79,6 @@ pub struct LoginAs {
 
 pub mod academics;
 pub mod billing;
+pub mod documents;
 pub mod enrollment;
 pub mod setup;

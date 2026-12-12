@@ -4,7 +4,8 @@ import { createResource, For, Show } from 'solid-js'
 import School from '../../components/School'
 import { peso, when } from '../../components/ui'
 import { api } from '../../lib/api'
-import { METHODS, orNumber, soa } from '../../lib/billing'
+import { accountPath, METHODS, orNumber, paidFor, soa } from '../../lib/billing'
+import { docRef } from '../../lib/documents'
 import { school } from '../../lib/session'
 
 /** A printable official receipt. "Save as PDF" in the print dialog makes the PDF copy. */
@@ -16,8 +17,8 @@ export default function Receipt() {
     <Show when={!p.error} fallback={<p class="panel p-4 text-danger" role="alert">{p.error.message}</p>}>
       <Show when={p.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
         <div class="mb-3 flex items-center justify-between gap-3 print:hidden">
-          <A href={`/statements/${p.latest.enrollment_id}`} class="inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0">
-            <ChevronLeft size={16} /> Statement of account
+          <A href={accountPath(p.latest)} class="inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0">
+            <ChevronLeft size={16} /> {p.latest.document ? 'Document request' : 'Statement of account'}
           </A>
           <button class="btn" onClick={() => window.print()} disabled={!p.latest.receipt_number}><Printer size={16} /> Print or save as PDF</button>
         </div>
@@ -41,8 +42,8 @@ export default function Receipt() {
               <For
                 each={[
                   ['Received for', `${p.latest.student_name}${p.latest.student_number ? `, ${p.latest.student_number}` : ''}`],
-                  ['Account', `${soa(p.latest.enrollment_id)}, ${p.latest.grade_level}, ${p.latest.school_year}`],
-                  ['Payment for', 'School fees'],
+                  ['Account', p.latest.document ? docRef(p.latest.document_request_id) : `${soa(p.latest.enrollment_id)}, ${p.latest.grade_level}, ${p.latest.school_year}`],
+                  ['Payment for', paidFor(p.latest)],
                   ['Method', METHODS[p.latest.method]],
                   ['Reference', p.latest.reference || 'None'],
                 ]}

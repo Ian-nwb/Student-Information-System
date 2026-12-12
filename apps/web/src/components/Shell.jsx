@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { Banknote, FileText, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut } from '../lib/session'
 import ChildSwitcher from './ChildSwitcher'
@@ -10,10 +10,12 @@ import { Drawer } from './ui'
 const NAV = [
   { group: 'General', href: '/', label: 'Home', icon: House },
   { group: 'General', href: '/notifications', label: 'Notifications', icon: Bell },
+  { group: 'General', href: '/my/documents', label: 'Documents', icon: FileText, role: ['student', 'parent'] },
   { group: 'General', href: '/my/schedule', label: 'My schedule', icon: CalendarClock, role: 'faculty' },
   { group: 'General', href: '/my/classes', label: 'My classes', icon: NotebookPen, role: 'faculty' },
   { group: 'Registrar', href: '/enrollment', label: 'Enrollment', icon: ClipboardList, permission: 'enrollment.view', end: false },
   { group: 'Registrar', href: '/grades', label: 'Grades', icon: GraduationCap, permission: 'grades.view' },
+  { group: 'Registrar', href: '/document-requests', label: 'Document requests', icon: FileText, permission: 'documents.view', end: false },
   { group: 'Registrar', href: '/billing/due-dates', label: 'Payment due dates', icon: CalendarDays, permission: 'billing.schedule' },
   { group: 'Cashier', href: '/billing/payments', label: 'Payments', icon: Wallet, permission: 'billing.view' },
   { group: 'Cashier', href: '/billing/statements', label: 'Statements of account', icon: ReceiptText, permission: 'billing.view' },
@@ -30,7 +32,7 @@ const NAV = [
 ]
 
 function Nav(props) {
-  const items = () => NAV.filter((i) => (!i.permission || can(i.permission)) && (!i.role || hasRole(i.role)))
+  const items = () => NAV.filter((i) => (!i.permission || can(i.permission)) && (!i.role || [i.role].flat().some(hasRole)))
   const groups = () => [...new Set(items().map((i) => i.group))]
   return (
     <nav aria-label="Main">

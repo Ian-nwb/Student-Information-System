@@ -2242,3 +2242,296 @@ async fn academics_flow(db: PgPool) {
             && month["late"].as_i64().unwrap() >= 1
     );
 }
+
+#[sqlx::test]
+async fn document_request_flow(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let registrar = sign_in!(srv, "liza.mendoza@example.com", PASSWORD);
+    let cashier = sign_in!(srv, "jocelyn.ramos@example.com", PASSWORD);
+    let teacher = sign_in!(srv, "jose.morales@example.com", PASSWORD);
+    let parent = sign_in!(srv, "maricel.delacruz@example.com", PASSWORD);
+    let other: String = sqlx::query_scalar(
+        "SELECT u.email FROM users u JOIN student_guardians g ON g.user_id = u.id \
+         WHERE u.email <> 'maricel.delacruz@example.com' ORDER BY u.id LIMIT 1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let other = sign_in!(srv, other, PASSWORD);
+    macro_rules! post {
+        ($cookie:expr, $path:expr, $body:expr) => {{
+            let (status, body, _) = call!(srv, POST, &$path, $cookie, Some($body));
+            (status, body)
+        }};
+    }
+    macro_rules! request {
+        ($id:expr) => {
+            call!(
+                srv,
+                GET,
+                &format!("/api/document-requests/{}", $id),
+                registrar,
+                None::<Value>
+            )
+            .1
+        };
+    }
+
+    // Fees: only the Registrar sets them, and one without a fee is not offered.
+    let types = call!(srv, GET, "/api/document-types", registrar, None::<Value>).1;
+    let kind = |i: usize| types[i]["id"].as_i64().unwrap();
+    let path = format!("/api/document-types/{}", kind(4));
+    let off = json!({ "fee_centavos": null, "processing_days": 5 });
+    assert_eq!(call!(srv, PUT, &path, cashier, Some(off.clone())).0, 403);
+    assert_eq!(call!(srv, PUT, &path, registrar, Some(off)).0, 204);
+    let free = json!({ "fee_centavos": 0, "processing_days": 1 });
+    let path = format!("/api/document-types/{}", kind(1));
+    assert_eq!(call!(srv, PUT, &path, registrar, Some(free)).0, 204);
+    let offered = call!(srv, GET, "/api/public/documents", NONE, None::<Value>).1;
+    assert_eq!(offered.as_array().unwrap().len(), 5);
+
+    // A family asks for a paid document for its own child only.
+    let child = call!(srv, GET, "/api/my/students", parent, None::<Value>).1[0]["id"]
+        .as_i64()
+        .unwrap();
+    let mine = format!("/api/my/students/{child}/document-requests");
+    let ask = |i: usize| json!({ "document_type_id": kind(i), "purpose": "Visa application" });
+    assert_eq!(post!(other, mine, ask(0)).0, 404);
+    assert_eq!(post!(parent, mine, ask(4)).0, 400, "not offered");
+    let (status, body) = post!(parent, mine, ask(0));
+    assert_eq!(status, 201, "{body}");
+    let id = body["id"].as_i64().unwrap();
+    let path = format!("/api/document-requests/{id}");
+    assert_eq!(call!(srv, GET, &path, parent, None::<Value>).0, 200);
+    assert_eq!(call!(srv, GET, &path, other, None::<Value>).0, 404);
+    assert_eq!(call!(srv, GET, &path, teacher, None::<Value>).0, 404);
+    let list = "/api/document-requests?status=open";
+    assert_eq!(call!(srv, GET, list, teacher, None::<Value>).0, 403);
+
+    // Nothing can be paid before approval, and a later fee change does not apply.
+    let onsite = format!("{path}/onsite");
+    assert_eq!(post!(cashier, onsite, json!({})).0, 400);
+    let approve = format!("{path}/approve");
+    assert_eq!(post!(cashier, approve, json!({})).0, 403);
+    assert_eq!(post!(registrar, approve, json!({})).0, 204);
+    assert_eq!(post!(registrar, approve, json!({})).0, 400, "only once");
+    let raise = json!({ "fee_centavos": 99_900, "processing_days": 10 });
+    let type_path = format!("/api/document-types/{}", kind(0));
+    assert_eq!(call!(srv, PUT, &type_path, registrar, Some(raise)).0, 204);
+    let r = request!(id);
+    assert_eq!(
+        (&r["status"], &r["fee_centavos"]),
+        (&json!("for_payment"), &json!(15_000))
+    );
+
+    // Proof of payment: by the family, for the exact fee, one at a time.
+    macro_rules! pay {
+        ($cookie:expr, $amount:expr) => {{
+            let fields = [
+                ("method", "qr"),
+                ("amount_centavos", $amount),
+                ("reference", "GC-9911"),
+            ];
+            let (content_type, body) = multipart(&fields, Some(b"%PDF-1.4 receipt"));
+            let req = test::TestRequest::post()
+                .uri(&format!("{path}/payments"))
+                .cookie(Cookie::clone($cookie.as_ref().unwrap()))
+                .insert_header(("content-type", content_type))
+                .set_payload(body)
+                .to_request();
+            let res = test::call_service(&srv, req).await;
+            let status = res.status().as_u16();
+            let body: Value = serde_json::from_slice(&test::read_body(res).await).unwrap();
+            (status, body)
+        }};
+    }
+    assert_eq!(pay!(other, "15000").0, 404);
+    assert_eq!(pay!(parent, "14999").0, 400);
+    let (status, payment) = pay!(parent, "15000");
+    assert_eq!(status, 201, "{payment}");
+    assert_eq!(pay!(parent, "15000").0, 400, "one is already waiting");
+    let why = json!({ "reason": "The record is incomplete" });
+    assert_eq!(
+        post!(registrar, format!("{path}/reject"), why.clone()).0,
+        400
+    );
+
+    // The Cashier rejects one, then posts the next. The receipt is the family's to see.
+    let first = payment["id"].as_i64().unwrap();
+    assert_eq!(
+        post!(
+            cashier,
+            format!("/api/payments/{first}/reject"),
+            why.clone()
+        )
+        .0,
+        204
+    );
+    let second = pay!(parent, "15000").1["id"].as_i64().unwrap();
+    let pending = call!(
+        srv,
+        GET,
+        "/api/billing/payments?status=pending",
+        cashier,
+        None::<Value>
+    )
+    .1;
+    assert!(
+        pending["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == second
+                && p["document_request_id"] == id
+                && p["document"] == "Form 137 (SF10)")
+    );
+    let (status, posted) = post!(cashier, format!("/api/payments/{second}/post"), json!({}));
+    assert_eq!(status, 200, "{posted}");
+    assert_eq!(post!(cashier, onsite, json!({})).0, 400, "already paid");
+    for path in [
+        format!("/api/payments/{second}"),
+        format!("/api/payments/{second}/file"),
+    ] {
+        assert_eq!(call!(srv, GET, &path, parent, None::<Value>).0, 200);
+        assert_eq!(call!(srv, GET, &path, other, None::<Value>).0, 404);
+    }
+    let r = request!(id);
+    assert_eq!(
+        (&r["status"], &r["paid"]),
+        (&json!("processing"), &json!(true))
+    );
+    assert!(r["ready_on"].is_string());
+
+    // Steps cannot be skipped, and a paid request cannot be rejected.
+    let step = format!("{path}/status");
+    assert_eq!(
+        post!(registrar, step, json!({ "status": "released" })).0,
+        400
+    );
+    assert_eq!(
+        post!(registrar, format!("{path}/reject"), why.clone()).0,
+        400
+    );
+    assert_eq!(post!(registrar, step, json!({ "status": "ready" })).0, 204);
+    let news = call!(srv, GET, "/api/notifications", parent, None::<Value>).1;
+    assert!(news.to_string().contains("Document ready for release"));
+    assert_eq!(
+        post!(registrar, step, json!({ "status": "released" })).0,
+        204
+    );
+    assert!(request!(id)["released_at"].is_string());
+
+    // A free document skips payment.
+    let free = post!(parent, mine, ask(1)).1["id"].as_i64().unwrap();
+    let approve = format!("/api/document-requests/{free}/approve");
+    assert_eq!(post!(registrar, approve, json!({})).0, 204);
+    assert_eq!(request!(free)["status"], "processing");
+
+    // A graduate, from the public form.
+    let (student, number, born): (i64, String, chrono::NaiveDate) = sqlx::query_as(
+        "SELECT id, student_number, birthdate FROM students WHERE student_number IS NOT NULL ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let form = |consent: bool| {
+        json!({ "document_type_id": kind(5), "purpose": "Employment", "full_name": "Paolo Villanueva",
+            "student_number": number, "birthdate": born, "email": "paolo@example.com",
+            "phone": "0917 555 0199", "consent": consent })
+    };
+    let public = "/api/public/document-requests".to_owned();
+    assert_eq!(post!(NONE, public, form(false)).0, 400);
+    let (status, body) = post!(NONE, public, form(true));
+    assert_eq!(status, 201, "{body}");
+    let reference = body["reference"].as_str().unwrap().to_owned();
+    let found = call!(
+        srv,
+        GET,
+        &format!("/api/document-requests?q={reference}"),
+        registrar,
+        None::<Value>
+    )
+    .1;
+    assert_eq!(found["total"], 1);
+    let id = found["rows"][0]["id"].as_i64().unwrap();
+    let path = format!("/api/document-requests/{id}");
+    assert_eq!(request!(id)["candidates"][0]["id"], student);
+    // The Cashier takes the payment but does not match records.
+    assert_eq!(
+        call!(srv, GET, &path, cashier, None::<Value>).1["candidates"],
+        json!([])
+    );
+    let approve = format!("{path}/approve");
+    assert_eq!(post!(registrar, approve, json!({})).0, 400, "needs a match");
+    assert_eq!(
+        post!(registrar, approve, json!({ "student_id": child })).0,
+        400,
+        "only a matching record"
+    );
+    assert_eq!(
+        post!(registrar, approve, json!({ "student_id": student })).0,
+        204
+    );
+    let step = format!("{path}/status");
+    for status in ["processing", "ready"] {
+        assert_eq!(post!(registrar, step, json!({ "status": status })).0, 204);
+    }
+    // Paid when claimed: no release before the fee.
+    assert_eq!(
+        post!(registrar, step, json!({ "status": "released" })).0,
+        400
+    );
+    let onsite = format!("{path}/onsite");
+    assert_eq!(post!(registrar, onsite, json!({})).0, 403);
+    let (status, receipt) = post!(cashier, onsite, json!({}));
+    assert_eq!(status, 201, "{receipt}");
+    assert_eq!(
+        receipt["receipt_number"].as_i64().unwrap(),
+        posted["receipt_number"].as_i64().unwrap() + 1,
+        "one receipt series"
+    );
+    assert_eq!(
+        post!(registrar, step, json!({ "status": "released" })).0,
+        204
+    );
+
+    // It never appears in the student's own account.
+    let family = sqlx::query_scalar::<_, String>(
+        "SELECT u.email FROM users u JOIN student_guardians g ON g.user_id = u.id WHERE g.student_id = $1",
+    )
+    .bind(student)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let family = sign_in!(srv, family, PASSWORD);
+    assert_eq!(call!(srv, GET, &path, family, None::<Value>).0, 404);
+    let payment = format!("/api/payments/{}", receipt["id"]);
+    assert_eq!(call!(srv, GET, &payment, family, None::<Value>).0, 404);
+
+    // The public form is limited per address: two used above, three left.
+    for _ in 0..3 {
+        post!(NONE, public, form(false));
+    }
+    assert_eq!(post!(NONE, public, form(true)).0, 429);
+}
+
+/// Two cashiers record the same fee at once: one receipt, not two.
+#[sqlx::test]
+async fn document_fee_is_paid_once(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let id: i64 =
+        sqlx::query_scalar("SELECT id FROM document_requests WHERE status = 'for_payment'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let cashier = crate::repositories::users::by_email(&db, "jocelyn.ramos@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    let pay = || services::documents::record_cash(&app, &cashier, id, "");
+    let (a, b) = futures_util::join!(pay(), pay());
+    assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
+}

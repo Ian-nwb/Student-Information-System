@@ -1,6 +1,7 @@
 pub mod academics;
 pub mod auth;
 pub mod billing;
+pub mod documents;
 pub mod email;
 pub mod enrollment;
 pub mod limiter;
