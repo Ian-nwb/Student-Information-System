@@ -9,7 +9,8 @@ use crate::{
 // Employees
 
 const EMPLOYEE: &str = "SELECT e.id, e.user_id, u.full_name, u.email, e.employee_number, e.position, e.department, \
-     e.employment_type, e.pay_basis, e.rate_centavos, e.allowance_centavos, e.sss_number, e.philhealth_number, \
+     e.employment_type, e.pay_basis, e.rate_centavos, e.allowance_centavos, e.rice_centavos, e.clothing_centavos, \
+     e.laundry_centavos, e.medical_centavos, e.sss_number, e.philhealth_number, \
      e.pagibig_number, e.tin, e.bank_account, e.hired_on, e.separated_on, e.break_starts_at, e.break_ends_at \
      FROM employees e JOIN users u ON u.id = e.user_id";
 
@@ -92,7 +93,8 @@ pub async fn update_employee(
     sqlx::query(
         "UPDATE employees SET employee_number = $2, position = $3, department = $4, employment_type = $5, pay_basis = $6, \
          rate_centavos = $7, allowance_centavos = $8, sss_number = $9, philhealth_number = $10, pagibig_number = $11, \
-         tin = $12, bank_account = $13, hired_on = $14, separated_on = $15, break_starts_at = $16, break_ends_at = $17 \
+         tin = $12, bank_account = $13, hired_on = $14, separated_on = $15, break_starts_at = $16, break_ends_at = $17, \
+         rice_centavos = $18, clothing_centavos = $19, laundry_centavos = $20, medical_centavos = $21 \
          WHERE id = $1",
     )
     .bind(id)
@@ -112,6 +114,10 @@ pub async fn update_employee(
     .bind(d.separated_on)
     .bind(meal.map(|m| m.0))
     .bind(meal.map(|m| m.1))
+    .bind(d.rice_centavos)
+    .bind(d.clothing_centavos)
+    .bind(d.laundry_centavos)
+    .bind(d.medical_centavos)
     .execute(tx)
     .await?;
     Ok(())

@@ -10,6 +10,8 @@ const GROUPS = [
   ['SSS', [['sss_employee', 'Employee share, %'], ['sss_employer', 'Employer share, %'], ['sss_min_credit', 'Lowest salary credit', true], ['sss_max_credit', 'Highest salary credit', true], ['sss_ec_low', 'EC, low', true], ['sss_ec_high', 'EC, high', true], ['sss_ec_from', 'High EC from credit of', true]]],
   ['PhilHealth', [['philhealth', 'Premium, %'], ['philhealth_min_salary', 'Lowest salary used', true], ['philhealth_max_salary', 'Highest salary used', true]]],
   ['Pag-IBIG', [['pagibig_employee', 'Employee share, %'], ['pagibig_employer', 'Employer share, %'], ['pagibig_max_salary', 'Highest salary used', true]]],
+  ['Tax-free limits', [['rice_limit', 'Rice, per month', true], ['clothing_limit', 'Uniform and clothing, per month', true], ['laundry_limit', 'Laundry, per month', true], ['medical_limit', 'Medical for dependents, per month', true], ['benefits_limit', '13th month and other benefits, per year', true]]],
+  ['Night work, 10 PM to 6 AM', [['night_rate', 'Added to the hourly rate, %']]],
 ]
 const AMOUNTS = GROUPS.flatMap(([, fields]) => fields).filter((f) => f[2]).map((f) => f[0])
 const pesos = (c) => (c / 100).toFixed(2)

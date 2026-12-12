@@ -122,6 +122,10 @@ pub async fn update_employee(
     // The audit log is open to the Superadmin, who may not see pay, so amounts stay out of it.
     let pay_changed = before.rate_centavos != d.rate_centavos
         || before.allowance_centavos != d.allowance_centavos
+        || before.rice_centavos != d.rice_centavos
+        || before.clothing_centavos != d.clothing_centavos
+        || before.laundry_centavos != d.laundry_centavos
+        || before.medical_centavos != d.medical_centavos
         || before.pay_basis != d.pay_basis;
     let note = if pay_changed { ", pay changed" } else { "" };
     audit::insert(
@@ -137,13 +141,13 @@ pub async fn update_employee(
 // Computing the time record
 
 /// Minutes since midnight, as a start and an end.
-type Span = (i32, i32);
+pub(super) type Span = (i32, i32);
 
-fn minute(t: NaiveTime) -> i32 {
+pub(super) fn minute(t: NaiveTime) -> i32 {
     (t.hour() * 60 + t.minute()) as i32
 }
 
-fn overlap(a: Span, b: Span) -> i32 {
+pub(super) fn overlap(a: Span, b: Span) -> i32 {
     (a.1.min(b.1) - a.0.max(b.0)).max(0)
 }
 

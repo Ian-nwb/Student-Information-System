@@ -26,6 +26,18 @@ pub struct EmployeeDetails {
     pub rate_centavos: i64,
     #[validate(range(min = 0, max = MAX_CENTAVOS, message = "Enter a valid allowance"))]
     pub allowance_centavos: i64,
+    #[serde(default)]
+    #[validate(range(min = 0, max = MAX_CENTAVOS, message = "Enter a valid rice allowance"))]
+    pub rice_centavos: i64,
+    #[serde(default)]
+    #[validate(range(min = 0, max = MAX_CENTAVOS, message = "Enter a valid clothing allowance"))]
+    pub clothing_centavos: i64,
+    #[serde(default)]
+    #[validate(range(min = 0, max = MAX_CENTAVOS, message = "Enter a valid laundry allowance"))]
+    pub laundry_centavos: i64,
+    #[serde(default)]
+    #[validate(range(min = 0, max = MAX_CENTAVOS, message = "Enter a valid medical allowance"))]
+    pub medical_centavos: i64,
     #[validate(length(max = 30, message = "The SSS number is too long"))]
     pub sss_number: String,
     #[validate(length(max = 30, message = "The PhilHealth number is too long"))]

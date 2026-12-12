@@ -22,6 +22,9 @@ function Section(props) {
   )
 }
 
+// Tax-free up to the limits in the payroll tables.
+const TAX_FREE = [['rice', 'Rice'], ['clothing', 'Uniform and clothing'], ['laundry', 'Laundry'], ['medical', 'Medical, for dependents']]
+
 function EmployeeForm(props) {
   const e = props.employee
   const own = e?.user_id === me().id
@@ -38,8 +41,8 @@ function EmployeeForm(props) {
     const form = new FormData(ev.currentTarget)
     const f = Object.fromEntries(form)
     const pay = toCentavos(f.rate)
-    const allowance = toCentavos(f.allowance || '0')
-    if (Number.isNaN(pay) || Number.isNaN(allowance)) return run(() => Promise.reject(new Error('Enter the pay as a number, for example 28000 or 350.50')))
+    const allowances = Object.fromEntries(['allowance', ...TAX_FREE.map(([k]) => k)].map((k) => [`${k}_centavos`, toCentavos(f[k] || '0')]))
+    if ([pay, ...Object.values(allowances)].some(Number.isNaN)) return run(() => Promise.reject(new Error('Enter the pay as a number, for example 28000 or 350.50')))
     const starts = form.getAll('starts_at')
     const ends = form.getAll('ends_at')
     const half = WEEK.find((_, i) => !starts[i] !== !ends[i])
@@ -47,7 +50,7 @@ function EmployeeForm(props) {
     const body = {
       ...Object.fromEntries(['employee_number', 'position', 'department', 'employment_type', 'pay_basis', 'hired_on', ...NUMBERS.map(([k]) => k)].map((k) => [k, f[k]])),
       rate_centavos: pay,
-      allowance_centavos: allowance,
+      ...allowances,
       separated_on: f.separated_on || null,
       break_starts_at: f.break_starts_at || null,
       break_ends_at: f.break_ends_at || null,
@@ -116,7 +119,14 @@ function EmployeeForm(props) {
               <input class="input tabular-nums" name="rate" inputmode="decimal" required value={amount(e?.rate_centavos)} />
             </Field>
           </div>
-          <Field label="Allowances per month (PHP)"><input class="input tabular-nums" name="allowance" inputmode="decimal" value={amount(e?.allowance_centavos)} /></Field>
+          <h4 class="text-sm font-medium">Allowances per month (PHP)</h4>
+          <div class="grid grid-cols-2 gap-3">
+            <For each={TAX_FREE}>
+              {([key, label]) => <Field label={label}><input class="input tabular-nums" name={key} inputmode="decimal" value={amount(e?.[`${key}_centavos`])} /></Field>}
+            </For>
+          </div>
+          <p class="text-sm text-muted">These four are tax-free up to the limits in Contribution and tax tables.</p>
+          <Field label="Other allowances" hint="Transport, communication and the like. Taxed in full."><input class="input tabular-nums" name="allowance" inputmode="decimal" value={amount(e?.allowance_centavos)} /></Field>
         </Section>
 
         <Section title="Government numbers and bank">

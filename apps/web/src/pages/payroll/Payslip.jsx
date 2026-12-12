@@ -9,29 +9,29 @@ import { can, school } from '../../lib/session'
 
 function AdjustForm(props) {
   const { busy, error, run } = createAction()
-  const [earning, setEarning] = createSignal(true)
+  const [type, setType] = createSignal('taxable')
   function submit(e) {
     e.preventDefault()
     const f = new FormData(e.currentTarget)
     const amount_centavos = toCentavos(f.get('amount'))
     run(async () => {
       if (!(amount_centavos > 0)) throw new Error('Enter a valid amount, for example 1,500.00')
-      await api(`/payroll/payslips/${props.id}/adjustments`, { method: 'POST', body: { earning: earning(), label: f.get('label'), amount_centavos, taxable: f.has('taxable') } })
+      await api(`/payroll/payslips/${props.id}/adjustments`, { method: 'POST', body: { earning: type() !== 'less', label: f.get('label'), amount_centavos, taxable: type() === 'taxable', bonus: type() === 'bonus' } })
     }).then((ok) => ok && props.onDone())
   }
   return (
     <form class="space-y-4" onSubmit={submit}>
       <Field label="Type">
-        <select class="input" onChange={(e) => setEarning(e.currentTarget.value === 'add')}>
-          <option value="add">Add to the pay</option>
+        <select class="input" onChange={(e) => setType(e.currentTarget.value)}>
+          <option value="taxable">Add to the pay, taxable</option>
+          <option value="bonus">Add a bonus or other benefit</option>
+          <option value="free">Add to the pay, not taxable</option>
           <option value="less">Deduct from the pay</option>
         </select>
       </Field>
+      <Show when={type() === 'bonus'}><p class="text-sm text-muted">Tax-free while the year's 13th month pay and other benefits stay within the limit.</p></Show>
       <Field label="What it is for" hint="The employee sees this on the payslip."><input class="input" name="label" required minlength="3" maxlength="80" placeholder="Honorarium, correction for October" /></Field>
       <Field label="Amount"><input class="input tabular-nums" name="amount" required inputmode="decimal" placeholder="0.00" /></Field>
-      <Show when={earning()}>
-        <label class="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" class="size-4 accent-accent" name="taxable" checked /> Taxable</label>
-      </Show>
       <Message tone="danger">{error()}</Message>
       <button class="btn btn-primary" disabled={busy()}>Add to payslip</button>
     </form>

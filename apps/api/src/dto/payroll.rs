@@ -29,6 +29,22 @@ pub struct Adjustment {
     pub amount_centavos: i64,
     #[serde(default)]
     pub taxable: bool,
+    /// Counts toward the yearly tax-free limit, with 13th month pay.
+    #[serde(default)]
+    pub bonus: bool,
+}
+
+/// Extra pay for everyone in a run. All blank removes it.
+#[derive(Deserialize, Validate)]
+pub struct Extras {
+    pub thirteenth: bool,
+    #[validate(length(max = 80, message = "The name of the bonus is too long"))]
+    pub bonus_label: String,
+    /// Percent of a month's pay.
+    #[validate(range(min = 0.0, max = 500.0, message = "Enter 0 to 500 percent"))]
+    pub bonus_percent: f64,
+    #[validate(range(min = 0, max = MAX_CENTAVOS, message = "Enter a valid amount"))]
+    pub bonus_centavos: i64,
 }
 
 #[derive(Deserialize, Validate)]

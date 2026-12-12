@@ -3515,6 +3515,28 @@ async fn payroll_flow(db: PgPool) {
     );
     assert_eq!(amount(&s, "pagibig") + amount(&last, "pagibig"), 20_000);
 
+    // 13th month pay is a twelfth of the basic pay of both halves, less the day missed.
+    let extras = |thirteenth: bool, label: &str, percent: f64| {
+        Some(
+            json!({ "thirteenth": thirteenth, "bonus_label": label, "bonus_percent": percent, "bonus_centavos": 0 }),
+        )
+    };
+    let path = format!("{second}/extras");
+    assert_eq!(call!(srv, PUT, &path, admin, extras(true, "", 0.0)).0, 403);
+    assert_eq!(call!(srv, PUT, &path, hr, extras(true, "", 50.0)).0, 400);
+    let both = extras(true, "Christmas bonus", 10.0);
+    assert_eq!(call!(srv, PUT, &path, hr, both.clone()).0, 204);
+    let paid = slip!(second, ids[0]);
+    assert_eq!(
+        (amount(&paid, "thirteenth"), amount(&paid, "bonus")),
+        (207_500, 261_000)
+    );
+    assert_eq!(amount(&paid, "tax"), amount(&last, "tax"));
+    assert_eq!(call!(srv, PUT, &path, hr, extras(false, "", 0.0)).0, 204);
+    assert_eq!(slip!(second, ids[0])["net_centavos"], last["net_centavos"]);
+    let path = format!("{run}/extras");
+    assert_eq!(call!(srv, PUT, &path, hr, both).0, 400, "released");
+
     // Files for the bank and the agencies.
     macro_rules! csv {
         ($uri:expr, $who:expr) => {{

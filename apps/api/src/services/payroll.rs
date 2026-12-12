@@ -9,12 +9,16 @@ use crate::{
     models::{
         User,
         hr::{Day, Employee},
-        payroll::{Bracket, Line, Loan, Payslip, Rates},
+        payroll::{Bracket, Line, Loan, Payslip, Rates, Run},
     },
     repositories::{
         audit, hr as hr_repo, leave as leave_repo, notifications, payroll as repo, users,
     },
-    services::{billing::today, csv, email, hr},
+    services::{
+        billing::today,
+        csv, email,
+        hr::{self, Span, minute, overlap},
+    },
 };
 
 fn bad(message: impl Into<String>) -> AppError {
@@ -39,6 +43,9 @@ struct Work {
     overtime: Vec<(&'static str, f64, f64, i32)>,
     unapproved: i32,
     incomplete: i32,
+    /// Paid minutes from 10 PM to 6 AM, and the same weighted by the percent each is paid at.
+    night: i32,
+    night_weighted: f64,
 }
 
 /// Percent of the hourly rate for approved minutes, for the first eight hours
@@ -66,6 +73,23 @@ fn shift_minutes(e: &Employee, weekday: i16) -> Option<i32> {
             .max(0)
     });
     Some(((shift.ends_at - shift.starts_at).num_minutes() - meal) as i32)
+}
+
+/// Minutes from 10 PM to 6 AM worked within a part of the day, without the break.
+fn night_minutes(e: &Employee, d: &Day, within: Span) -> i32 {
+    let meal = e
+        .break_starts_at
+        .zip(e.break_ends_at)
+        .map_or((0, 0), |(a, b)| (minute(a), minute(b)));
+    let both = |a: Span, b: Span| (a.0.max(b.0), a.1.min(b.1));
+    d.entries
+        .iter()
+        .filter(|t| !t.void)
+        .filter_map(|t| Some((minute(t.time_in), minute(t.time_out?))))
+        .flat_map(|worked| [(0, 360), (1320, 1440)].map(|night| both(both(worked, within), night)))
+        .filter(|s| s.1 > s.0)
+        .map(|s| s.1 - s.0 - overlap(s, meal))
+        .sum()
 }
 
 fn work(e: &Employee, days: &[Day], regular: &HashMap<NaiveDate, bool>) -> Work {
@@ -100,6 +124,20 @@ fn work(e: &Employee, days: &[Day], regular: &HashMap<NaiveDate, bool>) -> Work 
                 regular.get(&d.day).copied(),
             );
             w.overtime.push((label, first, after, approved));
+            // The night rate goes on top of the full rate of the day, with what the salary already pays.
+            let (_, first, after) =
+                overtime_rate(false, minutes.is_some(), regular.get(&d.day).copied());
+            let from = d.ends_at.map_or(0, minute);
+            let night = night_minutes(e, d, (from, 1440)).min(approved);
+            let ninth_hour_on = (approved - 480).clamp(0, night);
+            w.night += night;
+            w.night_weighted +=
+                (night - ninth_hour_on) as f64 * first + ninth_hour_on as f64 * after;
+        }
+        if let Some((start, end)) = d.starts_at.zip(d.ends_at) {
+            let night = night_minutes(e, d, (minute(start), minute(end)));
+            w.night += night;
+            w.night_weighted += night as f64 * 100.0;
         }
         if d.overtime_approved.is_none() {
             w.unapproved += d.overtime;
@@ -171,6 +209,15 @@ struct Rules<'a> {
     brackets: &'a [Bracket],
     /// The 16th to the end of the month, when contributions are settled on the whole month.
     second: bool,
+    run: &'a Run,
+}
+
+/// What earlier payrolls already counted: in the month for contributions, in the year for 13th month pay.
+#[derive(Default)]
+struct Earlier {
+    base: i64,
+    contributed: HashMap<String, i64>,
+    year: repo::Year,
 }
 
 struct Computed {
@@ -193,13 +240,11 @@ fn duration(minutes: i32) -> String {
     }
 }
 
-// shortcut: no night differential and allowances are taxed in full. Add them if a school employs night staff or pays de minimis benefits.
 fn compute(
     e: &Employee,
     w: &Work,
     rules: &Rules,
-    earlier_base: i64,
-    earlier: impl Fn(&str) -> i64,
+    earlier: &Earlier,
     manual: &[Line],
     loans: &[Loan],
 ) -> Computed {
@@ -312,6 +357,16 @@ fn compute(
             .sum();
         l.detail = duration(minutes);
     }
+    if w.night > 0 {
+        let amount = minute_rate * rules.rates.night_rate / 100.0 * w.night_weighted / 100.0;
+        lines.push(line(
+            "earning",
+            "night",
+            "Night differential",
+            duration(w.night),
+            amount.round() as i64,
+        ));
+    }
     let idle = w.scheduled > 0.0 && w.not_employed >= w.scheduled;
     if e.allowance_centavos > 0 && !idle {
         lines.push(line(
@@ -322,17 +377,90 @@ fn compute(
             e.allowance_centavos / 2,
         ));
     }
-    lines.extend(manual.iter().cloned());
+    let r = rules.rates;
+    for (label, month, limit) in [
+        ("Rice allowance", e.rice_centavos, r.rice_limit),
+        ("Clothing allowance", e.clothing_centavos, r.clothing_limit),
+        ("Laundry allowance", e.laundry_centavos, r.laundry_limit),
+        ("Medical allowance", e.medical_centavos, r.medical_limit),
+    ] {
+        if idle {
+            continue;
+        }
+        let free = month.min(limit) / 2;
+        // What is over the limit counts with 13th month pay and other benefits.
+        for (code, label, amount) in [
+            ("allowance", label.to_string(), free),
+            (
+                "bonus",
+                format!("{label}, over the tax-free limit"),
+                month / 2 - free,
+            ),
+        ] {
+            if amount > 0 {
+                let l = line("earning", code, &label, String::new(), amount);
+                lines.push(Line {
+                    taxable: false,
+                    ..l
+                });
+            }
+        }
+    }
 
     // Half of an estimate in the first cutoff, then the rest of the month's real amount.
     let month = if rules.second {
-        earlier_base + base
+        earlier.base + base
     } else {
         base * 2
     };
+    let run = rules.run;
+    let leaving = e
+        .separated_on
+        .is_some_and(|d| (run.starts_on..=run.ends_on).contains(&d));
+    // Whoever leaves gets their share of the 13th month with the last pay.
+    if run.thirteenth || leaving {
+        let of = |kind: &str, code: &str| {
+            sum(lines
+                .iter()
+                .filter(|l| l.kind == kind && (code.is_empty() || l.code == code)))
+        };
+        let mut basic = earlier.year.basic + of("earning", "basic") - of("time", "");
+        // It is due by December 24, before the last cutoff of the year has ended.
+        if run.starts_on.month() == 12
+            && !rules.second
+            && e.pay_basis == "monthly"
+            && e.separated_on.is_none()
+        {
+            basic += e.rate_centavos / 2;
+        }
+        let due = (basic + 6) / 12 - earlier.year.thirteenth;
+        if due > 0 {
+            let detail = format!("basic pay of {} this year / 12", csv::amount(basic));
+            let l = line("earning", "thirteenth", "13th month pay", detail, due);
+            lines.push(Line {
+                taxable: false,
+                ..l
+            });
+        }
+    }
+    let month_pay = if e.pay_basis == "monthly" {
+        e.rate_centavos
+    } else {
+        month
+    };
+    let bonus = run.bonus_centavos + (month_pay as f64 * run.bonus_percent / 100.0).round() as i64;
+    if bonus > 0 && !idle {
+        let l = line("earning", "bonus", &run.bonus_label, String::new(), bonus);
+        lines.push(Line {
+            taxable: false,
+            ..l
+        });
+    }
+    lines.extend(manual.iter().cloned());
+
     for (kind, code, label, amount) in contributions(rules.rates, month) {
         let amount = if rules.second {
-            (amount - earlier(code)).max(0)
+            (amount - earlier.contributed.get(code).copied().unwrap_or(0)).max(0)
         } else {
             amount / 2
         };
@@ -348,14 +476,25 @@ fn compute(
     let contributed = sum(lines
         .iter()
         .filter(|l| ["sss", "philhealth", "pagibig"].contains(&l.code.as_str())));
-    let taxable = total(&lines, "earning", true) - total(&lines, "time", false) - contributed;
+    // 13th month pay and bonuses are taxed only for what goes over the year's limit.
+    let benefits = sum(lines
+        .iter()
+        .filter(|l| ["thirteenth", "bonus"].contains(&l.code.as_str())));
+    let over = (benefits - (r.benefits_limit - earlier.year.benefits).max(0)).max(0);
+    // shortcut: the excess is taxed with this cutoff's pay, spread it over the year if large bonuses are common.
+    let taxable =
+        total(&lines, "earning", true) + over - total(&lines, "time", false) - contributed;
     let withheld = tax(rules.brackets, taxable);
     if withheld > 0 {
         lines.push(line(
             "deduction",
             "tax",
             "Withholding tax",
-            String::new(),
+            if over > 0 {
+                format!("with {} over the tax-free limit", csv::amount(over))
+            } else {
+                String::new()
+            },
             withheld,
         ));
     }
@@ -445,11 +584,24 @@ pub async fn recompute(app: &App, id: i64) -> Result<()> {
     let loans = repo::loans(&mut *tx, Some(id)).await?;
     let manual = repo::manual_lines(&mut tx, id).await?;
     let month = range.from.with_day(1).unwrap_or(range.from);
-    let (bases, earlier) = repo::earlier_in_month(&mut tx, month, range.from).await?;
+    let (bases, contributed) = repo::earlier_in_month(&mut tx, month, range.from).await?;
+    let mut earlier = HashMap::<i64, Earlier>::new();
+    for (e, base) in bases {
+        earlier.entry(e).or_default().base = base;
+    }
+    for ((e, code), amount) in contributed {
+        let entry = earlier.entry(e).or_default();
+        entry.contributed.insert(code, amount);
+    }
+    for year in repo::earlier_in_year(&mut tx, range.from).await? {
+        let entry = earlier.entry(year.employee_id).or_default();
+        entry.year = year;
+    }
     let rules = Rules {
         rates: &rates,
         brackets: &brackets,
         second: range.from.day() == 16,
+        run: &run,
     };
     let mut included = Vec::new();
     for e in &employees {
@@ -461,8 +613,7 @@ pub async fn recompute(app: &App, id: i64) -> Result<()> {
             e,
             &w,
             &rules,
-            bases.get(&e.id).copied().unwrap_or(0),
-            |code| earlier.get(&(e.id, code.to_string())).copied().unwrap_or(0),
+            earlier.entry(e.id).or_default(),
             manual.get(&e.id).map_or(&[], |m| m),
             &loans,
         );
@@ -494,6 +645,32 @@ pub async fn recompute(app: &App, id: i64) -> Result<()> {
     }
     repo::keep_only(&mut tx, id, &included).await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// Includes 13th month pay or a bonus for everyone in a draft.
+pub async fn set_extras(app: &App, actor: &User, id: i64, x: dto::Extras) -> Result<()> {
+    if (x.bonus_percent > 0.0 || x.bonus_centavos > 0) && x.bonus_label.trim().len() < 3 {
+        return Err(bad("Enter the name of the bonus"));
+    }
+    if repo::set_extras(&app.db, id, &x).await? == 0 {
+        return Err(bad("Only a draft can be changed"));
+    }
+    recompute(app, id).await?;
+    let detail = format!(
+        "run {id}: 13th month pay {}, bonus {}",
+        if x.thirteenth {
+            "included"
+        } else {
+            "not included"
+        },
+        if x.bonus_label.trim().is_empty() {
+            "none"
+        } else {
+            x.bonus_label.trim()
+        },
+    );
+    audit::insert(&app.db, actor.id, "payroll.extras", &detail).await?;
     Ok(())
 }
 
@@ -609,9 +786,15 @@ pub async fn adjust(app: &App, actor: &User, id: i64, a: dto::Adjustment) -> Res
     let slip = editable(app, actor, id).await?;
     let line = Line {
         kind: if a.earning { "earning" } else { "deduction" }.into(),
+        code: if a.earning && a.bonus {
+            "bonus"
+        } else {
+            "adjustment"
+        }
+        .into(),
         label: a.label.trim().into(),
         amount_centavos: a.amount_centavos,
-        taxable: a.earning && a.taxable,
+        taxable: a.earning && a.taxable && !a.bonus,
         ..Line::default()
     };
     repo::add_line(&app.db, id, &line).await?;
@@ -759,7 +942,10 @@ pub async fn register_csv(app: &App, id: i64) -> Result<(String, String)> {
             of("earning", "basic"),
             of("time", ""),
             of("earning", "overtime"),
+            of("earning", "night"),
             of("earning", "allowance"),
+            of("earning", "thirteenth"),
+            of("earning", "bonus"),
             of("earning", "adjustment"),
             csv::amount(s.gross_centavos),
             of("deduction", "sss"),
@@ -779,7 +965,10 @@ pub async fn register_csv(app: &App, id: i64) -> Result<(String, String)> {
         "Basic pay",
         "Absences and lates",
         "Overtime",
+        "Night differential",
         "Allowances",
+        "13th month pay",
+        "Bonuses",
         "Other earnings",
         "Gross pay",
         "SSS",
@@ -873,6 +1062,10 @@ mod tests {
             pay_basis: basis.into(),
             rate_centavos: rate,
             allowance_centavos: 0,
+            rice_centavos: 0,
+            clothing_centavos: 0,
+            laundry_centavos: 0,
+            medical_centavos: 0,
             sss_number: String::new(),
             philhealth_number: String::new(),
             pagibig_number: String::new(),
@@ -908,6 +1101,35 @@ mod tests {
             pagibig_employee: 2.0,
             pagibig_employer: 2.0,
             pagibig_max_salary: 1_000_000,
+            night_rate: 10.0,
+            rice_limit: 250_000,
+            clothing_limit: 66_666,
+            laundry_limit: 40_000,
+            medical_limit: 33_300,
+            benefits_limit: 9_000_000,
+        }
+    }
+
+    fn draft(from: &str, to: &str) -> Run {
+        Run {
+            id: 1,
+            starts_on: from.parse().unwrap(),
+            ends_on: to.parse().unwrap(),
+            status: "draft".into(),
+            prepared_by: String::new(),
+            approved_by: None,
+            approved_at: None,
+            released_at: None,
+            note: String::new(),
+            thirteenth: false,
+            bonus_label: String::new(),
+            bonus_percent: 0.0,
+            bonus_centavos: 0,
+            employees: 0,
+            gross_centavos: 0,
+            deductions_centavos: 0,
+            net_centavos: 0,
+            problems: 0,
         }
     }
 
@@ -927,12 +1149,14 @@ mod tests {
 
     fn run(e: &Employee, w: Work, manual: &[Line], loans: &[Loan]) -> Computed {
         let (rates, brackets) = (rates(), brackets());
+        let run = draft("2026-11-01", "2026-11-15");
         let rules = Rules {
             rates: &rates,
             brackets: &brackets,
             second: false,
+            run: &run,
         };
-        compute(e, &w, &rules, 0, |_| 0, manual, loans)
+        compute(e, &w, &rules, &Earlier::default(), manual, loans)
     }
 
     fn of(c: &Computed, code: &str) -> i64 {
@@ -1089,6 +1313,7 @@ mod tests {
             rates: &rates,
             brackets: &brackets,
             second: true,
+            run: &draft("2026-11-16", "2026-11-30"),
         };
         let w = Work {
             paid_minutes: 1_200.0,
@@ -1099,19 +1324,145 @@ mod tests {
             &e,
             &w,
             &rules,
-            500_000,
-            |code| if code == "sss" { 25_000 } else { 0 },
+            &Earlier {
+                base: 500_000,
+                contributed: [("sss".to_string(), 25_000)].into(),
+                ..Earlier::default()
+            },
             &[],
             &[],
         );
         assert_eq!((c.gross, c.base), (700_000, 700_000));
         assert_eq!((of(&c, "sss"), of(&c, "philhealth")), (35_000, 30_000));
-        let none = compute(&e, &Work::default(), &rules, 0, |_| 0, &[], &[]);
+        let none = compute(&e, &Work::default(), &rules, &Earlier::default(), &[], &[]);
         assert_eq!(
             (none.gross, none.net),
             (0, 0),
             "no classes, no contributions"
         );
+    }
+
+    #[test]
+    fn night_differential() {
+        let mut e = employee("monthly", 2_610_000, 5); // 2.50 a minute
+        let at = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let mut day = |from: NaiveTime, to: NaiveTime, overtime: i32, workday: bool| {
+            e.shifts
+                .iter_mut()
+                .for_each(|s| (s.starts_at, s.ends_at) = (at(14, 0), at(23, 0)));
+            e.break_starts_at = Some(at(18, 0));
+            e.break_ends_at = Some(at(19, 0));
+            let d = Day {
+                day: if workday { "2026-11-04" } else { "2026-11-07" }
+                    .parse()
+                    .unwrap(),
+                starts_at: workday.then(|| at(14, 0)),
+                ends_at: workday.then(|| at(23, 0)),
+                holiday: None,
+                leave: None,
+                entries: vec![crate::models::hr::TimeEntry {
+                    id: 1,
+                    employee_id: 1,
+                    day: NaiveDate::MIN,
+                    time_in: from,
+                    time_out: Some(to),
+                    has_in_photo: false,
+                    has_out_photo: false,
+                    void: false,
+                    edited_by: None,
+                    edited_at: None,
+                    edit_reason: String::new(),
+                }],
+                absent: 0.0,
+                incomplete: false,
+                late: 0,
+                undertime: 0,
+                overtime,
+                overtime_approved: Some(overtime),
+            };
+            let w = work(&e, &[d], &HashMap::new());
+            (w.night, of(&run(&e, w, &[], &[]), "night"))
+        };
+        assert_eq!(day(at(14, 0), at(22, 0), 0, true), (0, 0));
+        assert_eq!(day(at(14, 0), at(23, 0), 0, true), (60, 1_500));
+        // 30 minutes of overtime more, at 10% of 125%.
+        assert_eq!(day(at(14, 0), at(23, 30), 30, true), (90, 1_500 + 938));
+        // Rest day, 10% of 130%. Nothing before 10 PM counts.
+        assert_eq!(day(at(21, 0), at(23, 0), 120, false), (60, 1_950));
+        assert_eq!(day(at(4, 0), at(7, 0), 180, false), (120, 3_900));
+    }
+
+    #[test]
+    fn thirteenth_month_bonus_and_tax_free_allowances() {
+        let mut e = employee("monthly", 3_000_000, 5);
+        let (rates, brackets) = (rates(), brackets());
+        let w = || Work {
+            scheduled: 11.0,
+            ..Work::default()
+        };
+        let pay = |e: &Employee, run: &Run, year: repo::Year| {
+            let rules = Rules {
+                rates: &rates,
+                brackets: &brackets,
+                second: run.starts_on.day() == 16,
+                run,
+            };
+            let earlier = Earlier {
+                year,
+                ..Earlier::default()
+            };
+            compute(e, &w(), &rules, &earlier, &[], &[])
+        };
+        let paid = |basic, thirteenth, benefits| repo::Year {
+            employee_id: 1,
+            basic,
+            thirteenth,
+            benefits,
+        };
+        let plain = draft("2026-12-01", "2026-12-15");
+        let without = pay(&e, &plain, paid(33_000_000, 0, 0));
+        assert_eq!(of(&without, "thirteenth"), 0);
+
+        // Eleven months paid, this half, and the half that has not ended: a full year.
+        let mut run = draft("2026-12-01", "2026-12-15");
+        run.thirteenth = true;
+        let c = pay(&e, &run, paid(33_000_000, 0, 0));
+        assert_eq!(of(&c, "thirteenth"), 3_000_000);
+        assert_eq!(
+            of(&c, "tax"),
+            of(&without, "tax"),
+            "under 90,000 is tax-free"
+        );
+        // Already paid in full, so a second run adds nothing.
+        let mut last = draft("2026-12-16", "2026-12-31");
+        last.thirteenth = true;
+        let c = pay(&e, &last, paid(34_500_000, 3_000_000, 3_000_000));
+        assert_eq!(of(&c, "thirteenth"), 0);
+        // Leaving in April: a share for the months worked, without HR asking for it.
+        let april = draft("2026-04-01", "2026-04-15");
+        e.separated_on = Some("2026-04-15".parse().unwrap());
+        let c = pay(&e, &april, paid(9_000_000, 0, 0));
+        assert_eq!(of(&c, "thirteenth"), 875_000);
+        e.separated_on = None;
+
+        // Half a month as a bonus plus 1,000.00. Only what goes over 90,000.00 a year is taxed.
+        run.thirteenth = false;
+        run.bonus_label = "Christmas bonus".into();
+        run.bonus_percent = 50.0;
+        run.bonus_centavos = 100_000;
+        let free = pay(&e, &run, paid(0, 0, 7_400_000));
+        assert_eq!(of(&free, "bonus"), 1_600_000);
+        assert_eq!(of(&free, "tax"), of(&without, "tax"));
+        let over = pay(&e, &run, paid(0, 0, 7_500_000));
+        assert_eq!(of(&over, "tax") - of(&without, "tax"), 15_000);
+
+        // Rice of 3,000.00 a month: 2,500.00 is free, the rest counts with the bonuses.
+        e.rice_centavos = 300_000;
+        e.laundry_centavos = 30_000;
+        let c = pay(&e, &plain, paid(0, 0, 0));
+        assert_eq!((of(&c, "allowance"), of(&c, "bonus")), (140_000, 25_000));
+        assert_eq!(of(&c, "tax"), of(&without, "tax"));
+        assert_eq!(c.gross, without.gross + 165_000);
     }
 
     #[test]

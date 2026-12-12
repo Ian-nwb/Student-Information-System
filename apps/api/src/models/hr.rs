@@ -14,6 +14,11 @@ pub struct Employee {
     pub pay_basis: String,
     pub rate_centavos: i64,
     pub allowance_centavos: i64,
+    /// Allowances per month that are tax-free up to a limit.
+    pub rice_centavos: i64,
+    pub clothing_centavos: i64,
+    pub laundry_centavos: i64,
+    pub medical_centavos: i64,
     pub sss_number: String,
     pub philhealth_number: String,
     pub pagibig_number: String,

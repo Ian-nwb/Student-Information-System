@@ -17,6 +17,14 @@ pub struct Rates {
     pub pagibig_employee: f64,
     pub pagibig_employer: f64,
     pub pagibig_max_salary: i64,
+    /// Percent added from 10 PM to 6 AM.
+    pub night_rate: f64,
+    /// What is tax-free: allowances per month, then 13th month pay and other benefits per year.
+    pub rice_limit: i64,
+    pub clothing_limit: i64,
+    pub laundry_limit: i64,
+    pub medical_limit: i64,
+    pub benefits_limit: i64,
 }
 
 #[derive(sqlx::FromRow, Serialize, Deserialize, Clone)]
@@ -37,6 +45,11 @@ pub struct Run {
     pub approved_at: Option<DateTime<Utc>>,
     pub released_at: Option<DateTime<Utc>>,
     pub note: String,
+    /// Whether 13th month pay is included, and the bonus for everyone.
+    pub thirteenth: bool,
+    pub bonus_label: String,
+    pub bonus_percent: f64,
+    pub bonus_centavos: i64,
     pub employees: i64,
     pub gross_centavos: i64,
     pub deductions_centavos: i64,

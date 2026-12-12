@@ -2,18 +2,20 @@ import { A, useNavigate, useParams } from '@solidjs/router'
 import { ChevronLeft, Download, Printer } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import School from '../../components/School'
-import { Badge, createAction, DataTable, Drawer, Field, Message, peso, when } from '../../components/ui'
+import { Badge, createAction, DataTable, Drawer, Field, Message, peso, toCentavos, when } from '../../components/ui'
 import { api } from '../../lib/api'
 import { isOwner, period, RUN_STATUSES, runTone, total } from '../../lib/payroll'
 
 /** The payroll register on paper, one row per employee. */
 function Register(props) {
   const other = (s) => total(s, 'deduction') - ['sss', 'philhealth', 'pagibig', 'tax'].reduce((sum, code) => sum + total(s, 'deduction', code), 0)
+  const benefits = (s) => total(s, 'earning', 'thirteenth') + total(s, 'earning', 'bonus')
   const extra = (s) => total(s, 'earning') - total(s, 'earning', 'basic')
   const columns = [
     ['Basic', (s) => total(s, 'earning', 'basic')],
     ['Absences, lates', (s) => total(s, 'time')],
-    ['Other pay', extra],
+    ['Allowances, other', (s) => extra(s) - benefits(s)],
+    ['13th month, bonus', benefits],
     ['Gross', (s) => s.gross_centavos],
     ['SSS', (s) => total(s, 'deduction', 'sss')],
     ['PhilHealth', (s) => total(s, 'deduction', 'philhealth')],
@@ -45,11 +47,45 @@ function Register(props) {
   )
 }
 
+/** 13th month pay and a bonus for everyone in a draft. */
+function Extras(props) {
+  const { busy, error, run } = createAction()
+  const r = props.run
+  function submit(e) {
+    e.preventDefault()
+    const f = new FormData(e.currentTarget)
+    const bonus_centavos = toCentavos(f.get('amount') || '0')
+    run(async () => {
+      if (Number.isNaN(bonus_centavos)) throw new Error('Enter a valid amount, for example 1,500.00')
+      const body = { thirteenth: f.has('thirteenth'), bonus_label: f.get('label'), bonus_percent: Number(f.get('percent') || 0), bonus_centavos }
+      await api(`/payroll/runs/${r.id}/extras`, { method: 'PUT', body })
+    }).then((ok) => ok && props.onDone())
+  }
+  return (
+    <form class="space-y-4" onSubmit={submit}>
+      <label class="flex min-h-11 items-center gap-3 text-sm font-medium"><input type="checkbox" class="size-4 accent-accent" name="thirteenth" checked={r.thirteenth} /> Include 13th month pay</label>
+      <p class="text-sm text-muted">A twelfth of the basic pay earned this year, less what was already paid. It counts only payrolls made here. For months paid before that, add a bonus on the payslip. Due by December 24.</p>
+      <p class="text-sm text-muted">Include it in the December 1 to 15 payroll. Salaried staff are paid for all of December; include it again in the last payroll to settle staff paid by the hour.</p>
+      <fieldset class="space-y-4 border-t border-line pt-4">
+        <legend class="sr-only">Bonus</legend>
+        <Field label="Bonus for everyone" hint="The name on the payslip. Leave blank for no bonus."><input class="input" name="label" maxlength="80" value={r.bonus_label} placeholder="Christmas bonus" /></Field>
+        <div class="grid grid-cols-2 gap-3">
+          <Field label="Percent of a month's pay"><input class="input tabular-nums" type="number" name="percent" min="0" max="500" step="any" inputmode="decimal" value={r.bonus_percent || ''} /></Field>
+          <Field label="Fixed amount (PHP)"><input class="input tabular-nums" name="amount" inputmode="decimal" value={r.bonus_centavos ? (r.bonus_centavos / 100).toFixed(2) : ''} /></Field>
+        </div>
+      </fieldset>
+      <Message tone="danger">{error()}</Message>
+      <button class="btn btn-primary" disabled={busy()}>Save and compute</button>
+    </form>
+  )
+}
+
 export default function Run() {
   const params = useParams()
   const navigate = useNavigate()
   const [data, { refetch }] = createResource(() => params.id, (id) => api(`/payroll/runs/${id}`))
   const [back, setBack] = createSignal(false)
+  const [extras, setExtras] = createSignal(false)
   const { busy, error, run } = createAction()
   const r = () => data.latest.run
   const call = (path, options) => run(() => api(`/payroll/runs/${params.id}${path}`, options)).then((ok) => (refetch(), ok))
@@ -71,6 +107,7 @@ export default function Run() {
             <div class="flex flex-wrap gap-2">
               <Show when={r().status === 'draft'}>
                 <button class="btn btn-danger" disabled={busy()} onClick={remove}>Delete</button>
+                <button class="btn" onClick={() => setExtras(true)}>13th month and bonus</button>
                 <button class="btn" disabled={busy()} onClick={() => call('/compute', { method: 'POST' })}>Compute again</button>
                 <button class="btn btn-primary" disabled={busy()} onClick={() => step('for_approval')}>Submit for approval</button>
               </Show>
@@ -123,8 +160,12 @@ export default function Run() {
             />
           </Show>
           <p class="mt-3 text-sm text-muted">
+            <Show when={r().thirteenth}>Includes 13th month pay. </Show><Show when={r().bonus_label}>Includes {r().bonus_label}. </Show>
             Prepared by {r().prepared_by}.<Show when={r().approved_at}> Approved by {r().approved_by}, {when(r().approved_at)}.</Show><Show when={r().released_at}> Released {when(r().released_at)}.</Show>
           </p>
+          <Drawer open={extras()} onClose={() => setExtras(false)} title="13th month and bonus">
+            <Extras run={r()} onDone={() => { setExtras(false); refetch() }} />
+          </Drawer>
           <Drawer open={back()} onClose={() => setBack(false)} title="Send back to HR">
             <form class="space-y-4" onSubmit={sendBack}>
               <Field label="What has to be changed"><textarea class="input" name="note" rows="4" required maxlength="300" /></Field>

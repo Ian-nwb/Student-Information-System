@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use crate::{
-    dto::payroll::NewLoan,
+    dto::payroll::{Extras, NewLoan},
     models::{
         hr::Employee,
         payroll::{Bracket, Line, Loan, Payslip, Rates, Run},
@@ -29,7 +29,8 @@ pub async fn set_rates(tx: &mut PgConnection, r: &Rates, brackets: &[Bracket]) -
     sqlx::query(
         "UPDATE payroll_rates SET sss_employee = $1, sss_employer = $2, sss_min_credit = $3, sss_max_credit = $4, \
          sss_ec_low = $5, sss_ec_high = $6, sss_ec_from = $7, philhealth = $8, philhealth_min_salary = $9, \
-         philhealth_max_salary = $10, pagibig_employee = $11, pagibig_employer = $12, pagibig_max_salary = $13, updated_at = now()",
+         philhealth_max_salary = $10, pagibig_employee = $11, pagibig_employer = $12, pagibig_max_salary = $13, \
+         night_rate = $14, rice_limit = $15, clothing_limit = $16, laundry_limit = $17, medical_limit = $18, benefits_limit = $19, updated_at = now()",
     )
     .bind(r.sss_employee)
     .bind(r.sss_employer)
@@ -44,6 +45,12 @@ pub async fn set_rates(tx: &mut PgConnection, r: &Rates, brackets: &[Bracket]) -
     .bind(r.pagibig_employee)
     .bind(r.pagibig_employer)
     .bind(r.pagibig_max_salary)
+    .bind(r.night_rate)
+    .bind(r.rice_limit)
+    .bind(r.clothing_limit)
+    .bind(r.laundry_limit)
+    .bind(r.medical_limit)
+    .bind(r.benefits_limit)
     .execute(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM tax_brackets")
@@ -152,7 +159,8 @@ pub async fn locked(db: &PgPool, day: NaiveDate) -> sqlx::Result<bool> {
 // Runs
 
 const RUN: &str = "SELECT r.id, r.starts_on, r.ends_on, r.status, p.full_name AS prepared_by, a.full_name AS approved_by, \
-     r.approved_at, r.released_at, r.note, t.* FROM payroll_runs r JOIN users p ON p.id = r.prepared_by \
+     r.approved_at, r.released_at, r.note, \
+     r.thirteenth, r.bonus_label, r.bonus_percent, r.bonus_centavos, t.* FROM payroll_runs r JOIN users p ON p.id = r.prepared_by \
      LEFT JOIN users a ON a.id = r.approved_by CROSS JOIN LATERAL (SELECT count(*) AS employees, \
      coalesce(sum(gross_centavos), 0)::bigint AS gross_centavos, coalesce(sum(deductions_centavos), 0)::bigint AS deductions_centavos, \
      coalesce(sum(net_centavos), 0)::bigint AS net_centavos, count(*) FILTER (WHERE problem <> '') AS problems \
@@ -203,6 +211,21 @@ pub async fn insert_run(db: &PgPool, from: NaiveDate, to: NaiveDate, by: i64) ->
     .bind(by)
     .fetch_one(db)
     .await
+}
+
+pub async fn set_extras(db: &PgPool, id: i64, e: &Extras) -> sqlx::Result<u64> {
+    let done = sqlx::query(
+        "UPDATE payroll_runs SET thirteenth = $2, bonus_label = $3, bonus_percent = $4, bonus_centavos = $5 \
+         WHERE id = $1 AND status = 'draft'",
+    )
+    .bind(id)
+    .bind(e.thirteenth)
+    .bind(e.bonus_label.trim())
+    .bind(e.bonus_percent)
+    .bind(e.bonus_centavos)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 pub async fn delete_draft(db: &PgPool, id: i64) -> sqlx::Result<u64> {
@@ -432,13 +455,39 @@ pub async fn earlier_in_month(
     ))
 }
 
+/// What an employee was already paid in the year.
+#[derive(sqlx::FromRow, Default, Clone)]
+pub struct Year {
+    pub employee_id: i64,
+    /// Basic pay less absences, lates and unpaid leave.
+    pub basic: i64,
+    pub thirteenth: i64,
+    /// 13th month pay and everything else under the yearly tax-free limit.
+    pub benefits: i64,
+}
+
+pub async fn earlier_in_year(tx: &mut PgConnection, before: NaiveDate) -> sqlx::Result<Vec<Year>> {
+    sqlx::query_as(
+        "SELECT s.employee_id, \
+         coalesce(sum(CASE WHEN l.code = 'basic' THEN l.amount_centavos WHEN l.kind = 'time' THEN -l.amount_centavos END), 0)::bigint AS basic, \
+         coalesce(sum(l.amount_centavos) FILTER (WHERE l.code = 'thirteenth'), 0)::bigint AS thirteenth, \
+         coalesce(sum(l.amount_centavos) FILTER (WHERE l.code IN ('thirteenth', 'bonus')), 0)::bigint AS benefits \
+         FROM payslip_lines l JOIN payslips s ON s.id = l.payslip_id JOIN payroll_runs r ON r.id = s.run_id \
+         WHERE r.starts_on >= date_trunc('year', $1::date)::date AND r.starts_on < $1 GROUP BY 1",
+    )
+    .bind(before)
+    .fetch_all(tx)
+    .await
+}
+
 pub async fn add_line(db: &PgPool, payslip_id: i64, l: &Line) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO payslip_lines (payslip_id, kind, code, label, amount_centavos, taxable, manual) \
-         VALUES ($1, $2, 'adjustment', $3, $4, $5, true)",
+         VALUES ($1, $2, $3, $4, $5, $6, true)",
     )
     .bind(payslip_id)
     .bind(&l.kind)
+    .bind(&l.code)
     .bind(&l.label)
     .bind(l.amount_centavos)
     .bind(l.taxable)

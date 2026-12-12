@@ -64,6 +64,18 @@ pub async fn delete(auth: Auth, app: web::Data<App>, id: web::Path<i64>) -> Resu
     Ok(HttpResponse::NoContent().finish())
 }
 
+pub async fn extras(
+    auth: Auth,
+    app: web::Data<App>,
+    id: web::Path<i64>,
+    body: web::Json<dto::Extras>,
+) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    check(&body.0)?;
+    service::set_extras(&app, &auth.user, *id, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
 pub async fn step(
     auth: Auth,
     app: web::Data<App>,
@@ -198,6 +210,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/payroll/runs/{id}", web::get().to(run))
         .route("/payroll/runs/{id}", web::delete().to(delete))
         .route("/payroll/runs/{id}/compute", web::post().to(recompute))
+        .route("/payroll/runs/{id}/extras", web::put().to(extras))
         .route("/payroll/runs/{id}/status", web::post().to(step))
         .route("/payroll/runs/{id}/register.csv", web::get().to(register))
         .route("/payroll/runs/{id}/bank.csv", web::get().to(bank))
