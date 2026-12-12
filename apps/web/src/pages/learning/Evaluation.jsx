@@ -29,6 +29,7 @@ export default function Evaluation() {
           <div class="mb-3 empty:hidden"><Message tone="danger">{error()}</Message></div>
           <Show when={data.latest.results.length} fallback={<p class="panel p-4 text-muted">No teachers have enrolled students in the covered subjects.</p>}>
             <DataTable
+              csv="evaluation-results"
               rows={data.latest.results}
               onSelect={(r) => navigate(`/evaluations/${params.id}/teachers/${r.teacher_id}`)}
               selectLabel="Open"

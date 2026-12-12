@@ -79,6 +79,7 @@ export function Days(props) {
   return (
     <Show when={shown().length} fallback={<p class="panel p-4 text-muted">Nothing recorded in this cutoff yet.</p>}>
       <DataTable
+        csv="time-record"
         rows={shown()}
         onSelect={props.onSelect}
         selectLabel={props.selectLabel}

@@ -111,7 +111,8 @@ function UserForm(props) {
 
 export default function UsersPage() {
   const [query, setQuery] = createSignal({ q: '', role: '', page: 1 })
-  const [users, { refetch }] = createResource(query, (p) => api(`/users?${new URLSearchParams(p)}`))
+  const load = (p) => api(`/users?${new URLSearchParams(p)}`)
+  const [users, { refetch }] = createResource(query, load)
   const [roles] = createResource(() => api('/roles'))
   const [editing, setEditing] = createSignal(null) // null: closed, {user}: open
 
@@ -143,6 +144,8 @@ export default function UsersPage() {
         {(rows) => (
           <>
             <DataTable
+              csv="users"
+              load={(page) => load({ ...query(), page })}
               rows={rows()}
               onSelect={(user) => setEditing({ user })}
               columns={[

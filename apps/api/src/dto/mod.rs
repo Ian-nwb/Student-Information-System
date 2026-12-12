@@ -87,5 +87,6 @@ pub mod leave;
 pub mod library;
 pub mod lms;
 pub mod payroll;
+pub mod reports;
 pub mod setup;
 pub mod tickets;

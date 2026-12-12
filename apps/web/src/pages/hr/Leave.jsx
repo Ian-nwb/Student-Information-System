@@ -81,7 +81,8 @@ function CarryOver(props) {
 /** HR and the Owner: everyone's leave requests. */
 export default function Leave() {
   const [filter, setFilter] = createSignal({ status: 'pending', q: '', page: 1 })
-  const [list, { refetch }] = createResource(filter, (f) => api(`/hr/leave?status=${f.status}&q=${encodeURIComponent(f.q)}&page=${f.page}`))
+  const load = (f) => api(`/hr/leave?status=${f.status}&q=${encodeURIComponent(f.q)}&page=${f.page}`)
+  const [list, { refetch }] = createResource(filter, load)
   const [drawer, setDrawer] = createSignal(null) // 'types' | 'carry' | a request
   const set = (patch) => setFilter({ ...filter(), page: 1, ...patch })
   const done = () => { setDrawer(null); refetch() }
@@ -104,6 +105,8 @@ export default function Leave() {
         {(rows) => (
           <>
             <DataTable
+              csv="leave-requests"
+              load={(page) => load({ ...filter(), page })}
               rows={rows()}
               onSelect={setDrawer}
               selectLabel="Review"

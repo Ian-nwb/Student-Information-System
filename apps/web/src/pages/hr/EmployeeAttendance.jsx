@@ -55,6 +55,7 @@ export default function EmployeeAttendance() {
       <Async resource={data} refetch={refetch} rows={(l) => l.filter(matches)} empty={q() ? 'No employees match.' : 'No employee records for this cutoff. Add them under Employees.'}>
         {(rows) => (
           <DataTable
+            csv="employee-attendance"
             rows={rows()}
             columns={[
               { label: 'Employee', cell: (r) => <><A href={link(r)} class="font-medium underline-offset-2 hover:underline">{r.full_name}</A><span class="block text-xs text-muted">{r.position}, {r.department}</span></> },

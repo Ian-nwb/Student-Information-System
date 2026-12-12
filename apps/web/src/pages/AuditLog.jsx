@@ -3,8 +3,9 @@ import { Async, DataTable, PageHeader, Pager, when } from '../components/ui'
 import { api } from '../lib/api'
 
 export default function AuditLog() {
+  const load = (p) => api(`/audit-logs?page=${p}`)
   const [page, setPage] = createSignal(1)
-  const [log, { refetch }] = createResource(page, (p) => api(`/audit-logs?page=${p}`))
+  const [log, { refetch }] = createResource(page, load)
   return (
     <>
       <PageHeader title="Audit log" />
@@ -12,6 +13,8 @@ export default function AuditLog() {
         {(rows) => (
           <>
             <DataTable
+              csv="audit-log"
+              load={load}
               rows={rows()}
               columns={[
                 { label: 'When', cell: (r) => <span class="whitespace-nowrap">{when(r.created_at)}</span> },

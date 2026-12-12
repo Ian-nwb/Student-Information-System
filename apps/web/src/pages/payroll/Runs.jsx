@@ -66,6 +66,7 @@ export default function Runs() {
       <Async resource={runs} refetch={refetch} empty="No payroll prepared yet.">
         {(rows) => (
           <DataTable
+            csv="payroll-runs"
             rows={rows()}
             onSelect={(r) => navigate(`/payroll/${r.id}`)}
             selectLabel="Open"

@@ -13,6 +13,8 @@ function Entries(props) {
   const navigate = useNavigate()
   return (
     <DataTable
+      csv="e-library"
+      load={props.load}
       rows={props.rows}
       onSelect={(e) => navigate(`/library/${e.id}`)}
       selectLabel="Open"
@@ -36,7 +38,8 @@ function Entries(props) {
 export default function Library() {
   const manages = can('library.manage')
   const [filter, setFilter] = createSignal({ q: '', strand: '', school_year: '', status: '', page: 1 })
-  const [list, { refetch }] = createResource(filter, (f) => api(`/library?${new URLSearchParams(f)}`))
+  const load = (f) => api(`/library?${new URLSearchParams(f)}`)
+  const [list, { refetch }] = createResource(filter, load)
   const [mine, { refetch: refetchMine }] = createResource(() => can('library.submit'), () => api('/library/mine'))
   const [adding, setAdding] = createSignal(false)
   const set = (patch) => setFilter({ ...filter(), page: 1, ...patch })
@@ -63,7 +66,7 @@ export default function Library() {
       <Async resource={list} refetch={refetch} rows={(l) => l.rows} empty="No research matches.">
         {(rows) => (
           <>
-            <Entries rows={rows()} status={manages} />
+            <Entries rows={rows()} load={(page) => load({ ...filter(), page })} status={manages} />
             <Pager total={list.latest.total} size={list.latest.page_size} page={filter().page} onPage={(page) => setFilter({ ...filter(), page })} />
           </>
         )}

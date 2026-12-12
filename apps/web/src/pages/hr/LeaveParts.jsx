@@ -41,6 +41,7 @@ export function Requests(props) {
   return (
     <Show when={props.rows.length} fallback={<p class="panel p-4 text-muted">No leave filed yet.</p>}>
       <DataTable
+        csv="leave"
         rows={props.rows}
         onSelect={props.onSelect}
         selectLabel="Details"

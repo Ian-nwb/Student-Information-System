@@ -123,7 +123,7 @@ pub async fn statement_due_dates(db: &PgPool, enrollment_id: i64) -> sqlx::Resul
 }
 
 /// total is the fees less discounts; paid is posted payments less refunds.
-const TOTALS: &str = "coalesce((SELECT sum(amount_centavos) FROM enrollment_fees f WHERE f.enrollment_id = e.id), 0)::bigint AS fees_centavos, \
+pub const TOTALS: &str = "coalesce((SELECT sum(amount_centavos) FROM enrollment_fees f WHERE f.enrollment_id = e.id), 0)::bigint AS fees_centavos, \
      (coalesce((SELECT sum(amount_centavos) FROM enrollment_fees f WHERE f.enrollment_id = e.id), 0) \
       - coalesce((SELECT sum(amount_centavos) FROM enrollment_discounts d WHERE d.enrollment_id = e.id), 0))::bigint AS total_centavos, \
      (coalesce((SELECT sum(amount_centavos) FROM payments p WHERE p.enrollment_id = e.id AND p.status = 'posted'), 0) \

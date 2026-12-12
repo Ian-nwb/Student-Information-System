@@ -52,6 +52,7 @@ export default function Loans() {
       <Async resource={loans} refetch={refetch} empty="No loans or recurring deductions.">
         {(rows) => (
           <DataTable
+            csv="loans"
             rows={rows()}
             columns={[
               { label: 'Employee', cell: (l) => <span class="font-medium">{l.full_name}</span> },

@@ -13,6 +13,7 @@ export default function MyPayslips() {
       <Async resource={slips} refetch={refetch} empty="No payslips yet. You are notified when one is released.">
         {(rows) => (
           <DataTable
+            csv="my-payslips"
             rows={rows()}
             onSelect={(s) => navigate(`/payslips/${s.id}`)}
             selectLabel="Open"

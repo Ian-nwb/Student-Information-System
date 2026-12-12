@@ -68,6 +68,10 @@ const RateTeachers = lazy(() => import('./pages/learning/RateTeachers'))
 const MyTickets = lazy(() => import('./pages/tickets/MyTickets'))
 const TicketQueue = lazy(() => import('./pages/tickets/Queue'))
 const Ticket = lazy(() => import('./pages/tickets/Ticket'))
+const EnrollmentSummary = lazy(() => import('./pages/reports/EnrollmentSummary'))
+const Collections = lazy(() => import('./pages/reports/Collections'))
+const TicketSummary = lazy(() => import('./pages/reports/TicketSummary'))
+const ClassList = lazy(() => import('./pages/reports/ClassList'))
 const MyLeave = lazy(() => import('./pages/hr/MyLeave'))
 const Leave = lazy(() => import('./pages/hr/Leave'))
 const EmployeeLeave = lazy(() => import('./pages/hr/EmployeeLeave'))
@@ -138,6 +142,10 @@ function App() {
         <Route path="/my/time-record" component={guard(MyTimeRecord)} />
         <Route path="/setup/holidays" component={guard(Holidays, 'holidays.manage')} />
         <Route path="/my/leave" component={guard(MyLeave)} />
+        <Route path="/reports/enrollment" component={guard(EnrollmentSummary, 'enrollment.view')} />
+        <Route path="/reports/collections" component={guard(Collections, 'billing.view')} />
+        <Route path="/reports/tickets" component={guard(TicketSummary, ['tickets.maintenance', 'tickets.it'])} />
+        <Route path="/sections/:id/class-list" component={guard(ClassList, 'setup.view')} />
         <Route path="/my/tickets" component={guard(MyTickets, 'tickets.file')} />
         <Route path="/tickets" component={guard(TicketQueue, ['tickets.maintenance', 'tickets.it'])} />
         <Route path="/tickets/:id" component={guard(Ticket)} />

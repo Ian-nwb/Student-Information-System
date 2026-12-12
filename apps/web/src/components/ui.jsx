@@ -1,5 +1,6 @@
-import { X } from 'lucide-solid'
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { Download, X } from 'lucide-solid'
+import { createEffect, createSignal, For, getOwner, Show } from 'solid-js'
+import { allRows, download, toCsv } from '../lib/csv'
 
 export const when = (iso) =>
   new Date(iso).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })
@@ -34,7 +35,7 @@ export function PageHeader(props) {
   return (
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-xl font-semibold">{props.title}</h1>
-      <div class="flex gap-2">{props.children}</div>
+      <div class="flex flex-wrap gap-2">{props.children}</div>
     </div>
   )
 }
@@ -72,11 +73,32 @@ export function Async(props) {
   )
 }
 
-/** A table from tablet width up, a tappable list on phones. */
+/** Saves rows as a CSV file. With `load(page)` the file has every page of a paged list. */
+export function CsvButton(props) {
+  const owner = getOwner()
+  const { busy, error, run } = createAction()
+  const save = () => run(async () => {
+    const { rows, cut } = props.load ? await allRows(props.load) : { rows: props.rows, cut: false }
+    download(`${props.name}-${manila()}`, toCsv(props.columns, rows, owner))
+    if (cut) throw new Error(`The list is too long for one file, so it has the first ${rows.length} rows. Use the filters to get the rest.`)
+  })
+  return (
+    <div class="mt-2 space-y-2 print:hidden">
+      <button class="btn" disabled={busy()} onClick={save}><Download size={16} /> {busy() ? 'Preparing' : 'Download CSV'}</button>
+      <Message tone="danger">{error()}</Message>
+    </div>
+  )
+}
+
+/**
+ * A table from tablet width up and on paper, a tappable list on phones.
+ * `csv` names the download of these rows. A paged list also gives `load(page)`,
+ * so the file has every page of the current filters.
+ */
 export function DataTable(props) {
   return (
     <>
-      <ul class="panel divide-y divide-line md:hidden">
+      <ul class="panel divide-y divide-line md:hidden print:hidden">
         <For each={props.rows}>
           {(row) => (
             <li>
@@ -89,13 +111,13 @@ export function DataTable(props) {
           )}
         </For>
       </ul>
-      <div class="panel hidden overflow-x-auto md:block">
+      <div class="panel hidden overflow-x-auto md:block print:block print:border-0">
         <table class="w-full text-left text-sm">
           <thead class="border-b border-line text-muted">
             <tr>
               <For each={props.columns}>{(c) => <th class="px-4 py-2 font-medium">{c.label}</th>}</For>
               <Show when={props.onSelect}>
-                <th class="px-4 py-2"><span class="sr-only">Actions</span></th>
+                <th class="px-4 py-2 print:hidden"><span class="sr-only">Actions</span></th>
               </Show>
             </tr>
           </thead>
@@ -105,7 +127,7 @@ export function DataTable(props) {
                 <tr>
                   <For each={props.columns}>{(c) => <td class="px-4 py-2 align-top">{c.cell(row)}</td>}</For>
                   <Show when={props.onSelect}>
-                    <td class="px-4 py-1 text-right">
+                    <td class="px-4 py-1 text-right print:hidden">
                       <button class="btn" onClick={() => props.onSelect(row)}>{props.selectLabel ?? 'Edit'}</button>
                     </td>
                   </Show>
@@ -115,6 +137,7 @@ export function DataTable(props) {
           </tbody>
         </table>
       </div>
+      <Show when={props.csv}><CsvButton name={props.csv} rows={props.rows} columns={props.columns} load={props.load} /></Show>
     </>
   )
 }

@@ -19,6 +19,7 @@ export default function Evaluations() {
       <Async resource={forms} refetch={refetch} empty="No evaluations yet.">
         {(rows) => (
           <DataTable
+            csv="evaluations"
             rows={rows()}
             onSelect={(f) => navigate(`/evaluations/${f.id}`)}
             selectLabel="Open"

@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, BookOpenText, Inbox, Library, LifeBuoy, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { Banknote, BookOpenText, ChartNoAxesColumn, HandCoins, ListChecks, Inbox, Library, LifeBuoy, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut, STAFF } from '../lib/session'
 import ChildSwitcher from './ChildSwitcher'
@@ -33,6 +33,9 @@ const NAV = [
   { group: 'Human resources', href: '/hr/leave', label: 'Leave', icon: CalendarCheck, permission: 'hr.manage' },
   { group: 'Human resources', href: '/payroll', label: 'Payroll', icon: Banknote, permission: 'hr.manage', end: false },
   { group: 'Facilities and IT', href: '/tickets', label: 'Ticket queue', icon: Inbox, permission: ['tickets.maintenance', 'tickets.it'], end: false },
+  { group: 'Reports', href: '/reports/enrollment', label: 'Enrollment summary', icon: ChartNoAxesColumn, permission: 'enrollment.view' },
+  { group: 'Reports', href: '/reports/collections', label: 'Collection report', icon: HandCoins, permission: 'billing.view' },
+  { group: 'Reports', href: '/reports/tickets', label: 'Ticket summary', icon: ListChecks, permission: ['tickets.maintenance', 'tickets.it'] },
   { group: 'School setup', href: '/setup/school-years', label: 'School years', icon: CalendarRange, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/sections', label: 'Sections and schedules', icon: LayoutGrid, permission: 'setup.view', end: false },
   { group: 'School setup', href: '/setup/subjects', label: 'Subjects', icon: BookOpen, permission: 'setup.view' },

@@ -44,6 +44,7 @@ export default function Rooms() {
       <Async resource={data} refetch={refetch} rows={(d) => d.rooms} empty="No rooms yet. Rooms are optional, but adding them lets the schedule catch double-booked rooms.">
         {(rows) => (
           <DataTable
+            csv="rooms"
             rows={rows()}
             onSelect={manage ? (room) => setEditing({ room }) : undefined}
             columns={[{ label: 'Room', cell: (r) => r.name }]}

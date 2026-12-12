@@ -220,6 +220,7 @@ export default function Statement() {
 
           <h2 class="mb-2 font-semibold">Payment schedule</h2>
           <DataTable
+            csv="installments"
             rows={s.latest.installments}
             columns={[
               { label: 'Installment', cell: (i) => i.label },

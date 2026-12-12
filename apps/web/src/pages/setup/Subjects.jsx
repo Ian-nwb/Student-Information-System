@@ -74,6 +74,7 @@ export default function Subjects() {
       <Async resource={subjects} refetch={refetch} empty="No subjects for this grade level yet.">
         {(rows) => (
           <DataTable
+            csv="subjects"
             rows={rows()}
             onSelect={manage ? (subject) => setEditing({ subject }) : undefined}
             columns={[

@@ -10,7 +10,8 @@ const TABS = [['pending', 'To verify'], ['posted', 'Posted'], ['rejected', 'Reje
 
 export default function Payments() {
   const [filter, setFilter] = createSignal({ status: 'pending', page: 1 })
-  const [list, { refetch }] = createResource(filter, (f) => api(`/billing/payments?status=${f.status}&page=${f.page}`))
+  const load = (f) => api(`/billing/payments?status=${f.status}&page=${f.page}`)
+  const [list, { refetch }] = createResource(filter, load)
   const [reviewing, setReviewing] = createSignal(null)
   const manage = can('billing.manage')
 
@@ -41,6 +42,8 @@ export default function Payments() {
         {(rows) => (
           <>
             <DataTable
+              csv="payments"
+              load={(page) => load({ ...filter(), page })}
               rows={rows()}
               onSelect={manage && filter().status === 'pending' ? setReviewing : undefined}
               selectLabel="Review"

@@ -71,6 +71,7 @@ export default function Grades() {
       <Async resource={sheets} refetch={refetch} rows={shown} empty="No class records match.">
         {(rows) => (
           <DataTable
+            csv="grades"
             rows={rows()}
             columns={[
               { label: 'Class', cell: (s) => `${s.grade_level} ${s.section}` },

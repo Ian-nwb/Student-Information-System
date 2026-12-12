@@ -18,6 +18,7 @@ export default function Classes() {
       <Async resource={classes} refetch={refetch} rows={match} empty={q() ? 'No classes match.' : 'No classes this school year.'}>
         {(rows) => (
           <DataTable
+            csv="classes"
             rows={rows()}
             onSelect={(c) => navigate(`/classes/${c.offering_id}`)}
             selectLabel="Open"

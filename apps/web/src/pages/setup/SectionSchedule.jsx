@@ -134,6 +134,7 @@ export default function SectionSchedule() {
         <Show when={can('attendance.view')}>
           <A href={`/sections/${params.id}/attendance`} class="btn">Attendance and report cards</A>
         </Show>
+        <A href={`/sections/${params.id}/class-list`} class="btn">Class list</A>
         <Show when={manage && section.latest}>
           <button class="btn" onClick={() => setDrawer({ kind: 'section' })}><Pencil size={16} /> Edit section</button>
           <button class="btn btn-primary" onClick={() => setDrawer({ kind: 'offering' })}><Plus size={16} /> Add subject</button>

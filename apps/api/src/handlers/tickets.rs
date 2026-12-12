@@ -61,11 +61,7 @@ pub async fn queue(
     app: web::Data<App>,
     q: web::Query<dto::Filter>,
 ) -> Result<HttpResponse> {
-    let departments: Vec<String> = service::DEPARTMENTS
-        .iter()
-        .filter(|d| service::handles(&auth, d) && (q.department.is_empty() || q.department == **d))
-        .map(|d| d.to_string())
-        .collect();
+    let departments = service::departments(&auth, &q.department);
     if departments.is_empty() {
         return Err(AppError::Forbidden("You do not have access to this"));
     }

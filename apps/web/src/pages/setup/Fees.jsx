@@ -79,6 +79,7 @@ export default function Fees() {
           {(rows) => (
             <>
               <DataTable
+                csv="fees"
                 rows={rows()}
                 onSelect={manage ? (fee) => setEditing({ fee }) : undefined}
                 columns={[

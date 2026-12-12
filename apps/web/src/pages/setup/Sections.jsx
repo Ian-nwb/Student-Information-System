@@ -42,6 +42,7 @@ export default function Sections() {
         <Async resource={sections} refetch={refetch} empty="No sections for this school year yet.">
           {(rows) => (
             <DataTable
+              csv="sections"
               rows={rows()}
               selectLabel="Open"
               onSelect={(s) => navigate(`/setup/sections/${s.id}`)}

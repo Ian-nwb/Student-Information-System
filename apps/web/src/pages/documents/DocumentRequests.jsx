@@ -51,7 +51,8 @@ function TypesForm() {
 
 export default function DocumentRequests() {
   const [filter, setFilter] = createSignal({ status: 'open', q: '', page: 1 })
-  const [list, { refetch }] = createResource(filter, (f) => api(`/document-requests?status=${f.status}&q=${encodeURIComponent(f.q)}&page=${f.page}`))
+  const load = (f) => api(`/document-requests?status=${f.status}&q=${encodeURIComponent(f.q)}&page=${f.page}`)
+  const [list, { refetch }] = createResource(filter, load)
   const [editing, setEditing] = createSignal(false)
   const set = (patch) => setFilter({ ...filter(), page: 1, ...patch })
   let timer
@@ -78,6 +79,8 @@ export default function DocumentRequests() {
         {(rows) => (
           <>
             <DataTable
+              csv="document-requests"
+              load={(page) => load({ ...filter(), page })}
               rows={rows()}
               columns={[
                 { label: 'Ref.', cell: (r) => <A href={`/document-requests/${r.id}`} class="font-mono whitespace-nowrap underline-offset-2 hover:underline">{docRef(r.id)}</A> },

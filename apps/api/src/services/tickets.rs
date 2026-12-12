@@ -10,7 +10,7 @@ use crate::{
     services::storage,
 };
 
-pub const DEPARTMENTS: [&str; 2] = ["maintenance", "it"];
+const DEPARTMENTS: [&str; 2] = ["maintenance", "it"];
 const PRIORITIES: [&str; 4] = ["low", "normal", "high", "urgent"];
 
 pub fn categories(department: &str) -> &'static [&'static str] {
@@ -48,6 +48,15 @@ pub fn reference(id: i64) -> String {
 /// Whether the user works the queue of this department.
 pub fn handles(auth: &Auth, department: &str) -> bool {
     auth.can(&format!("tickets.{department}"))
+}
+
+/// The departments the user handles, or only the one asked for.
+pub fn departments(auth: &Auth, only: &str) -> Vec<String> {
+    DEPARTMENTS
+        .iter()
+        .filter(|d| handles(auth, d) && (only.is_empty() || only == **d))
+        .map(|d| d.to_string())
+        .collect()
 }
 
 pub async fn file_ticket(

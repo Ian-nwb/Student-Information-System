@@ -9,6 +9,8 @@ export default function TicketTable(props) {
   const navigate = useNavigate()
   return (
     <DataTable
+      csv="tickets"
+      load={props.load}
       rows={props.rows}
       onSelect={(t) => navigate(`/tickets/${t.id}`)}
       selectLabel="Open"

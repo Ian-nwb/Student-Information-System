@@ -8,7 +8,8 @@ import TicketTable from './TicketTable'
 export default function Queue() {
   const both = myDepartments().length > 1
   const [filter, setFilter] = createSignal({ department: '', status: 'active', q: '', page: 1 })
-  const [list, { refetch }] = createResource(filter, (f) => api(`/tickets?${new URLSearchParams(f)}`))
+  const load = (f) => api(`/tickets?${new URLSearchParams(f)}`)
+  const [list, { refetch }] = createResource(filter, load)
   const set = (patch) => setFilter({ ...filter(), page: 1, ...patch })
   let timer
   const search = (q) => { clearTimeout(timer); timer = setTimeout(() => set({ q }), 250) }
@@ -29,7 +30,7 @@ export default function Queue() {
       <Async resource={list} refetch={refetch} rows={(l) => l.rows} empty="No tickets here.">
         {(rows) => (
           <>
-            <TicketTable rows={rows()} department={both} queue />
+            <TicketTable rows={rows()} load={(page) => load({ ...filter(), page })} department={both} queue />
             <Pager total={list.latest.total} size={list.latest.page_size} page={filter().page} onPage={(page) => setFilter({ ...filter(), page })} />
           </>
         )}

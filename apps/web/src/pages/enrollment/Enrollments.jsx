@@ -52,10 +52,9 @@ export default function Enrollments() {
     const all = periods.latest ?? []
     return all.find((p) => p.id === filter().year) ?? all.find((p) => p.is_open) ?? all.find((p) => p.is_current) ?? all[0]
   }
-  const [list, { refetch }] = createResource(
-    () => year() && { ...filter(), year: year().id },
-    (f) => api(`/enrollments?school_year_id=${f.year}&status=${f.status}&q=${encodeURIComponent(f.q)}&page=${f.page}${f.grade === '' ? '' : `&grade_level_id=${f.grade}`}`),
-  )
+  const load = (f) => api(`/enrollments?school_year_id=${f.year}&status=${f.status}&q=${encodeURIComponent(f.q)}&page=${f.page}${f.grade === '' ? '' : `&grade_level_id=${f.grade}`}`)
+  const query = () => year() && { ...filter(), year: year().id }
+  const [list, { refetch }] = createResource(query, load)
   const [editing, setEditing] = createSignal(false)
   const set = (patch) => setFilter({ ...filter(), page: 1, ...patch })
   let timer
@@ -100,6 +99,8 @@ export default function Enrollments() {
           {(rows) => (
             <>
               <DataTable
+                csv="enrollment"
+                load={(page) => load({ ...query(), page })}
                 rows={rows()}
                 columns={[
                   { label: 'Ref.', cell: (r) => <span class="font-mono tabular-nums">APP-{String(r.id).padStart(6, '0')}</span> },

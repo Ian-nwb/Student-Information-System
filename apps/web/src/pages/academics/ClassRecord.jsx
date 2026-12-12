@@ -2,7 +2,7 @@ import { A, useNavigate, useParams } from '@solidjs/router'
 import { ChevronLeft } from 'lucide-solid'
 import { createComputed, createResource, createSignal, For, Show } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { Badge, createAction, Drawer, Field, Message, PageHeader, when } from '../../components/ui'
+import { CsvButton, Badge, createAction, Drawer, Field, Message, PageHeader, when } from '../../components/ui'
 import { api } from '../../lib/api'
 import { hundredths, initialGrade, SHEET_STATUSES, sheetTone, transmute } from '../../lib/academics'
 import { can } from '../../lib/session'
@@ -192,6 +192,18 @@ export default function ClassRecord() {
                 </tbody>
               </table>
             </div>
+            <CsvButton
+              name={`class-record-${v().class.subject_code}-quarter-${v().quarter}`}
+              rows={v().rows}
+              columns={[
+                { label: 'Student no.', cell: (r) => r.student_number },
+                { label: 'Learner', cell: (r) => r.name },
+                { label: 'Sex', cell: (r) => (r.sex === 'female' ? 'Female' : 'Male') },
+                ...COMPONENTS.map(([k, label]) => ({ label: `${label} (of ${max[k]})`, cell: (r) => scores[r.enrollment_id]?.[k] })),
+                { label: 'Initial grade', cell: (r) => (computed(r.enrollment_id) ? hundredths(computed(r.enrollment_id)[0]) : '') },
+                { label: 'Grade', cell: (r) => computed(r.enrollment_id)?.[1] },
+              ]}
+            />
             <Show when={v().can_edit}>
               <div class="mt-4 flex flex-wrap items-center gap-2">
                 <button class="btn" disabled={busy()} onClick={save}>Save draft</button>

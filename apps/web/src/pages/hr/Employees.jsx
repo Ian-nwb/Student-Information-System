@@ -153,6 +153,7 @@ export default function Employees() {
       <Async resource={data} refetch={refetch} rows={(d) => d.rows.filter(matches)} empty={q() ? 'No employees match.' : 'No employee records yet. Add one for each staff account.'}>
         {(rows) => (
           <DataTable
+            csv="employees"
             rows={rows()}
             onSelect={(employee) => setEditing({ employee })}
             columns={[

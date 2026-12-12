@@ -66,6 +66,7 @@ export default function SchoolYears() {
       <Async resource={data} refetch={refetch} rows={(d) => d.school_years} empty="No school years yet. Create the first one to start setting up sections and fees.">
         {(rows) => (
           <DataTable
+            csv="school-years"
             rows={rows()}
             onSelect={manage ? (year) => setEditing({ year }) : undefined}
             columns={[

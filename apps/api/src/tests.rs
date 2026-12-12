@@ -4134,3 +4134,102 @@ async fn ticket_flow(db: PgPool) {
         1
     );
 }
+
+/// Report totals agree with the pages they summarize.
+#[sqlx::test]
+async fn reports_add_up(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let none = || None::<Value>;
+    let owner = sign_in!(srv, "teresita.lacson@example.com", PASSWORD);
+    let cashier = sign_in!(srv, "jocelyn.ramos@example.com", PASSWORD);
+    let registrar = sign_in!(srv, "liza.mendoza@example.com", PASSWORD);
+    let it = sign_in!(srv, "kevin.lim@example.com", PASSWORD);
+    let sum = |rows: &Value, key: &str| -> i64 {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r[key].as_i64().unwrap())
+            .sum()
+    };
+    assert_eq!(call!(srv, GET, "/api/dashboard", registrar, none()).0, 403);
+    let (status, board, _) = call!(srv, GET, "/api/dashboard", owner, none());
+    assert_eq!(status, 200, "{board}");
+
+    // Enrollment, against the enrollment list.
+    let year: i64 = sqlx::query_scalar("SELECT id FROM school_years WHERE is_current")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let path = format!("/api/reports/enrollment?school_year_id={year}");
+    let (_, grades, _) = call!(srv, GET, &path, registrar, none());
+    assert_eq!(grades, board["enrollment"]);
+    for (status, key) in [
+        ("enrolled", "enrolled"),
+        ("dropped", "dropped"),
+        ("registered", "registered"),
+    ] {
+        let path = format!("/api/enrollments?school_year_id={year}&status={status}&q=");
+        let listed = call!(srv, GET, &path, registrar, none()).1["total"].clone();
+        assert_eq!(json!(sum(&grades, key)), listed, "{status}");
+    }
+    assert_eq!(
+        sum(&grades, "male") + sum(&grades, "female"),
+        sum(&grades, "enrolled")
+    );
+
+    // Receivables, against every statement of account.
+    let (mut billed, mut paid, mut page) = (0, 0, 1);
+    loop {
+        let path =
+            format!("/api/billing/statements?school_year_id={year}&q=&unpaid=false&page={page}");
+        let rows = call!(srv, GET, &path, cashier, none()).1["rows"].clone();
+        if rows.as_array().unwrap().is_empty() {
+            break;
+        }
+        billed += sum(&rows, "total_centavos");
+        paid += sum(&rows, "paid_centavos");
+        page += 1;
+    }
+    assert!(billed > paid && paid > 0);
+    assert_eq!(board["receivables"]["billed_centavos"], billed);
+    assert_eq!(board["receivables"]["collected_centavos"], paid);
+
+    // Collections: late evening in Manila belongs to that day, not to the next or previous one.
+    sqlx::query("UPDATE payments SET decided_at = '2031-03-09 23:30+08' WHERE id = (SELECT min(id) FROM payments WHERE status = 'posted')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let day = |d: &str| format!("/api/reports/collections?from={d}&to={d}");
+    let (_, rows, _) = call!(srv, GET, &day("2031-03-09"), cashier, none());
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["day"], "2031-03-09");
+    assert_eq!(
+        call!(srv, GET, &day("2031-03-10"), cashier, none()).1,
+        json!([])
+    );
+    assert_eq!(
+        call!(srv, GET, &day("2031-03-09"), registrar, none()).0,
+        403
+    );
+    let long = "/api/reports/collections?from=2020-01-01&to=2026-01-01";
+    assert_eq!(call!(srv, GET, long, cashier, none()).0, 400);
+
+    // Each department reports on its own tickets.
+    let today = services::billing::today();
+    let path = format!(
+        "/api/reports/tickets?from={}&to={today}",
+        today - chrono::Days::new(60)
+    );
+    let (_, own, _) = call!(srv, GET, &path, it, none());
+    assert_eq!(sum(&own, "filed"), 4);
+    assert!(
+        own.as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["department"] == "it")
+    );
+    assert_eq!(sum(&call!(srv, GET, &path, owner, none()).1, "filed"), 8);
+    assert_eq!(call!(srv, GET, &path, cashier, none()).0, 403);
+}
