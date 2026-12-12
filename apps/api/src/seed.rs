@@ -10,7 +10,7 @@ use crate::{
     error::{AppError, Result},
     models::User,
     repositories::users,
-    services::{academics, auth, billing, documents, enrollment, hr, setup},
+    services::{academics, auth, billing, documents, enrollment, hr, leave, setup},
 };
 
 const PROOF: &[u8] = include_bytes!("../seed/proof-of-payment.png");
@@ -1358,6 +1358,78 @@ async fn employees(
         };
         hr::create_employee(app, owner, employee).await?;
     }
+    // Leave taken, waiting for a decision, and rejected. Whole weeks, so a run of holidays cannot empty one.
+    let vacation = dto::leave::TypeDays {
+        days: 5.0,
+        carry_over: 5.0,
+    };
+    leave::set_type_days(app, hr_staff, "vacation", vacation).await?;
+    let monday = today - Days::new(today.weekday().num_days_from_monday().into());
+    for (name, kind, weeks, last_day, reason, status) in [
+        (
+            "Gloria Manalo",
+            "sick",
+            -2,
+            3,
+            "Flu, with a medical certificate",
+            "approved",
+        ),
+        (
+            "Isidro Tolentino",
+            "vacation",
+            -1,
+            4,
+            "Family trip to Iloilo",
+            "approved",
+        ),
+        (
+            "Nestor Robles",
+            "vacation",
+            1,
+            4,
+            "Home repairs",
+            "rejected",
+        ),
+        (
+            "Marilou Evangelista",
+            "emergency",
+            1,
+            3,
+            "Parent is having surgery",
+            "",
+        ),
+        ("Ana Javier", "vacation", 2, 4, "Family reunion", ""),
+        ("Arnel Pascual", "vacation", 3, 4, "Family trip", ""),
+    ] {
+        let email = format!("{}@example.com", name.to_lowercase().replace(' ', "."));
+        let user = users::by_email(&app.db, &email)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let starts_on = monday + chrono::Duration::weeks(weeks);
+        let request = dto::leave::NewLeave {
+            leave_type: kind.into(),
+            starts_on,
+            ends_on: starts_on + Days::new(last_day),
+            half: None,
+            reason: reason.into(),
+        };
+        leave::file(app, &user, request).await?;
+        if !status.is_empty() {
+            let id: i64 = sqlx::query_scalar("SELECT max(id) FROM leave_requests")
+                .fetch_one(&app.db)
+                .await?;
+            let note = if status == "rejected" {
+                "Quarterly assessments are that week"
+            } else {
+                ""
+            };
+            let decision = dto::leave::Decision {
+                status: status.into(),
+                note: note.into(),
+            };
+            leave::decide(app, hr_staff, id, decision).await?;
+        }
+    }
     // Mostly on time, some late or early out, a few absences and forgotten time outs.
     sqlx::query(
         "INSERT INTO time_entries (employee_id, day, time_in, time_out) \
@@ -1368,7 +1440,8 @@ async fn employees(
          CROSS JOIN LATERAL (SELECT g::date AS day FROM generate_series($1::date, $2::date - 1, interval '1 day') g) d \
          CROSS JOIN LATERAL (SELECT abs(hashtext(e.employee_number || d.day::text)) % 1000 AS a, \
          abs(hashtext(d.day::text || e.employee_number)) % 1000 AS b) x \
-         WHERE extract(isodow FROM d.day) = s.day AND a < 980 AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.day = d.day)",
+         WHERE extract(isodow FROM d.day) = s.day AND a < 980 AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.day = d.day) \
+         AND NOT EXISTS (SELECT 1 FROM counted_leave_days l WHERE l.employee_id = e.id AND l.day = d.day AND l.status = 'approved')",
     )
     .bind(starts_on)
     .bind(today)

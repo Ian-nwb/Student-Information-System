@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { Banknote, CalendarCheck, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut, STAFF } from '../lib/session'
 import ChildSwitcher from './ChildSwitcher'
@@ -11,6 +11,7 @@ const NAV = [
   { group: 'General', href: '/', label: 'Home', icon: House },
   { group: 'General', href: '/notifications', label: 'Notifications', icon: Bell },
   { group: 'General', href: '/my/time-record', label: 'My time record', icon: Clock, role: STAFF },
+  { group: 'General', href: '/my/leave', label: 'My leave', icon: CalendarOff, role: STAFF },
   { group: 'General', href: '/my/documents', label: 'Documents', icon: FileText, role: ['student', 'parent'] },
   { group: 'General', href: '/my/schedule', label: 'My schedule', icon: CalendarClock, role: 'faculty' },
   { group: 'General', href: '/my/classes', label: 'My classes', icon: NotebookPen, role: 'faculty' },
@@ -22,6 +23,7 @@ const NAV = [
   { group: 'Cashier', href: '/billing/statements', label: 'Statements of account', icon: ReceiptText, permission: 'billing.view' },
   { group: 'Human resources', href: '/hr/employees', label: 'Employees', icon: ContactRound, permission: 'hr.manage' },
   { group: 'Human resources', href: '/hr/attendance', label: 'Employee attendance', icon: UserCheck, permission: 'hr.manage', end: false },
+  { group: 'Human resources', href: '/hr/leave', label: 'Leave', icon: CalendarCheck, permission: 'hr.manage' },
   { group: 'School setup', href: '/setup/school-years', label: 'School years', icon: CalendarRange, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/sections', label: 'Sections and schedules', icon: LayoutGrid, permission: 'setup.view', end: false },
   { group: 'School setup', href: '/setup/subjects', label: 'Subjects', icon: BookOpen, permission: 'setup.view' },

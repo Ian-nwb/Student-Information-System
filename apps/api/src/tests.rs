@@ -2685,7 +2685,7 @@ async fn time_record_flow(db: PgPool) {
     let record = &record["record"];
     assert_eq!(
         (&record["totals"]["present"], &record["totals"]["absent"]),
-        (&json!(1), &json!(10))
+        (&json!(1), &json!(10.0))
     );
     assert!(record.get("rate_centavos").is_none());
     let entry = &record["days"][10]["entries"][0];
@@ -2758,7 +2758,7 @@ async fn time_record_flow(db: PgPool) {
     };
     assert_eq!(
         totals(&call!(srv, GET, &all, hr, none()).1),
-        json!({ "present": 1, "absent": 4, "incomplete": 0, "late": 15, "undertime": 60, "overtime": 0 })
+        json!({ "present": 1, "absent": 4.0, "leave": 0.0, "unpaid_leave": 0.0, "incomplete": 0, "late": 15, "undertime": 60, "overtime": 0 })
     );
 
     // A holiday excuses everyone, and a voided entry no longer counts.
@@ -2803,7 +2803,7 @@ async fn time_record_flow(db: PgPool) {
     let after = totals(&call!(srv, GET, &all, hr, none()).1);
     assert_eq!(
         (&after["present"], &after["absent"]),
-        (&json!(0), &json!(4))
+        (&json!(0), &json!(4.0))
     );
 
     // Photos go after the retention period; the entry stays.
@@ -2840,4 +2840,441 @@ async fn double_tap_times_in_once(db: PgPool) {
     let (a, b) = futures_util::join!(tap(), tap());
     assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
     assert_eq!(files().await.unwrap(), before + 1);
+}
+
+#[sqlx::test]
+async fn leave_flow(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let hr = invite!(srv, root, "hr@example.test", "hr");
+    let admin = invite!(srv, root, "admin@example.test", "admin");
+    let teacher = invite!(srv, root, "teacher@example.test", "faculty");
+    let other = invite!(srv, root, "other@example.test", "faculty");
+    let none = || None::<Value>;
+    // Works every day, so the dates do not depend on when the test runs.
+    let today = services::billing::today();
+    let day = |n: i64| today + chrono::Duration::days(n);
+    macro_rules! employee {
+        ($cookie:expr, $by:expr, $number:expr) => {{
+            let user = call!(srv, GET, "/api/auth/me", $cookie, none()).1["id"].clone();
+            let shifts: Vec<_> = (1..=7)
+                .map(|d| json!({ "day": d, "starts_at": "08:00", "ends_at": "17:00" }))
+                .collect();
+            let body = json!({ "user_id": user, "employee_number": $number, "position": "Teacher",
+                "department": "Academics", "employment_type": "full_time", "pay_basis": "monthly",
+                "rate_centavos": 2_900_000, "allowance_centavos": 0, "sss_number": "", "philhealth_number": "",
+                "pagibig_number": "", "tin": "", "bank_account": "", "hired_on": day(-400), "separated_on": null,
+                "break_starts_at": null, "break_ends_at": null, "shifts": shifts });
+            let (status, body, _) = call!(srv, POST, "/api/hr/employees", $by, Some(body));
+            assert_eq!(status, 201, "{body}");
+            body["id"].as_i64().unwrap()
+        }};
+    }
+    let leave = |kind: &str, from: i64, to: i64| {
+        Some(
+            json!({ "leave_type": kind, "starts_on": day(from), "ends_on": day(to), "half": null, "reason": "Family matter" }),
+        )
+    };
+    macro_rules! file {
+        ($cookie:expr, $kind:expr, $from:expr, $to:expr) => {
+            call!(
+                srv,
+                POST,
+                "/api/my/leave",
+                $cookie,
+                leave($kind, $from, $to)
+            )
+            .0
+        };
+    }
+    macro_rules! decide {
+        ($cookie:expr, $id:expr, $status:expr, $note:expr) => {
+            call!(srv, POST, &format!("/api/hr/leave/{}/decision", $id), $cookie,
+                Some(json!({ "status": $status, "note": $note }))).0
+        };
+    }
+    macro_rules! latest {
+        () => {
+            sqlx::query_scalar::<_, i64>("SELECT max(id) FROM leave_requests")
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        };
+    }
+    // Paid and covered days of a request. Summed over years, so a run near New Year still holds.
+    macro_rules! counted {
+        ($id:expr) => {{
+            let rows = call!(srv, GET, "/api/hr/leave", hr, none()).1;
+            let rows = rows["rows"].as_array().unwrap().clone();
+            let row = rows.iter().find(|r| r["id"] == $id).unwrap();
+            (
+                row["paid_days"].as_f64().unwrap(),
+                row["days"].as_f64().unwrap(),
+            )
+        }};
+    }
+
+    assert_eq!(file!(teacher, "sick", 1, 2), 400, "no employee record yet");
+    let id = employee!(teacher, hr, "EMP-1");
+    employee!(other, hr, "EMP-2");
+    let hr_id = employee!(hr, owner, "EMP-3");
+
+    // Filing checks the dates.
+    assert_eq!(file!(teacher, "sick", -70, -69), 400, "too long ago");
+    assert_eq!(file!(teacher, "sick", 3, 2), 400);
+    assert_eq!(file!(teacher, "holiday", 2, 3), 400);
+    assert_eq!(file!(teacher, "sick", -9, -3), 201);
+    let sick = latest!();
+    assert_eq!(
+        file!(teacher, "vacation", -3, 1),
+        400,
+        "overlaps the first request"
+    );
+    assert_eq!(
+        file!(other, "sick", -3, 1),
+        201,
+        "someone else's dates do not matter"
+    );
+
+    // Only HR and the Owner see and decide requests.
+    assert_eq!(call!(srv, GET, "/api/hr/leave", admin, none()).0, 403);
+    assert_eq!(call!(srv, GET, "/api/hr/leave", teacher, none()).0, 403);
+    assert_eq!(decide!(teacher, sick, "approved", ""), 403);
+    assert_eq!(
+        decide!(hr, sick, "rejected", ""),
+        400,
+        "a rejection needs a reason"
+    );
+    assert_eq!(
+        decide!(hr, sick, "cancelled", "Mistake"),
+        409,
+        "not approved yet"
+    );
+
+    // Three credits each year: the rest of the seven days is without pay.
+    let year = chrono::Datelike::year(&day(-6));
+    for y in [year - 1, year, year + 1] {
+        let body = Some(json!({ "year": y, "days": 3, "carried": 0 }));
+        let path = format!("/api/hr/employees/{id}/leave-credits/sick");
+        assert_eq!(call!(srv, PUT, &path, hr, body).0, 204);
+    }
+    let path = format!("/api/hr/employees/{hr_id}/leave-credits/sick");
+    let own = Some(json!({ "year": year, "days": 90, "carried": 0 }));
+    assert_eq!(call!(srv, PUT, &path, hr, own).0, 403, "own credits");
+    let holiday = Some(json!({ "day": day(-9), "name": "Founders Day" }));
+    assert_eq!(call!(srv, POST, "/api/hr/holidays", hr, holiday).0, 204);
+    assert_eq!(counted!(sick), (0.0, 6.0), "a holiday gives the day back");
+    assert_eq!(decide!(hr, sick, "approved", ""), 204);
+    assert_eq!(decide!(hr, sick, "approved", ""), 409);
+    let (paid, days) = counted!(sick);
+    // Six days that cross New Year can draw on two years.
+    let one_year = chrono::Datelike::year(&day(-8)) == chrono::Datelike::year(&day(-3));
+    assert!(
+        days == 6.0
+            && if one_year {
+                paid == 3.0
+            } else {
+                (3.0..=6.0).contains(&paid)
+            }
+    );
+    let news = call!(srv, GET, "/api/notifications", teacher, none())
+        .1
+        .to_string();
+    assert!(
+        news.contains("Leave approved") && (paid == 6.0 || news.contains("Without pay")),
+        "{news}"
+    );
+
+    // The time record shows the leave instead of absences.
+    let record = format!(
+        "/api/hr/employees/{id}/time-record?from={}&to={}",
+        day(-10),
+        day(-2)
+    );
+    let totals = call!(srv, GET, &record, hr, none()).1["totals"].clone();
+    assert_eq!(
+        (&totals["absent"], &totals["leave"], &totals["unpaid_leave"]),
+        (&json!(2.0), &json!(paid), &json!(6.0 - paid))
+    );
+
+    // Started leave is cancelled by HR only, and its credits come back.
+    let cancel = |id: i64| format!("/api/my/leave/{id}/cancel");
+    assert_eq!(call!(srv, POST, &cancel(sick), other, none()).0, 404);
+    assert_eq!(call!(srv, POST, &cancel(sick), teacher, none()).0, 400);
+    assert_eq!(decide!(hr, sick, "cancelled", "Reported for work"), 204);
+    assert_eq!(
+        call!(srv, GET, &record, hr, none()).1["totals"]["absent"],
+        8.0
+    );
+    let path = format!("/api/hr/employees/{id}/leave?year={year}");
+    let credits = call!(srv, GET, &path, hr, none()).1["credits"][1].clone();
+    assert_eq!(
+        (&credits["key"], &credits["used"]),
+        (&json!("sick"), &json!(0.0))
+    );
+    assert_eq!(credits["custom"], true);
+
+    // A pending request can be taken back, and its dates filed again.
+    assert_eq!(file!(teacher, "maternity", 5, 9), 201);
+    assert_eq!(call!(srv, POST, &cancel(latest!()), teacher, none()).0, 204);
+    assert_eq!(file!(teacher, "maternity", 5, 9), 201);
+    let unpaid = latest!();
+    assert_eq!(decide!(hr, unpaid, "approved", ""), 204);
+    assert_eq!(
+        counted!(unpaid),
+        (0.0, 5.0),
+        "no maternity credits were given"
+    );
+
+    // Leave is not for days with a time record.
+    let add = format!("/api/hr/employees/{id}/time-entries");
+    let entry = json!({ "day": day(-2), "time_in": "08:00", "time_out": "17:00", "reason": "Guard logbook" });
+    assert_eq!(file!(teacher, "vacation", -2, -2), 201);
+    let worked = latest!();
+    assert_eq!(call!(srv, POST, &add, hr, Some(entry)).0, 204);
+    assert_eq!(decide!(hr, worked, "approved", ""), 400);
+    assert_eq!(decide!(hr, worked, "rejected", "Present that day"), 204);
+    assert_eq!(file!(teacher, "vacation", -3, -1), 400);
+
+    // HR's own leave goes to the Owner, even when another HR user asks.
+    assert_eq!(file!(hr, "vacation", 3, 4), 201);
+    let own = latest!();
+    let second = invite!(srv, root, "hr2@example.test", "hr");
+    assert_eq!(decide!(hr, own, "approved", ""), 403);
+    assert_eq!(decide!(second, own, "approved", ""), 403);
+    assert_eq!(decide!(owner, own, "approved", ""), 204);
+    let news = call!(srv, GET, "/api/notifications", owner, none())
+        .1
+        .to_string();
+    assert_eq!(
+        news.matches("Leave request to review").count(),
+        1,
+        "only HR's request"
+    );
+}
+
+/// Two approvals at the same moment do not spend the same credits.
+#[sqlx::test]
+async fn leave_credits_are_spent_once(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let user = async |name: &str| {
+        crate::repositories::users::by_email(&db, &format!("{name}@example.com"))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let (hr, teacher) = (user("arnel.pascual").await, user("jose.morales").await);
+    // Two separate working weeks in the same year, five credits.
+    let year = chrono::Datelike::year(&services::billing::today());
+    let mut ids = Vec::new();
+    for week in [1, 2] {
+        ids.push(
+            sqlx::query_scalar::<_, i64>(
+                "WITH r AS (INSERT INTO leave_requests (employee_id, leave_type, starts_on, ends_on, reason) \
+                 SELECT id, 'vacation', make_date($2, 3, 1) + $3 * 7, make_date($2, 3, 1) + $3 * 7 + 3, 'Trip' \
+                 FROM employees WHERE user_id = $1 RETURNING id, starts_on), \
+                 d AS (INSERT INTO leave_days (request_id, day, length) SELECT id, starts_on + n, 1 FROM r, generate_series(0, 3) n) \
+                 SELECT id FROM r",
+            )
+            .bind(teacher.id)
+            .bind(year)
+            .bind(week)
+            .fetch_one(&db)
+            .await
+            .unwrap(),
+        );
+    }
+    sqlx::query("DELETE FROM time_entries")
+        .execute(&db)
+        .await
+        .unwrap();
+    let approve = |id: i64| {
+        let decision = crate::dto::leave::Decision {
+            status: "approved".into(),
+            note: String::new(),
+        };
+        services::leave::decide(&app, &hr, id, decision)
+    };
+    let (a, b) = futures_util::join!(approve(ids[0]), approve(ids[1]));
+    assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
+    let paid: f64 =
+        sqlx::query_scalar("SELECT sum(paid) FROM leave_days WHERE request_id = ANY($1)")
+            .bind(&ids)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(paid, 5.0);
+}
+
+#[sqlx::test]
+async fn half_days_proof_and_carry_over(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    for table in [
+        "leave_requests",
+        "time_entries",
+        "holidays",
+        "leave_credits",
+    ] {
+        let sql = format!("DELETE FROM {table}");
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    // Works every day, so the dates do not depend on when the test runs.
+    sqlx::query(
+        "INSERT INTO employee_shifts (employee_id, day, starts_at, ends_at) \
+         SELECT id, d, '07:00', '16:00' FROM employees, generate_series(1, 7) d ON CONFLICT DO NOTHING",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let srv = service!(app);
+    let teacher = sign_in!(srv, "jose.morales@example.com", PASSWORD);
+    let other = sign_in!(srv, "ana.javier@example.com", PASSWORD);
+    let hr = sign_in!(srv, "arnel.pascual@example.com", PASSWORD);
+    let none = || None::<Value>;
+    let today = services::billing::today();
+    let year = chrono::Datelike::year(&today);
+    let day = |n: i64| today + chrono::Duration::days(n);
+    let id: i64 = sqlx::query_scalar(
+        "SELECT e.id FROM employees e JOIN users u ON u.id = e.user_id WHERE u.full_name = 'Jose Morales'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let half = |kind: &str, from: i64, to: i64, half: &str| {
+        Some(
+            json!({ "leave_type": kind, "starts_on": day(from), "ends_on": day(to), "half": half, "reason": "Checkup" }),
+        )
+    };
+    let mine = "/api/my/leave";
+
+    // Half days: one date, morning or afternoon, and not maternity leave.
+    for (body, status) in [
+        (half("sick", -3, -2, "morning"), 400),
+        (half("sick", -3, -3, "evening"), 400),
+        (half("maternity", -3, -3, "morning"), 400),
+        (half("sick", -3, -3, "morning"), 201),
+        (half("sick", -2, -2, "afternoon"), 201),
+    ] {
+        assert_eq!(call!(srv, POST, mine, teacher, body).0, status);
+    }
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM leave_requests ORDER BY id")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    // They came in for the afternoon, ten minutes late, so the request can still be approved.
+    let entry = json!({ "day": day(-3), "time_in": "13:10", "time_out": "16:00", "reason": "Guard logbook" });
+    let add = format!("/api/hr/employees/{id}/time-entries");
+    assert_eq!(call!(srv, POST, &add, hr, Some(entry)).0, 204);
+    for id in &ids {
+        let path = format!("/api/hr/leave/{id}/decision");
+        let approve = Some(json!({ "status": "approved", "note": "" }));
+        assert_eq!(call!(srv, POST, &path, hr, approve).0, 204);
+    }
+    let path = format!(
+        "/api/hr/employees/{id}/time-record?from={}&to={}",
+        day(-3),
+        day(-2)
+    );
+    let totals = call!(srv, GET, &path, hr, none()).1["totals"].clone();
+    assert_eq!(
+        totals,
+        json!({ "present": 1, "absent": 0.5, "leave": 1.0, "unpaid_leave": 0.0, "incomplete": 0,
+            "late": 10, "undertime": 0, "overtime": 0 })
+    );
+
+    // A certificate is for the employee and HR only. A new one replaces the old.
+    macro_rules! attach {
+        ($cookie:expr, $id:expr, $file:expr) => {{
+            let (content_type, body) = multipart(&[], Some($file));
+            let req = test::TestRequest::post()
+                .uri(&format!("/api/my/leave/{}/proof", $id))
+                .cookie(Cookie::clone($cookie.as_ref().unwrap()))
+                .insert_header(("content-type", content_type))
+                .set_payload(body)
+                .to_request();
+            test::call_service(&srv, req).await.status().as_u16()
+        }};
+    }
+    let files = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM files").fetch_one(&db);
+    let before = files().await.unwrap();
+    let proof = format!("/api/leave/{}/proof", ids[0]);
+    assert_eq!(
+        call!(srv, GET, &proof, teacher, none()).0,
+        404,
+        "nothing attached"
+    );
+    assert_eq!(attach!(teacher, ids[0], b"plain text"), 400);
+    assert_eq!(attach!(other, ids[0], b"%PDF-1.4 x"), 404);
+    assert_eq!(attach!(teacher, ids[0], b"%PDF-1.4 first"), 204);
+    assert_eq!(attach!(teacher, ids[0], b"%PDF-1.4 second"), 204);
+    assert_eq!(files().await.unwrap(), before + 1);
+    for (who, status) in [(&teacher, 200), (&hr, 200), (&other, 404)] {
+        assert_eq!(call!(srv, GET, &proof, *who, none()).0, status);
+    }
+
+    // Carry-over: last year's unused days up to the limit, once.
+    let credit = |y: i32, days: f64| Some(json!({ "year": y, "days": days, "carried": 0 }));
+    let path = format!("/api/hr/employees/{id}/leave-credits/vacation");
+    assert_eq!(
+        call!(srv, PUT, &path, hr, credit(year - 1, 2.3)).0,
+        400,
+        "halves only"
+    );
+    assert_eq!(call!(srv, PUT, &path, hr, credit(year - 1, 4.5)).0, 204);
+    sqlx::query(
+        "WITH r AS (INSERT INTO leave_requests (employee_id, leave_type, starts_on, ends_on, reason, status) \
+         VALUES ($1, 'vacation', $2, $2, 'Trip', 'approved') RETURNING id) \
+         INSERT INTO leave_days (request_id, day, length, paid) SELECT id, $2, 1, 1 FROM r",
+    )
+    .bind(id)
+    .bind(chrono::NaiveDate::from_ymd_opt(year - 1, 3, 4).unwrap())
+    .execute(&db)
+    .await
+    .unwrap();
+    let limit = Some(json!({ "days": 5, "carry_over": 3 }));
+    assert_eq!(
+        call!(srv, PUT, "/api/hr/leave-types/vacation", hr, limit).0,
+        204
+    );
+    let over = "/api/hr/leave-carry-over";
+    assert_eq!(call!(srv, GET, over, teacher, none()).0, 403);
+    let rows = call!(srv, GET, over, hr, none()).1["rows"].clone();
+    let rows = rows.as_array().unwrap();
+    let row = rows.iter().find(|r| r["employee_id"] == id).unwrap();
+    assert_eq!(
+        (&row["unused"], &row["carried"]),
+        (&json!(3.5), &json!(3.0))
+    );
+    assert!(
+        rows.iter().all(|r| r["leave_type"] == "vacation"),
+        "others have no limit set"
+    );
+    assert_eq!(call!(srv, POST, over, hr, none()).0, 204);
+    let left = call!(srv, GET, over, hr, none()).1;
+    assert!(left["rows"].as_array().unwrap().is_empty());
+    let path = format!("{mine}?year={year}");
+    let credits = call!(srv, GET, &path, teacher, none()).1["credits"][0].clone();
+    assert_eq!(
+        (&credits["days"], &credits["carried"]),
+        (&json!(5.0), &json!(3.0))
+    );
+    assert_eq!(credits["custom"], false);
+
+    // Holidays picked from the public calendar are added together.
+    let import = "/api/hr/holidays/import";
+    let list = json!({ "holidays": [{ "day": day(40), "name": "Eid al-Fitr" }, { "day": day(41), "name": "Rizal Day" }] });
+    assert_eq!(call!(srv, POST, import, teacher, Some(list.clone())).0, 403);
+    let empty = Some(json!({ "holidays": [] }));
+    assert_eq!(call!(srv, POST, import, hr, empty).0, 400);
+    assert_eq!(call!(srv, POST, import, hr, Some(list)).0, 204);
+    let path = format!("/api/hr/calendar?from={}&to={}", day(40), day(41));
+    let saved = call!(srv, GET, &path, hr, none()).1;
+    assert_eq!(saved["holidays"].as_array().unwrap().len(), 2);
 }

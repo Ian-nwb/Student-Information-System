@@ -15,11 +15,13 @@ export function CutoffPicker(props) {
 
 export function Totals(props) {
   return (
-    <dl class="panel mb-4 grid grid-cols-3 text-sm sm:grid-cols-6 sm:divide-x sm:divide-line">
+    <dl class="panel mb-4 grid grid-cols-2 text-sm sm:grid-cols-4 xl:grid-cols-8 xl:divide-x xl:divide-line">
       <For
         each={[
           ['Present', props.totals.present],
           ['Absent', props.totals.absent],
+          ['Paid leave', props.totals.leave],
+          ['Unpaid leave', props.totals.unpaid_leave],
           ['No time out', props.totals.incomplete],
           ['Late', duration(props.totals.late) || 0],
           ['Undertime', duration(props.totals.undertime) || 0],

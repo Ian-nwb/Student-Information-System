@@ -75,11 +75,21 @@ pub struct EntryTimes {
     pub reason: String,
 }
 
-#[derive(Deserialize, Validate)]
+// Serialize is for the validator, which reports the list it is in.
+#[derive(Deserialize, serde::Serialize, Validate)]
 pub struct Holiday {
     pub day: NaiveDate,
     #[validate(length(min = 2, max = 80, message = "Enter the name of the holiday"))]
     pub name: String,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct Holidays {
+    #[validate(
+        length(min = 1, max = 60, message = "Choose the holidays to add"),
+        nested
+    )]
+    pub holidays: Vec<Holiday>,
 }
 
 #[derive(Deserialize, Validate)]

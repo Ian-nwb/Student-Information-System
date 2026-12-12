@@ -31,8 +31,26 @@ export const photoUrl = (entry, side) => `/api/time-entries/${entry.id}/photo/${
 /** Label and tone for a day, or nothing for an ordinary one. */
 export function dayStatus(d) {
   if (d.holiday) return [d.holiday]
+  const worked = d.entries.some((t) => !t.void)
+  if (d.leave?.half) {
+    const half = `${d.leave.name} leave, ${d.leave.half}${d.leave.paid < d.leave.length ? ', without pay' : ''}`
+    if (d.absent) return [`${half}; absent the other half`, 'danger']
+    return d.incomplete ? ['No time out', 'warn'] : [half]
+  }
+  if (d.leave && worked) return ['Worked on leave', 'warn']
+  if (d.leave) return [`${d.leave.name} leave${d.leave.paid === 1 ? '' : d.leave.paid ? ', half without pay' : ', without pay'}`]
   if (d.absent) return ['Absent', 'danger']
   if (d.incomplete) return ['No time out', 'warn']
   if (!d.starts_at) return ['Rest day']
   return null
 }
+
+export const LEAVE_STATUSES = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' }
+export const leaveTone = (status) => ({ pending: 'warn', approved: 'ok', rejected: 'danger' })[status]
+
+export const daysText = (n) => (n === 0.5 ? 'half a day' : `${n} ${n === 1 ? 'day' : 'days'}`)
+export const leaveDates = (r) => (r.starts_on === r.ends_on ? formatDate(r.starts_on) : `${formatDate(r.starts_on)} to ${formatDate(r.ends_on)}`)
+export const creditsLeft = (c) => Math.max(0, c.days + c.carried - c.used)
+
+/** "5 days, 2 without pay". Pay is settled on approval, so a pending request shows only its days. */
+export const leaveLength = (r) => (r.half ? `Half day, ${r.half}` : daysText(r.days)) + (r.status === 'approved' && r.paid_days < r.days ? (r.half ? ', without pay' : `, ${r.days - r.paid_days} without pay`) : '')

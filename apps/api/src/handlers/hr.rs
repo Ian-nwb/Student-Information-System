@@ -7,11 +7,11 @@ use serde_json::json;
 use super::{billing::file_response, check};
 use crate::{
     App,
-    dto::hr as dto,
+    dto::{hr as dto, leave::Year},
     error::{AppError, Result},
     middleware::Auth,
     repositories::hr as repo,
-    services::{billing::today, hr as service, storage},
+    services::{billing::today, holidays, hr as service, storage},
 };
 
 const MANAGE: &str = "hr.manage";
@@ -177,6 +177,29 @@ pub async fn set_holiday(
     Ok(HttpResponse::NoContent().finish())
 }
 
+/// Philippine holidays from the public calendar, for HR to pick from.
+pub async fn philippine_holidays(
+    auth: Auth,
+    app: web::Data<App>,
+    q: web::Query<Year>,
+) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    Ok(HttpResponse::Ok().json(holidays::philippines(&app, q.year).await?))
+}
+
+pub async fn add_holidays(
+    auth: Auth,
+    app: web::Data<App>,
+    body: web::Json<dto::Holidays>,
+) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    check(&body.0)?;
+    for h in body.0.holidays {
+        service::set_holiday(&app, &auth.user, h).await?;
+    }
+    Ok(HttpResponse::NoContent().finish())
+}
+
 pub async fn remove_holiday(
     auth: Auth,
     app: web::Data<App>,
@@ -208,6 +231,11 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/hr/time-entries/{id}", web::put().to(correct_entry))
         .route("/hr/calendar", web::get().to(calendar))
         .route("/hr/holidays", web::post().to(set_holiday))
+        .route(
+            "/hr/holidays/philippines",
+            web::get().to(philippine_holidays),
+        )
+        .route("/hr/holidays/import", web::post().to(add_holidays))
         .route("/hr/holidays/{day}", web::delete().to(remove_holiday))
         .route("/hr/photo-retention", web::put().to(photo_retention))
         .route("/my/time-record", web::get().to(my_record))

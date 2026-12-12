@@ -7,9 +7,9 @@ use crate::{
     middleware::Auth,
     models::{
         User,
-        hr::{Day, Employee, TimeEntry, TimeRecord, Totals},
+        hr::{Day, DayLeave, Employee, TimeEntry, TimeRecord, Totals},
     },
-    repositories::{audit, hr as repo, notifications},
+    repositories::{audit, hr as repo, leave, notifications},
     services::{billing::today, setup::parse_time, storage},
 };
 
@@ -24,7 +24,7 @@ fn now() -> NaiveDateTime {
 
 // Employee records
 
-async fn employee(app: &App, id: i64) -> Result<Employee> {
+pub async fn employee(app: &App, id: i64) -> Result<Employee> {
     repo::employees(&app.db, Some(id))
         .await?
         .pop()
@@ -32,7 +32,7 @@ async fn employee(app: &App, id: i64) -> Result<Employee> {
 }
 
 /// Nobody sets their own pay or corrects their own hours.
-fn guard_self(actor: &User, employee_user_id: i64) -> Result<()> {
+pub fn guard_self(actor: &User, employee_user_id: i64) -> Result<()> {
     if actor.id == employee_user_id {
         return Err(AppError::Forbidden(
             "Another HR user or the Owner has to change your own record",
@@ -148,18 +148,18 @@ fn overlap(a: Span, b: Span) -> i32 {
 }
 
 /// Late, undertime and overtime minutes for a finished day. `worked` spans do
-/// not overlap. The break is neither owed nor paid. On a rest day or holiday
-/// everything worked is overtime.
-fn minutes(shift: Option<Span>, meal: Option<Span>, worked: &[Span]) -> (i32, i32, i32) {
-    let meal = meal.unwrap_or((0, 0));
+/// not overlap. Time `off` (the break, a half day of leave) is not owed. On a
+/// rest day or holiday everything worked outside the break is overtime.
+fn minutes(shift: Option<Span>, off: &[Span], worked: &[Span]) -> (i32, i32, i32) {
+    let off_in = |span: Span| off.iter().map(|o| overlap(span, *o)).sum::<i32>();
     let Some((start, end)) = shift else {
-        let total = worked.iter().map(|w| w.1 - w.0 - overlap(*w, meal)).sum();
+        let total = worked.iter().map(|w| w.1 - w.0 - off_in(*w)).sum();
         return (0, 0, total);
     };
     // Working time owed within a span of the shift.
     let owed = |span: Span| {
         let span = (span.0.max(start), span.1.min(end));
-        (span.1 - span.0 - overlap(span, meal)).max(0)
+        (span.1 - span.0 - off_in(span)).max(0)
     };
     let first_in = worked.iter().map(|w| w.0).min().unwrap_or(end);
     let late = owed((start, first_in));
@@ -169,11 +169,25 @@ fn minutes(shift: Option<Span>, meal: Option<Span>, worked: &[Span]) -> (i32, i3
     (late, undertime, overtime)
 }
 
+/// The half of a working day that leave covers, split at the break or else in the middle.
+fn half_off((start, end): Span, meal: Option<Span>, morning: bool) -> Span {
+    let middle = (start + end) / 2;
+    let (noon, resume) = meal
+        .filter(|m| m.0 > start && m.1 < end)
+        .unwrap_or((middle, middle));
+    if morning {
+        (start, noon)
+    } else {
+        (resume, end)
+    }
+}
+
 fn day_record(
     e: &Employee,
     day: NaiveDate,
     today: NaiveDate,
     holiday: Option<String>,
+    leave: Option<DayLeave>,
     entries: Vec<TimeEntry>,
 ) -> Day {
     let employed = day >= e.hired_on && e.separated_on.is_none_or(|s| day <= s);
@@ -182,6 +196,7 @@ fn day_record(
         .iter()
         .find(|s| s.day == day.weekday().number_from_monday() as i16)
         .filter(|_| employed && holiday.is_none());
+    let leave = leave.filter(|_| shift.is_some());
     let counted: Vec<&TimeEntry> = entries.iter().filter(|t| !t.void).collect();
     let open = counted.iter().any(|t| t.time_out.is_none());
     let (mut late, mut undertime, mut overtime) = (0, 0, 0);
@@ -195,7 +210,11 @@ fn day_record(
             .zip(e.break_ends_at)
             .map(|(a, b)| (minute(a), minute(b)));
         let hours = shift.map(|s| (minute(s.starts_at), minute(s.ends_at)));
-        (late, undertime, overtime) = minutes(hours, meal, &worked);
+        let mut off: Vec<Span> = meal.into_iter().collect();
+        if let Some((hours, half)) = hours.zip(leave.as_ref().and_then(|l| l.half.as_deref())) {
+            off.push(half_off(hours, meal, half == "morning"));
+        }
+        (late, undertime, overtime) = minutes(hours, &off, &worked);
         // Without a time out, or while the day is still going, only the time in says anything.
         if open {
             overtime = 0;
@@ -209,7 +228,12 @@ fn day_record(
         starts_at: shift.map(|s| s.starts_at),
         ends_at: shift.map(|s| s.ends_at),
         holiday,
-        absent: shift.is_some() && day < today && counted.is_empty(),
+        absent: if shift.is_some() && day < today && counted.is_empty() {
+            1.0 - leave.as_ref().map_or(0.0, |l| l.length)
+        } else {
+            0.0
+        },
+        leave,
         incomplete: open && day < today,
         late,
         undertime,
@@ -233,6 +257,22 @@ pub async fn time_records(
     for t in repo::entries(&app.db, employee_id, from, to).await? {
         entries.entry((t.employee_id, t.day)).or_default().push(t);
     }
+    let mut leaves: std::collections::HashMap<_, _> =
+        leave::approved(&app.db, employee_id, from, to)
+            .await?
+            .into_iter()
+            .map(|l| {
+                (
+                    (l.employee_id, l.day),
+                    DayLeave {
+                        name: l.name,
+                        half: l.half,
+                        length: l.length,
+                        paid: l.paid,
+                    },
+                )
+            })
+            .collect();
     let today = today();
     let mut out = Vec::new();
     for e in repo::employees(&app.db, employee_id).await? {
@@ -249,14 +289,20 @@ pub async fn time_records(
                     d,
                     today,
                     holiday,
+                    leaves.remove(&(e.id, d)),
                     entries.remove(&(e.id, d)).unwrap_or_default(),
                 )
             })
             .collect();
         let mut totals = Totals::default();
         for d in &days {
-            totals.present += d.entries.iter().any(|t| !t.void) as i32;
-            totals.absent += d.absent as i32;
+            let present = d.entries.iter().any(|t| !t.void);
+            totals.present += present as i32;
+            if let Some(leave) = d.leave.as_ref().filter(|l| !present || l.half.is_some()) {
+                totals.leave += leave.paid;
+                totals.unpaid_leave += leave.length - leave.paid;
+            }
+            totals.absent += d.absent;
             totals.incomplete += d.incomplete as i32;
             totals.late += d.late;
             totals.undertime += d.undertime;
@@ -496,7 +542,7 @@ mod tests {
     use super::*;
 
     const SHIFT: Option<Span> = Some((480, 1020)); // 08:00 to 17:00
-    const NOON: Option<Span> = Some((720, 780));
+    const NOON: &[Span] = &[(720, 780)];
 
     #[test]
     fn counts_minutes_against_the_schedule() {
@@ -522,9 +568,26 @@ mod tests {
     }
 
     #[test]
+    fn half_day_leave_is_not_owed() {
+        let of = |morning, worked: &[Span]| {
+            let off = [NOON[0], half_off((480, 1020), Some(NOON[0]), morning)];
+            minutes(SHIFT, &off, worked)
+        };
+        assert_eq!(of(true, &[(780, 1020)]), (0, 0, 0), "morning off");
+        assert_eq!(
+            of(true, &[(790, 1030)]),
+            (10, 0, 10),
+            "late for the afternoon"
+        );
+        assert_eq!(of(false, &[(480, 720)]), (0, 0, 0), "afternoon off");
+        assert_eq!(of(false, &[(480, 700)]), (0, 20, 0), "left before noon");
+        assert_eq!(half_off((480, 720), None, true), (480, 600));
+    }
+
+    #[test]
     fn rest_days_are_all_overtime() {
         assert_eq!(minutes(None, NOON, &[(480, 1020)]), (0, 0, 480));
-        assert_eq!(minutes(None, None, &[(480, 600)]), (0, 0, 120));
-        assert_eq!(minutes(Some((480, 720)), None, &[(485, 720)]), (5, 0, 0));
+        assert_eq!(minutes(None, &[], &[(480, 600)]), (0, 0, 120));
+        assert_eq!(minutes(Some((480, 720)), &[], &[(485, 720)]), (5, 0, 0));
     }
 }

@@ -48,6 +48,9 @@ const RequestDocument = lazy(() => import('./pages/documents/RequestDocument'))
 const MyTimeRecord = lazy(() => import('./pages/hr/MyTimeRecord'))
 const Employees = lazy(() => import('./pages/hr/Employees'))
 const EmployeeAttendance = lazy(() => import('./pages/hr/EmployeeAttendance'))
+const MyLeave = lazy(() => import('./pages/hr/MyLeave'))
+const Leave = lazy(() => import('./pages/hr/Leave'))
+const EmployeeLeave = lazy(() => import('./pages/hr/EmployeeLeave'))
 const EmployeeTimeRecord = lazy(() => import('./pages/hr/EmployeeTimeRecord'))
 const Apply = lazy(() => import('./pages/Apply'))
 const ApplyDocuments = lazy(() => import('./pages/ApplyDocuments'))
@@ -113,6 +116,9 @@ function App() {
         <Route path="/document-requests" component={guard(DocumentRequests, 'documents.view')} />
         <Route path="/document-requests/:id" component={guard(DocumentRequest)} />
         <Route path="/my/time-record" component={guard(MyTimeRecord)} />
+        <Route path="/my/leave" component={guard(MyLeave)} />
+        <Route path="/hr/leave" component={guard(Leave, 'hr.manage')} />
+        <Route path="/hr/employees/:id/leave" component={guard(EmployeeLeave, 'hr.manage')} />
         <Route path="/hr/employees" component={guard(Employees, 'hr.manage')} />
         <Route path="/hr/attendance" component={guard(EmployeeAttendance, 'hr.manage')} />
         <Route path="/hr/attendance/:id" component={guard(EmployeeTimeRecord, 'hr.manage')} />

@@ -1,3 +1,4 @@
+import { A } from '@solidjs/router'
 import { Plus } from 'lucide-solid'
 import { createResource, createSignal, For, Index, Show } from 'solid-js'
 import { Async, Badge, createAction, DataTable, DAYS, Drawer, Field, hhmm, manila, Message, PageHeader, peso, toCentavos } from '../../components/ui'
@@ -60,7 +61,7 @@ function EmployeeForm(props) {
       <Show when={own}><Message>This is your own record. Another HR user or the Owner has to change it.</Message></Show>
       <fieldset class="min-w-0 space-y-5" disabled={own}>
         <legend class="sr-only">Employee</legend>
-        <Show when={!e} fallback={<p class="font-medium">{e.full_name}<span class="block text-sm font-normal text-muted">{e.email}</span></p>}>
+        <Show when={!e} fallback={<p class="font-medium">{e.full_name}<span class="block text-sm font-normal text-muted">{e.email}</span><A href={`/hr/employees/${e.id}/leave`} class="text-sm font-normal underline underline-offset-2">Leave credits and history</A></p>}>
           <Field label="Staff account" hint="Accounts are created under Users. Those with an employee record are not listed.">
             <select class="input" name="user_id" required>
               <option value="">Choose</option>

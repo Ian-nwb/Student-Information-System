@@ -6,6 +6,56 @@ import { api } from '../../lib/api'
 import { cutoffOf, duration } from '../../lib/hr'
 import { CutoffPicker } from './TimeRecord'
 
+/** Philippine public holidays to pick from. Days that need checking start unticked. */
+function ImportHolidays(props) {
+  const thisYear = Number(manila().slice(0, 4))
+  const [year, setYear] = createSignal(null)
+  const [found, { refetch }] = createResource(year, (y) => api(`/hr/holidays/philippines?year=${y}`))
+  const { busy, error, run } = createAction()
+  function submit(e) {
+    e.preventDefault()
+    const days = new FormData(e.currentTarget).getAll('day')
+    const holidays = found.latest.filter((h) => days.includes(h.day)).map(({ day, name }) => ({ day, name }))
+    run(() => api('/hr/holidays/import', { method: 'POST', body: { holidays } })).then((ok) => ok && (setYear(null), props.onAdded()))
+  }
+  return (
+    <div class="space-y-3">
+      <div class="flex flex-wrap gap-2">
+        <For each={[thisYear, thisYear + 1]}>
+          {(y) => <button type="button" class="btn" disabled={found.loading} onClick={() => setYear(y)}>Get {y} Philippine holidays</button>}
+        </For>
+      </div>
+      <Show when={year()}>
+        <Show when={!found.loading} fallback={<p class="text-sm text-muted" role="status">Reading the holiday calendar</p>}>
+          <Async resource={found} refetch={refetch} empty="The calendar has no holidays for this year yet.">
+            {(rows) => (
+              <form class="space-y-3" onSubmit={submit}>
+                <p class="text-sm text-muted">From Google's public holiday calendar. Compare it with the Malacañang proclamation for {year()} before adding.</p>
+                <div class="panel divide-y divide-line text-sm">
+                  <For each={rows()}>
+                    {(h) => (
+                      <label class="flex min-h-11 items-center gap-3 px-3 py-1">
+                        <input type="checkbox" class="size-4 accent-accent" name="day" value={h.day} checked={h.added || !h.note} disabled={h.added} />
+                        <span class="flex-1">{h.name}<span class="block text-xs text-muted">{formatDate(h.day)}</span></span>
+                        <span class="text-xs text-muted">{h.added ? 'Added' : h.note}</span>
+                      </label>
+                    )}
+                  </For>
+                </div>
+                <Message tone="danger">{error()}</Message>
+                <div class="flex gap-2">
+                  <button class="btn btn-primary" disabled={busy()}>Add ticked holidays</button>
+                  <button type="button" class="btn" onClick={() => setYear(null)}>Close list</button>
+                </div>
+              </form>
+            )}
+          </Async>
+        </Show>
+      </Show>
+    </div>
+  )
+}
+
 /** Holidays from the start of this year, and how long photos are kept. */
 function CalendarForm(props) {
   const year = Number(manila().slice(0, 4))
@@ -31,6 +81,7 @@ function CalendarForm(props) {
         <h3 class="font-semibold">Holidays</h3>
         <p class="text-sm text-muted">Nobody is marked absent on these days, and document release dates skip them.</p>
         <Message tone="danger">{holiday.error()}</Message>
+        <ImportHolidays onAdded={() => changed(true)} />
         <form class="flex flex-wrap items-end gap-3" onSubmit={add}>
           <Field label="Date"><input class="input" type="date" name="day" required /></Field>
           <div class="min-w-40 flex-1"><Field label="Name"><input class="input" name="name" required minlength="2" maxlength="80" /></Field></div>
@@ -94,6 +145,7 @@ export default function EmployeeAttendance() {
               { label: 'Employee', cell: (r) => <><A href={link(r)} class="font-medium underline-offset-2 hover:underline">{r.full_name}</A><span class="block text-xs text-muted">{r.position}, {r.department}</span></> },
               { label: 'Present', cell: (r) => r.totals.present },
               { label: 'Absent', cell: (r) => <span classList={{ 'text-danger': r.totals.absent > 0 }}>{r.totals.absent || ''}</span> },
+              { label: 'Leave', cell: (r) => r.totals.leave + r.totals.unpaid_leave || '' },
               { label: 'Late', cell: (r) => duration(r.totals.late) },
               { label: 'Undertime', cell: (r) => duration(r.totals.undertime) },
               { label: 'Overtime', cell: (r) => duration(r.totals.overtime) },
@@ -103,7 +155,7 @@ export default function EmployeeAttendance() {
               <A href={link(r)} class="block">
                 <span class="flex items-start justify-between gap-3"><span class="font-medium">{r.full_name}</span>{flags(r)}</span>
                 <span class="block text-sm text-muted">
-                  {[`${r.totals.present} present`, r.totals.absent && `${r.totals.absent} absent`, r.totals.late && `late ${duration(r.totals.late)}`].filter(Boolean).join(', ')}
+                  {[`${r.totals.present} present`, r.totals.absent && `${r.totals.absent} absent`, r.totals.leave + r.totals.unpaid_leave > 0 && `${r.totals.leave + r.totals.unpaid_leave} on leave`, r.totals.late && `late ${duration(r.totals.late)}`].filter(Boolean).join(', ')}
                 </span>
               </A>
             )}

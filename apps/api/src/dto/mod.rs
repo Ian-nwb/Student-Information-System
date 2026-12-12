@@ -82,4 +82,5 @@ pub mod billing;
 pub mod documents;
 pub mod enrollment;
 pub mod hr;
+pub mod leave;
 pub mod setup;

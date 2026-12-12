@@ -68,6 +68,16 @@ pub struct Holiday {
     pub name: String,
 }
 
+#[derive(Serialize, Clone)]
+pub struct DayLeave {
+    pub name: String,
+    /// "morning" or "afternoon" for a half day.
+    pub half: Option<String>,
+    /// 1 or 0.5, and how much of it is paid.
+    pub length: f64,
+    pub paid: f64,
+}
+
 /// One calendar day of an employee's time record. Minutes are against the work schedule.
 #[derive(Serialize)]
 pub struct Day {
@@ -75,8 +85,11 @@ pub struct Day {
     pub starts_at: Option<NaiveTime>,
     pub ends_at: Option<NaiveTime>,
     pub holiday: Option<String>,
+    /// Approved leave on a working day.
+    pub leave: Option<DayLeave>,
     pub entries: Vec<TimeEntry>,
-    pub absent: bool,
+    /// 1, or 0.5 when the other half of the day was leave.
+    pub absent: f64,
     /// A past day with a time in but no time out, for HR to complete.
     pub incomplete: bool,
     pub late: i32,
@@ -87,7 +100,10 @@ pub struct Day {
 #[derive(Serialize, Default)]
 pub struct Totals {
     pub present: i32,
-    pub absent: i32,
+    pub absent: f64,
+    /// Days of paid leave, and days of leave without pay.
+    pub leave: f64,
+    pub unpaid_leave: f64,
     pub incomplete: i32,
     pub late: i32,
     pub undertime: i32,
