@@ -42,7 +42,7 @@ export default function MyClasses() {
                       <span class="font-medium">{c.subject_name}</span>
                       <span class="text-sm text-muted"> <span class="font-mono">{c.subject_code}</span>, {c.grade_level} {c.section}{c.semester ? `, semester ${c.semester}` : ''}</span>
                     </span>
-                    <span class="text-sm text-muted tabular-nums">{c.students} learners</span>
+                    <span class="flex items-center gap-3"><span class="text-sm text-muted tabular-nums">{c.students} learners</span><A href={`/classes/${c.offering_id}`} class="btn">Class page</A></span>
                   </div>
                   <Show when={c.grade_level_id > 0} fallback={<p class="text-sm text-muted">Kinder progress is not recorded as quarterly grades.</p>}>
                     <div class="flex flex-wrap gap-2">

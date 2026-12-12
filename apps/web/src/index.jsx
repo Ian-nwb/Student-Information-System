@@ -55,6 +55,16 @@ const PayrollLoans = lazy(() => import('./pages/payroll/Loans'))
 const PayrollRates = lazy(() => import('./pages/payroll/Rates'))
 const Payslip = lazy(() => import('./pages/payroll/Payslip'))
 const MyPayslips = lazy(() => import('./pages/payroll/MyPayslips'))
+const Announcements = lazy(() => import('./pages/learning/Announcements'))
+const Classes = lazy(() => import('./pages/learning/Classes'))
+const ClassPage = lazy(() => import('./pages/learning/ClassPage'))
+const Library = lazy(() => import('./pages/learning/Library'))
+const LibraryEntry = lazy(() => import('./pages/learning/LibraryEntry'))
+const Evaluations = lazy(() => import('./pages/learning/Evaluations'))
+const Evaluation = lazy(() => import('./pages/learning/Evaluation'))
+const EvaluationResult = lazy(() => import('./pages/learning/EvaluationResult'))
+const MyResults = lazy(() => import('./pages/learning/MyResults'))
+const RateTeachers = lazy(() => import('./pages/learning/RateTeachers'))
 const MyLeave = lazy(() => import('./pages/hr/MyLeave'))
 const Leave = lazy(() => import('./pages/hr/Leave'))
 const EmployeeLeave = lazy(() => import('./pages/hr/EmployeeLeave'))
@@ -125,6 +135,16 @@ function App() {
         <Route path="/my/time-record" component={guard(MyTimeRecord)} />
         <Route path="/setup/holidays" component={guard(Holidays, 'holidays.manage')} />
         <Route path="/my/leave" component={guard(MyLeave)} />
+        <Route path="/announcements" component={guard(Announcements)} />
+        <Route path="/classes" component={guard(Classes)} />
+        <Route path="/classes/:id" component={guard(ClassPage)} />
+        <Route path="/library" component={guard(Library, 'library.view')} />
+        <Route path="/library/:id" component={guard(LibraryEntry, 'library.view')} />
+        <Route path="/evaluations" component={guard(Evaluations, 'evaluation.manage')} />
+        <Route path="/evaluations/:id" component={guard(Evaluation, 'evaluation.manage')} />
+        <Route path="/evaluations/:id/teachers/:teacher" component={guard(EvaluationResult)} />
+        <Route path="/my/evaluation-results" component={guard(MyResults)} />
+        <Route path="/my/evaluations" component={guard(RateTeachers)} />
         <Route path="/my/payslips" component={guard(MyPayslips)} />
         <Route path="/payslips/:id" component={guard(Payslip)} />
         <Route path="/payroll" component={guard(PayrollRuns, 'hr.manage')} />

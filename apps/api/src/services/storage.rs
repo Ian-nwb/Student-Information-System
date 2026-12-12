@@ -13,6 +13,42 @@ pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 pub struct File {
     pub content_type: String,
     pub bytes: Vec<u8>,
+    /// What to save it as. Empty leaves it to the browser.
+    pub name: String,
+}
+
+impl File {
+    pub fn named(self, name: String) -> Self {
+        Self { name, ..self }
+    }
+}
+
+const WORD: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const SLIDES: &str = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+const SHEET: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+/// What teachers can share with a class.
+pub const MATERIALS: [&str; 6] = [
+    "application/pdf",
+    "image/png",
+    "image/jpeg",
+    WORD,
+    SLIDES,
+    SHEET,
+];
+
+pub fn shown_inline(content_type: &str) -> bool {
+    content_type == "application/pdf" || content_type.starts_with("image/")
+}
+
+/// The name a file was uploaded with, without paths or control characters.
+pub fn clean_name(name: &str) -> String {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    name.chars()
+        .filter(|c| !c.is_control())
+        .take(150)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// The file type from its first bytes. The name and declared type are not trusted.
@@ -21,6 +57,15 @@ pub fn sniff(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
         [b'%', b'P', b'D', b'F', b'-', ..] => Some(("application/pdf", "pdf")),
         [0x89, b'P', b'N', b'G', ..] => Some(("image/png", "png")),
         [0xFF, 0xD8, 0xFF, ..] => Some(("image/jpeg", "jpg")),
+        // Office files are ZIP archives told apart by the folder inside.
+        [b'P', b'K', 3, 4, ..] => [
+            ("word/", WORD, "docx"),
+            ("ppt/", SLIDES, "pptx"),
+            ("xl/", SHEET, "xlsx"),
+        ]
+        .into_iter()
+        .find(|(folder, ..)| bytes.windows(folder.len()).any(|w| w == folder.as_bytes()))
+        .map(|(_, t, extension)| (t, extension)),
         _ => None,
     }
 }
@@ -111,6 +156,7 @@ pub async fn get(app: &App, id: i64) -> Result<File> {
         return Ok(File {
             content_type: row.content_type,
             bytes,
+            name: String::new(),
         });
     }
     let (Some(public_id), Some(cloud)) = (row.cloudinary_public_id, &app.config.cloudinary) else {
@@ -154,6 +200,7 @@ pub async fn get(app: &App, id: i64) -> Result<File> {
     Ok(File {
         content_type: row.content_type,
         bytes: bytes.to_vec(),
+        name: String::new(),
     })
 }
 
@@ -201,13 +248,25 @@ pub async fn delete(app: &App, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Deletes a file nothing points to any more. A failure only leaves it behind, so it is logged.
+pub async fn discard(app: &App, id: Option<i64>) {
+    if let Some(id) = id
+        && let Err(e) = delete(app, id).await
+    {
+        log::error!("could not remove an unused file: {e:?}");
+    }
+}
+
 fn describe(allowed: &[&str]) -> String {
     allowed
         .iter()
         .map(|t| match *t {
             "application/pdf" => "PDF",
             "image/png" => "PNG",
-            _ => "JPG",
+            "image/jpeg" => "JPG",
+            t if t == WORD => "Word",
+            t if t == SLIDES => "PowerPoint",
+            _ => "Excel",
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -244,7 +303,12 @@ pub async fn read_form(
     let mut file = None;
     while let Some(mut field) = form.try_next().await.map_err(|_| unreadable())? {
         let name = field.name().unwrap_or_default().to_owned();
-        let limit = if name == "file" { MAX_BYTES } else { 1000 };
+        let limit = match name.as_str() {
+            "file" => MAX_BYTES,
+            // Up to 5,000 characters, some of more than one byte.
+            "body" | "abstract" => 20_000,
+            _ => 2_000,
+        };
         let mut bytes = Vec::new();
         while let Some(chunk) = field.try_next().await.map_err(|_| unreadable())? {
             if bytes.len() + chunk.len() > limit {
@@ -277,6 +341,9 @@ mod tests {
             "image/png"
         );
         assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0]).unwrap().0, "image/jpeg");
+        assert_eq!(sniff(b"PK\x03\x04....ppt/slides").unwrap().1, "pptx");
+        assert!(sniff(b"PK\x03\x04....payload.exe").is_none());
+        assert_eq!(clean_name("C:\\x\\Week 1\n.pdf"), "Week 1.pdf");
         assert!(sniff(b"<html>").is_none());
         assert!(sniff(b"").is_none());
     }

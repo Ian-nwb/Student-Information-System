@@ -16,8 +16,11 @@ mod auth;
 mod billing;
 mod documents;
 mod enrollment;
+mod evaluation;
 mod hr;
 mod leave;
+mod library;
+mod lms;
 mod notifications;
 pub mod payroll;
 mod settings;
@@ -83,6 +86,9 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
     leave::configure(cfg);
     payroll::configure(cfg);
     academics::configure(cfg);
+    lms::configure(cfg);
+    library::configure(cfg);
+    evaluation::configure(cfg);
     // The auth bypass does not exist at all outside development.
     if development {
         cfg.route("/dev/login-as", web::post().to(auth::login_as));

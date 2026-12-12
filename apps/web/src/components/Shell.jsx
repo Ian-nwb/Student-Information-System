@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { Banknote, BookOpenText, Library, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut, STAFF } from '../lib/session'
 import ChildSwitcher from './ChildSwitcher'
@@ -8,14 +8,19 @@ import School from './School'
 import { Drawer } from './ui'
 
 const NAV = [
-  { group: 'General', href: '/', label: 'Home', icon: House },
-  { group: 'General', href: '/notifications', label: 'Notifications', icon: Bell },
+  { group: 'General', href: '/', label: 'Home', icon: House, tab: true },
+  { group: 'General', href: '/classes', label: 'Classes', icon: BookOpenText, role: 'student', end: false, tab: true },
+  { group: 'General', href: '/notifications', label: 'Notifications', icon: Bell, tab: true },
+  { group: 'General', href: '/announcements', label: 'Announcements', icon: Megaphone },
   { group: 'General', href: '/my/time-record', label: 'My time record', icon: Clock, role: STAFF },
   { group: 'General', href: '/my/leave', label: 'My leave', icon: CalendarOff, role: STAFF },
   { group: 'General', href: '/my/payslips', label: 'My payslips', icon: ReceiptText, role: STAFF, end: false },
   { group: 'General', href: '/my/documents', label: 'Documents', icon: FileText, role: ['student', 'parent'] },
   { group: 'General', href: '/my/schedule', label: 'My schedule', icon: CalendarClock, role: 'faculty' },
   { group: 'General', href: '/my/classes', label: 'My classes', icon: NotebookPen, role: 'faculty' },
+  { group: 'General', href: '/library', label: 'E-library', icon: Library, permission: 'library.view', end: false },
+  { group: 'General', href: '/my/evaluations', label: 'Rate your teachers', icon: MessageSquareText, role: 'student' },
+  { group: 'General', href: '/my/evaluation-results', label: 'My evaluation results', icon: MessageSquareText, role: 'faculty' },
   { group: 'Registrar', href: '/enrollment', label: 'Enrollment', icon: ClipboardList, permission: 'enrollment.view', end: false },
   { group: 'Registrar', href: '/grades', label: 'Grades', icon: GraduationCap, permission: 'grades.view' },
   { group: 'Registrar', href: '/document-requests', label: 'Document requests', icon: FileText, permission: 'documents.view', end: false },
@@ -32,6 +37,8 @@ const NAV = [
   { group: 'School setup', href: '/setup/rooms', label: 'Rooms', icon: DoorOpen, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/fees', label: 'Fees', icon: Banknote, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/holidays', label: 'Holidays', icon: CalendarFold, permission: 'holidays.manage' },
+  { group: 'Administration', href: '/classes', label: 'Class pages', icon: BookOpenText, permission: 'lms.manage', end: false },
+  { group: 'Administration', href: '/evaluations', label: 'Faculty evaluation', icon: MessageSquareText, permission: 'evaluation.manage', end: false },
   { group: 'Administration', href: '/users', label: 'Users', icon: Users, permission: 'users.manage' },
   { group: 'Administration', href: '/billing/payment-details', label: 'Payments and refunds setup', icon: Landmark, permission: 'settings.manage' },
   { group: 'Administration', href: '/branding', label: 'School branding', icon: Palette, permission: 'settings.manage' },
@@ -39,8 +46,9 @@ const NAV = [
   { group: 'System', href: '/maintenance', label: 'Maintenance mode', icon: Wrench, permission: 'maintenance.manage' },
 ]
 
+const items = () => NAV.filter((i) => (!i.permission || can(i.permission)) && (!i.role || [i.role].flat().some(hasRole)))
+
 function Nav(props) {
-  const items = () => NAV.filter((i) => (!i.permission || can(i.permission)) && (!i.role || [i.role].flat().some(hasRole)))
   const groups = () => [...new Set(items().map((i) => i.group))]
   return (
     <nav aria-label="Main">
@@ -109,9 +117,9 @@ export default function Shell(props) {
       <Show when={tabs()}>
         <nav
           aria-label="Quick"
-          class="fixed inset-x-0 bottom-0 grid grid-cols-3 print:hidden border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
+          class="fixed inset-x-0 bottom-0 grid auto-cols-fr grid-flow-col print:hidden border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
         >
-          <For each={NAV.slice(0, 2)}>
+          <For each={items().filter((i) => i.tab)}>
             {(item) => (
               <A href={item.href} end class="flex min-h-14 flex-col items-center justify-center text-xs" activeClass="text-accent font-medium" inactiveClass="text-muted">
                 <item.icon size={20} /> {item.label}

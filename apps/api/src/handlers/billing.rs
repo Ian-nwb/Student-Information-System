@@ -1,7 +1,13 @@
 use std::time::Duration;
 
 use actix_multipart::Multipart;
-use actix_web::{HttpResponse, http::header, web};
+use actix_web::{
+    HttpResponse,
+    http::header::{
+        self, Charset, ContentDisposition, DispositionParam, DispositionType, ExtendedValue,
+    },
+    web,
+};
 use serde_json::json;
 
 use super::check;
@@ -20,10 +26,29 @@ const SCHEDULE: &str = "billing.schedule";
 const PAGE: i64 = 25;
 
 pub fn file_response(file: storage::File) -> HttpResponse {
+    // The browser shows PDFs and pictures itself. Anything else is saved.
+    let place = if storage::shown_inline(&file.content_type) {
+        DispositionType::Inline
+    } else {
+        DispositionType::Attachment
+    };
+    let mut disposition = ContentDisposition {
+        disposition: place,
+        parameters: vec![],
+    };
+    if !file.name.is_empty() {
+        disposition
+            .parameters
+            .push(DispositionParam::FilenameExt(ExtendedValue {
+                charset: Charset::Ext("UTF-8".into()),
+                language_tag: None,
+                value: file.name.into_bytes(),
+            }));
+    }
     HttpResponse::Ok()
         .content_type(file.content_type)
         .insert_header((header::CACHE_CONTROL, "private, no-store"))
-        .insert_header((header::CONTENT_DISPOSITION, "inline"))
+        .insert_header(disposition)
         .body(file.bytes)
 }
 

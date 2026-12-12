@@ -2,6 +2,7 @@ import { A } from '@solidjs/router'
 import { For, Show } from 'solid-js'
 import { PageHeader } from '../components/ui'
 import { hasRole, me, STAFF } from '../lib/session'
+import { LatestAnnouncements } from './learning/Announcements'
 import MyStudents from './MyStudents'
 
 export default function Home() {
@@ -27,6 +28,7 @@ export default function Home() {
           </For>
         </dl>
       </Show>
+      <LatestAnnouncements />
     </>
   )
 }

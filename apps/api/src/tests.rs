@@ -3580,3 +3580,373 @@ async fn payroll_flow(db: PgPool) {
         400
     );
 }
+
+/// Sends a multipart form. Returns the status and body.
+macro_rules! send_form {
+    ($srv:expr, $method:ident, $uri:expr, $cookie:expr, $fields:expr, $file:expr) => {{
+        let (content_type, body) = multipart($fields, $file);
+        let req = test::TestRequest::default()
+            .method(Method::$method)
+            .uri($uri)
+            .cookie(Cookie::clone($cookie.as_ref().unwrap()))
+            .insert_header(("content-type", content_type))
+            .set_payload(body)
+            .to_request();
+        let res = test::call_service(&$srv, req).await;
+        let status = res.status().as_u16();
+        let body: Value =
+            serde_json::from_slice(&test::read_body(res).await).unwrap_or(Value::Null);
+        (status, body)
+    }};
+}
+
+/// Class pages, announcements, the e-library and faculty evaluation, on the sample school.
+#[sqlx::test]
+async fn learning_flow(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let none = || None::<Value>;
+    let teacher = sign_in!(srv, "jose.morales@example.com", PASSWORD);
+    let other = sign_in!(srv, "ana.javier@example.com", PASSWORD);
+    let admin = sign_in!(srv, "ramon.bautista@example.com", PASSWORD);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    // A class of the teacher, a learner in it, one from another section, and a parent.
+    let (offering, inside, outside): (i64, String, String) = sqlx::query_as(
+        "SELECT o.id, (SELECT s.student_number FROM enrollments e JOIN students s ON s.id = e.student_id \
+         WHERE e.section_id = o.section_id AND e.status = 'enrolled' ORDER BY e.id LIMIT 1), \
+         (SELECT s.student_number FROM enrollments e JOIN students s ON s.id = e.student_id \
+         WHERE e.section_id <> o.section_id AND e.status = 'enrolled' AND e.grade_level_id = 1 ORDER BY e.id LIMIT 1) \
+         FROM class_offerings o JOIN users t ON t.id = o.teacher_id JOIN subjects sub ON sub.id = o.subject_id \
+         WHERE t.email = 'jose.morales@example.com' AND sub.code = 'FIL7' LIMIT 1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let student = sign_in!(srv, inside, PASSWORD);
+    let stranger = sign_in!(srv, outside, PASSWORD);
+
+    // Only the teacher (and Admin) posts. Only the class reads.
+    let class = format!("/api/lms/classes/{offering}");
+    let posts = format!("{class}/posts");
+    let fields = [
+        ("title", "Module 3"),
+        ("body", "Read before Monday"),
+        ("link", "https://example.com/x"),
+        ("file_name", "../Module 3.pdf"),
+    ];
+    const MODULE: &[u8] = b"%PDF-1.7 module";
+    let pdf = Some(MODULE);
+    assert_eq!(send_form!(srv, POST, &posts, teacher, &fields, pdf).0, 201);
+    assert_eq!(send_form!(srv, POST, &posts, student, &fields, pdf).0, 403);
+    assert_eq!(send_form!(srv, POST, &posts, other, &fields, pdf).0, 404);
+    assert_eq!(
+        send_form!(
+            srv,
+            POST,
+            &posts,
+            teacher,
+            &[("title", "Bad link"), ("link", "javascript:alert(1)")],
+            None
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        send_form!(
+            srv,
+            POST,
+            &posts,
+            teacher,
+            &[("title", "Program")],
+            Some(b"MZ program")
+        )
+        .0,
+        400
+    );
+    for who in [&stranger, &other, &root] {
+        assert_eq!(call!(srv, GET, &class, who, none()).0, 404);
+    }
+    let (status, view, _) = call!(srv, GET, &class, student, none());
+    assert_eq!((status, view["can_post"].clone()), (200, json!(false)));
+    let post = view["posts"][0].clone();
+    assert_eq!(
+        (post["title"].clone(), post["file_name"].clone()),
+        (json!("Module 3"), json!("Module 3.pdf"))
+    );
+    assert!(
+        call!(srv, GET, "/api/notifications", student, none())
+            .1
+            .to_string()
+            .contains("Module 3")
+    );
+    assert!(
+        !call!(srv, GET, "/api/notifications", stranger, none())
+            .1
+            .to_string()
+            .contains("Module 3")
+    );
+    let file = format!("/api/lms/posts/{}/file", post["id"]);
+    assert_eq!(call!(srv, GET, &file, student, none()).0, 200);
+    assert_eq!(call!(srv, GET, &file, stranger, none()).0, 404);
+    let path = format!("/api/lms/posts/{}", post["id"]);
+    let edit = || Some(json!({ "title": "Module 3, corrected" }));
+    assert_eq!(call!(srv, PUT, &path, student, edit()).0, 403);
+    assert_eq!(call!(srv, PUT, &path, teacher, edit()).0, 204);
+    assert_eq!(call!(srv, DELETE, &path, other, none()).0, 404);
+    assert_eq!(call!(srv, DELETE, &path, admin, none()).0, 204);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM files WHERE data = $1")
+        .bind(MODULE)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0, "the file goes with its post");
+
+    // School announcements reach everyone.
+    let notice = [("title", "No classes on Friday")];
+    assert_eq!(
+        send_form!(srv, POST, "/api/announcements", teacher, &notice, None).0,
+        403
+    );
+    assert_eq!(
+        send_form!(srv, POST, "/api/announcements", admin, &notice, None).0,
+        201
+    );
+    assert_eq!(
+        call!(srv, GET, "/api/announcements", stranger, none()).1[0]["title"],
+        "No classes on Friday"
+    );
+
+    // E-library: faculty submit, Admin decides, readers see only what is published.
+    let long =
+        "A study of reading habits of learners, with the method, results and recommendations.";
+    let paper = |title| {
+        [
+            ("title", title),
+            ("authors", "A. Cruz, B. Reyes"),
+            ("abstract", long),
+            ("keywords", "reading"),
+            ("strand", "HUMSS"),
+            ("school_year", "2025-2026"),
+        ]
+    };
+    let library = "/api/library";
+    assert_eq!(
+        send_form!(srv, POST, library, student, &paper("Reading habits"), pdf).0,
+        403
+    );
+    assert_eq!(
+        send_form!(srv, POST, library, teacher, &paper("Reading habits"), None).0,
+        400
+    );
+    assert_eq!(
+        send_form!(
+            srv,
+            POST,
+            library,
+            teacher,
+            &paper("Reading habits"),
+            Some(&[0xFF, 0xD8, 0xFF])
+        )
+        .0,
+        400
+    );
+    let (status, body) = send_form!(srv, POST, library, teacher, &paper("Reading habits"), pdf);
+    assert_eq!(status, 201, "{body}");
+    let entry = format!("{library}/{}", body["id"]);
+    let search = "/api/library?q=reading%20habits";
+    assert_eq!(call!(srv, GET, &entry, student, none()).0, 404);
+    assert_eq!(
+        call!(srv, GET, &format!("{entry}/file"), other, none()).0,
+        404
+    );
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            "/api/library?q=reading%20habits&status=submitted",
+            student,
+            none()
+        )
+        .1["total"],
+        0
+    );
+    let move_to = |s: &str, reason: &str| Some(json!({ "status": s, "reason": reason }));
+    let status_path = format!("{entry}/status");
+    assert_eq!(
+        call!(srv, POST, &status_path, teacher, move_to("published", "")).0,
+        403
+    );
+    assert_eq!(
+        call!(srv, POST, &status_path, admin, move_to("returned", "")).0,
+        400
+    );
+    assert_eq!(
+        send_form!(srv, PUT, &entry, teacher, &paper("Too early"), None).0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &status_path,
+            admin,
+            move_to("returned", "Add the results")
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call!(srv, GET, &entry, teacher, none()).1["reason"],
+        "Add the results"
+    );
+    assert_eq!(
+        send_form!(srv, PUT, &entry, other, &paper("Not mine"), None).0,
+        404
+    );
+    assert_eq!(
+        send_form!(
+            srv,
+            PUT,
+            &entry,
+            teacher,
+            &paper("Reading habits, revised"),
+            pdf
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call!(srv, GET, &entry, teacher, none()).1["status"],
+        "submitted"
+    );
+    assert_eq!(
+        call!(srv, POST, &status_path, admin, move_to("published", "")).0,
+        204
+    );
+    assert_eq!(call!(srv, GET, search, student, none()).1["total"], 1);
+    assert_eq!(
+        call!(srv, GET, &format!("{entry}/file"), student, none()).0,
+        200
+    );
+    assert_eq!(call!(srv, GET, library, root, none()).0, 403);
+    assert_eq!(
+        send_form!(
+            srv,
+            PUT,
+            &entry,
+            admin,
+            &paper("Reading habits of learners"),
+            None
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call!(srv, GET, &entry, student, none()).1["title"],
+        "Reading habits of learners"
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &status_path,
+            admin,
+            move_to("unpublished", "Asked by the authors")
+        )
+        .0,
+        204
+    );
+    assert_eq!(call!(srv, GET, &entry, student, none()).0, 404);
+    assert_eq!(call!(srv, DELETE, &entry, teacher, none()).0, 403);
+    assert_eq!(call!(srv, DELETE, &entry, admin, none()).0, 204);
+
+    // Evaluation: one answer per teacher, for one's own teachers only.
+    let (_, open, _) = call!(srv, GET, "/api/my/evaluations", student, none());
+    let form = open[0].clone();
+    let form_id = form["id"].as_i64().unwrap();
+    let me = call!(srv, GET, "/api/auth/me", teacher, none()).1["id"]
+        .as_i64()
+        .unwrap();
+    assert!(
+        form["teachers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["teacher_id"] == me)
+    );
+    let answers = |score: i64| {
+        let list = form["questions"].as_array().unwrap().iter();
+        json!({ "answers": list.map(|q| json!({ "question_id": q["id"], "score": score })).collect::<Vec<_>>(), "comment": "Clear" })
+    };
+    let rate = format!("/api/my/evaluations/{form_id}/{me}");
+    assert_eq!(call!(srv, POST, &rate, student, Some(answers(6))).0, 400);
+    assert_eq!(
+        call!(srv, POST, &rate, student, Some(json!({ "answers": [] }))).0,
+        400
+    );
+    assert_eq!(call!(srv, POST, &rate, stranger, Some(answers(4))).0, 404);
+    assert_eq!(call!(srv, POST, &rate, student, Some(answers(4))).0, 204);
+    assert_eq!(call!(srv, POST, &rate, student, Some(answers(1))).0, 409);
+
+    // The teacher waits for it to close, and sees nobody else's results.
+    let result = |form: i64, teacher: i64| format!("/api/evaluations/{form}/teachers/{teacher}");
+    let (_, forms, _) = call!(srv, GET, "/api/evaluations", admin, none());
+    let closed = forms
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] != form_id)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        call!(srv, GET, &result(form_id, me), teacher, none()).0,
+        404
+    );
+    let (status, own, _) = call!(srv, GET, &result(closed, me), teacher, none());
+    assert_eq!(status, 200, "{own}");
+    assert_eq!(call!(srv, GET, &result(closed, me), other, none()).0, 404);
+    assert_eq!(call!(srv, GET, &result(closed, me), student, none()).0, 404);
+    let (_, all, _) = call!(srv, GET, &result(form_id, me), admin, none());
+    assert_eq!(
+        (
+            all["summary"]["responses"].clone(),
+            all["summary"]["average"].clone()
+        ),
+        (json!(1), json!(4.0))
+    );
+    assert_eq!(all["questions"][0]["counts"], json!([0, 0, 0, 1, 0]));
+    assert_eq!(call!(srv, GET, "/api/evaluations", teacher, none()).0, 403);
+
+    // One answer alone is hidden from the teacher once the evaluation closes.
+    sqlx::query("UPDATE evaluation_forms SET opens_on = opens_on - 30, closes_on = opens_on - 1 WHERE id = $1")
+        .bind(form_id)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        call!(srv, GET, &result(form_id, me), teacher, none()).0,
+        403
+    );
+    let (_, mine, _) = call!(srv, GET, "/api/my/evaluation-results", teacher, none());
+    let last = mine
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["form"]["id"] == form_id)
+        .unwrap();
+    assert_eq!(
+        (last["enough"].clone(), last["summary"]["average"].clone()),
+        (json!(false), json!(null))
+    );
+    let one = format!("/api/evaluations/{form_id}");
+    assert_eq!(
+        call!(srv, DELETE, &one, admin, none()).0,
+        400,
+        "answers are kept"
+    );
+    let today = services::billing::today();
+    let changed = json!({ "title": "Evaluation", "semester": 1, "opens_on": today, "closes_on": today, "questions": ["A new statement"] });
+    assert_eq!(call!(srv, PUT, &one, admin, Some(changed)).0, 400);
+}

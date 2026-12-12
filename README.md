@@ -2,7 +2,7 @@
 
 An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
-> Status: Phases 1 to 7 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, loans, editable contribution and tax tables, and bank and remittance files. Parents with several children switch between them from the top bar. The user guide for every role is in `docs/User-Guide.pdf`. Everything else below is still the plan.
+> Status: Phases 1 to 8 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Parents with several children switch between them from the top bar. The user guide for every role is in `docs/User-Guide.pdf`. Everything else below is still the plan.
 
 ## Running locally
 
@@ -195,7 +195,9 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 ### 7. LMS
 - Faculty post announcements and learning materials (files and links) per class.
 - Students in that class can view and download them.
-- School-wide announcements are posted by Admin.
+- School-wide announcements are posted by Admin and shown to everyone who signs in, on the home page too.
+- A post can have one file (PDF, JPG, PNG, Word, PowerPoint or Excel, up to 10 MB) and one link. The class is notified in the app.
+- Admin and the Owner can open every class page.
 - Online classes use Google Meet or Zoom outside the system; the faculty member posts the meeting link as a class announcement. There is no video conferencing integration.
 - Out of scope: assignment submissions, quizzes, online grading.
 
@@ -210,6 +212,9 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Admin creates an evaluation form (rating scale plus comments) and opens it for a date range.
 - Students rate each of their teachers once per evaluation period. Responses are anonymous to the faculty member.
 - Faculty see their own summarized results; Admin and Owner see all.
+- Students rate the teachers of their own section. Who has answered is stored apart from the answers, with nothing that links the two, so not even the database shows who wrote what.
+- Faculty see results only after the evaluation closes, and only when at least 5 students answered.
+- The statements cannot change once a student has answered.
 
 ### 10. Ticketing (Maintenance and IT)
 - One ticketing module with two departments: Maintenance (facilities) and IT.

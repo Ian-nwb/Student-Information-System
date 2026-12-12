@@ -13,18 +13,18 @@ Status of the build plan in the README, the order of the remaining work, and the
 | 5. Academics | DepEd class records (DO 8, s. 2015), grade locking and release, adviser attendance with CSV import and template, SF9 report card |
 | 6. Registrar services | Document requests from the portal and the public graduate form, fees and processing days per document, matching graduates to student records, fees paid through billing with official receipts, release tracking |
 | 7. HR and payroll | Employee records with schedule and pay details (HR and Owner only), time in and out with a camera photo, lates / undertime / overtime / absences per cutoff, HR corrections with a reason, holidays, photo retention; leave credits per year, filing (whole or half days, with a medical certificate), approval (the Owner decides HR's), carry-over of unused days, Philippine holidays from a public calendar, leave shown on the time record; semi-monthly payroll with approved overtime, holiday pay, SSS, PhilHealth, Pag-IBIG and BIR tables HR can edit, loans, adjustments, Owner approval, payslips, payroll register, bank list and remittance files |
+| 8. LMS, e-library, evaluation | Class pages with announcements, files and links; school announcements; research repository with faculty submission and Admin review; anonymous faculty evaluation with results per teacher |
 | Extras | Child switcher for parents, sample school seeder, user guide (`docs/User-Guide.pdf`) |
 
 ## Remaining, in order
 
 | # | Phase | Size | Scope | Depends on |
 |---|-------|------|-------|------------|
-| 8 | LMS, e-library, evaluation | M | Class announcements and materials, research repository with Admin approval, faculty evaluation forms and results | Class offerings |
 | 9 | Ticketing | S | Maintenance and IT tickets, queues, comments, notifications | Users |
 | 10 | Reports | M | CSV export on every table, PDF documents, Owner dashboard (enrollment, collections, receivables, payroll totals) | All modules |
 | 11 | Hardening | S | Demo reset before a presentation, audit log review, end-to-end tests, user guide chapters for the new modules, Render deploy check with real keys | All modules |
 
-Remaining effort is about three phase units. For a demonstration with less time, go straight to 11 and leave 8, 9 and 10 for after the pitch.
+Remaining effort is about two phase units. For a demonstration with less time, go straight to 11 and leave 9 and 10 for after the pitch.
 
 ## Backlog
 

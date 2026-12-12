@@ -104,6 +104,9 @@ async fn main() -> std::io::Result<()> {
                 Ok(n) => log::info!("sent {n} payment reminders"),
                 Err(e) => log::error!("sending payment reminders failed: {e:?}"),
             }
+            if let Err(e) = services::evaluation::announce(&job).await {
+                log::error!("announcing faculty evaluations failed: {e:?}");
+            }
             match services::hr::purge_photos(&job).await {
                 Ok(0) => {}
                 Ok(n) => log::info!("deleted {n} expired time record photos"),

@@ -10,9 +10,13 @@ use crate::{
     error::{AppError, Result},
     models::User,
     repositories::users,
-    services::{academics, auth, billing, documents, enrollment, hr, leave, payroll, setup},
+    services::{
+        academics, auth, billing, documents, enrollment, evaluation, hr, leave, payroll, setup,
+        storage,
+    },
 };
 
+const RESEARCH: &[u8] = include_bytes!("../seed/sample-research.pdf");
 const PROOF: &[u8] = include_bytes!("../seed/proof-of-payment.png");
 const DOCUMENT: &[u8] = include_bytes!("../seed/document.pdf");
 const QR: &[u8] = include_bytes!("../seed/payment-qr.png");
@@ -1170,6 +1174,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
     grades_and_attendance(app, sy, y, today, registrar.id).await?;
     document_requests(app, &registrar, &cashier).await?;
     employees(app, &owner, &hr_staff, y, starts_on, today).await?;
+    learning(app, &admin, &teachers, sy, y, today).await?;
 
     // Every family account signs in with the seed password too.
     sqlx::query("UPDATE users SET password_hash = $1 WHERE password_hash IS NULL AND NOT is_demo")
@@ -1507,6 +1512,230 @@ async fn employees(
             payroll::step(app, owner, true, run, step).await?;
         }
     }
+    Ok(())
+}
+
+/// Announcements, class posts, research papers, and two faculty evaluations.
+async fn learning(
+    app: &App,
+    admin: &User,
+    teachers: &[User],
+    sy: i64,
+    y: i32,
+    today: NaiveDate,
+) -> Result<()> {
+    log::info!("seeding class posts, e-library and evaluations");
+    let days_ago = |n: u64| at_noon(today - Days::new(n));
+    for (days, title, body, link) in [
+        (
+            21,
+            "Intramurals on the covered court",
+            "Classes end at 12:00 on the opening day. Learners wear their house shirts.",
+            "",
+        ),
+        (
+            9,
+            "Parent-teacher conference",
+            "Advisers meet families in the homerooms from 8:00 to 11:30 in the morning. Please bring the learner's report card.",
+            "",
+        ),
+        (
+            2,
+            "Recitation schedule for the quarter",
+            "The schedule per grade level is posted. Ask your adviser about conflicts.",
+            "https://example.com/schedule",
+        ),
+    ] {
+        sqlx::query("INSERT INTO lms_posts (author_id, title, body, link, created_at) VALUES ($1, $2, $3, $4, $5)")
+            .bind(admin.id)
+            .bind(title)
+            .bind(body)
+            .bind(link)
+            .bind(days_ago(days))
+            .execute(&app.db)
+            .await?;
+    }
+    // The same three posts in every class, so any teacher or student has something to open.
+    for (days, title, body, link) in [
+        (
+            12,
+            "Class rules and grading",
+            "Written work 30%, performance tasks 50%, quarterly assessment 20% for most subjects. Late work is accepted for two school days.",
+            "",
+        ),
+        (
+            6,
+            "Reading for next week",
+            "Read the first two sections before class and write three questions in your notebook.",
+            "https://example.com/reading",
+        ),
+        (
+            1,
+            "Review session on Friday",
+            "Online review at 4:00 PM. Join with your full name so attendance can be checked.",
+            "https://meet.google.com/",
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO lms_posts (offering_id, author_id, title, body, link, created_at) \
+             SELECT o.id, o.teacher_id, $2, $3, $4, $5 FROM class_offerings o JOIN sections s ON s.id = o.section_id \
+             WHERE s.school_year_id = $1 AND o.teacher_id IS NOT NULL",
+        )
+        .bind(sy)
+        .bind(title)
+        .bind(body)
+        .bind(link)
+        .bind(days_ago(days))
+        .execute(&app.db)
+        .await?;
+    }
+
+    for (n, (title, authors, keywords, strand, year, status, reason)) in [
+        (
+            "Sleep habits and quarterly grades of Grade 12 learners",
+            "Angela Ramirez, Paolo Villanueva, Kristine Abad",
+            "sleep, grades, survey",
+            "STEM",
+            y - 1,
+            "published",
+            "",
+        ),
+        (
+            "Coconut husk as a low-cost water filter",
+            "Miguel Santiago, Trisha Navarro",
+            "water, filter, coconut",
+            "STEM",
+            y - 1,
+            "published",
+            "",
+        ),
+        (
+            "Sari-sari store owners and digital payments in the barangay",
+            "Jasmine Cortez, Rico Magno, Elaine Uy",
+            "e-wallet, small business, payments",
+            "ABM",
+            y - 1,
+            "published",
+            "",
+        ),
+        (
+            "Pricing of school canteen meals and student budgets",
+            "Bianca Flores, Noel Aguilar",
+            "canteen, budget, pricing",
+            "ABM",
+            y - 2,
+            "published",
+            "",
+        ),
+        (
+            "Code-switching in Grade 7 English classes",
+            "Hannah Lopez, Marco Dela Rosa",
+            "language, code-switching, classroom",
+            "HUMSS",
+            y - 2,
+            "published",
+            "",
+        ),
+        (
+            "Kabataan at pakikilahok sa barangay",
+            "Carlo Mercado, Sofia Reyes",
+            "youth, barangay, participation",
+            "HUMSS",
+            y - 1,
+            "unpublished",
+            "The group asked to correct the list of respondents",
+        ),
+        (
+            "Solar drying of malunggay leaves",
+            "Andrea Pineda, Luis Castro",
+            "solar, drying, malunggay",
+            "STEM",
+            y,
+            "submitted",
+            "",
+        ),
+        (
+            "Reading corners and library visits",
+            "Nicole Bautista, Adrian Tan",
+            "reading, library",
+            "HUMSS",
+            y,
+            "returned",
+            "The abstract does not state the results. Add one or two sentences on the findings.",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let file = storage::put(app, RESEARCH.to_vec(), &["application/pdf"]).await?;
+        let submitted = days_ago(60 - 5 * n as u64);
+        sqlx::query(
+            "INSERT INTO library_entries (title, authors, abstract, keywords, strand, school_year, file_id, status, reason, \
+             submitted_by, submitted_at, decided_by, decided_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        )
+        .bind(title)
+        .bind(authors)
+        .bind("This study surveyed learners of the school and nearby residents, compared the answers of each group, and describes the patterns found. Its recommendations are for teachers, families and the barangay.")
+        .bind(keywords)
+        .bind(strand)
+        .bind(format!("{year}-{}", year + 1))
+        .bind(file)
+        .bind(status)
+        .bind(reason)
+        .bind(teachers[15 + n % 3].id)
+        .bind(submitted)
+        .bind((status != "submitted").then_some(admin.id))
+        .bind((status != "submitted").then_some(submitted + chrono::Duration::days(2)))
+        .execute(&app.db)
+        .await?;
+    }
+
+    // One evaluation that has closed, with answers, and one that is open.
+    let questions: Vec<String> = [
+        "Explains lessons clearly",
+        "Comes to class prepared and on time",
+        "Treats learners with respect",
+        "Returns work with useful comments",
+        "Encourages questions and participation",
+    ]
+    .map(String::from)
+    .into();
+    let form = |title: &str, opens: u64, closes: NaiveDate| dto::evaluation::Form {
+        title: title.into(),
+        semester: Some(1),
+        opens_on: today - Days::new(opens),
+        closes_on: closes,
+        questions: questions.clone(),
+    };
+    let past = form(
+        "First quarter faculty evaluation",
+        60,
+        today - Days::new(46),
+    );
+    let past = evaluation::save(app, admin, None, past).await?;
+    sqlx::query(
+        "WITH pair AS (SELECT DISTINCT e.student_id, o.teacher_id FROM class_offerings o JOIN sections s ON s.id = o.section_id \
+         JOIN enrollments e ON e.section_id = s.id AND e.status = 'enrolled' WHERE s.school_year_id = $2 AND o.teacher_id IS NOT NULL \
+         AND o.semester IS DISTINCT FROM 2 AND abs(hashtext(e.student_id || 'r' || o.teacher_id)) % 10 < 8), \
+         done AS (INSERT INTO evaluation_done SELECT $1, student_id, teacher_id FROM pair), \
+         r AS (INSERT INTO evaluation_responses (form_id, teacher_id, comment) SELECT $1, teacher_id, \
+         CASE abs(hashtext(student_id || 'c' || teacher_id)) % 12 WHEN 0 THEN 'The examples make the lesson easier.' \
+         WHEN 1 THEN 'Please give more time for seatwork.' WHEN 2 THEN 'Patient when we ask questions.' ELSE '' END \
+         FROM pair RETURNING id, teacher_id) \
+         INSERT INTO evaluation_answers (response_id, question_id, score) SELECT r.id, q.id, \
+         greatest(1, 5 - abs(hashtext(r.id::text || q.id)) % 3 - abs(hashtext(r.teacher_id || 'q' || q.id)) % 2) \
+         FROM r CROSS JOIN evaluation_questions q WHERE q.form_id = $1",
+    )
+    .bind(past)
+    .bind(sy)
+    .execute(&app.db)
+    .await?;
+    let open = form(
+        "Second quarter faculty evaluation",
+        1,
+        today + Days::new(13),
+    );
+    evaluation::save(app, admin, None, open).await?;
     Ok(())
 }
 
