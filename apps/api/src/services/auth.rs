@@ -8,7 +8,8 @@ use crate::{
     App, dto,
     error::{AppError, Result},
     models::User,
-    repositories::{settings, users},
+    repositories::{audit, notifications, settings, users},
+    services::email,
 };
 
 pub const SESSION_HOURS: i64 = 12;
@@ -132,6 +133,42 @@ pub async fn set_password(app: &App, input: dto::SetPassword) -> Result<()> {
     users::set_password(&mut tx, user_id, Some(&hash)).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Changes the password of the signed-in user and signs out every session.
+/// Returns the user as it is now, to sign this one in again.
+pub async fn change_password(app: &App, user: &User, input: dto::ChangePassword) -> Result<User> {
+    // Not a 401: the session is fine, only the typed password is not.
+    if !verify_password(input.current.clone(), user.password_hash.clone()).await? {
+        return Err(AppError::BadRequest(
+            "Your current password is not correct".into(),
+        ));
+    }
+    if input.current == input.password {
+        return Err(AppError::BadRequest(
+            "Choose a password different from the current one".into(),
+        ));
+    }
+    let hash = hash_password(input.password).await?;
+    let mut tx = app.db.begin().await?;
+    users::set_password(&mut tx, user.id, Some(&hash)).await?;
+    tx.commit().await?;
+    audit::insert(&app.db, user.id, "user.change_password", &user.full_name).await?;
+    let text = "Your password was changed and your other devices were signed out. \
+                If this was not you, tell the school right away.";
+    notifications::insert(&app.db, user.id, "Password changed", text).await?;
+    if let Some(to) = &user.email {
+        email::send(
+            app,
+            to,
+            "Password changed",
+            format!("Hello {},\n\n{text}\n", user.full_name),
+        )
+        .await;
+    }
+    users::by_id(&app.db, user.id)
+        .await?
+        .ok_or(AppError::NotFound)
 }
 
 pub async fn demo_user(app: &App, role: &str) -> Result<User> {

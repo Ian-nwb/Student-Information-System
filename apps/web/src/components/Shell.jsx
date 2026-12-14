@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, BookOpenText, ChartNoAxesColumn, HandCoins, ListChecks, Inbox, Library, LifeBuoy, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { Banknote, BookOpenText, CircleUserRound, ChartNoAxesColumn, HandCoins, ListChecks, Inbox, Library, LifeBuoy, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut, STAFF } from '../lib/session'
 import ChildSwitcher from './ChildSwitcher'
@@ -22,6 +22,7 @@ const NAV = [
   { group: 'General', href: '/my/evaluations', label: 'Rate your teachers', icon: MessageSquareText, role: 'student' },
   { group: 'General', href: '/my/evaluation-results', label: 'My evaluation results', icon: MessageSquareText, role: 'faculty' },
   { group: 'General', href: '/my/tickets', label: 'My tickets', icon: LifeBuoy, permission: 'tickets.file' },
+  { group: 'General', href: '/account', label: 'My account', icon: CircleUserRound },
   { group: 'Registrar', href: '/enrollment', label: 'Enrollment', icon: ClipboardList, permission: 'enrollment.view', end: false },
   { group: 'Registrar', href: '/grades', label: 'Grades', icon: GraduationCap, permission: 'grades.view' },
   { group: 'Registrar', href: '/document-requests', label: 'Document requests', icon: FileText, permission: 'documents.view', end: false },
@@ -107,7 +108,7 @@ export default function Shell(props) {
           <div class="min-w-0 flex-1 lg:hidden"><School /></div>
           <div class="ml-auto flex items-center gap-2">
             <DevSwitcher />
-            <span class="hidden text-sm text-muted md:block">{me().full_name}</span>
+            <A href="/account" class="hidden text-sm text-muted hover:underline md:block">{me().full_name}</A>
             <button class="btn hidden lg:inline-flex" onClick={signOut}>
               <LogOut size={16} /> Sign out
             </button>

@@ -556,6 +556,54 @@ fn application(last_name: &str, grade: i32, guardian_email: &str) -> Value {
 }
 
 #[sqlx::test]
+async fn change_own_password(db: PgPool) {
+    let app = start(db, true).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let here = invite!(srv, root, "cashier@example.test", "cashier");
+    let elsewhere = sign_in!(srv, "cashier@example.test", PASSWORD);
+    let uri = "/api/auth/change-password";
+    let body = |current: &str, new: &str| Some(json!({ "current": current, "password": new }));
+    const NEW: &str = "a brand new password";
+
+    assert_eq!(call!(srv, POST, uri, NONE, body(PASSWORD, NEW)).0, 401);
+    for (current, new) in [
+        ("not my password", NEW),
+        ("", NEW),
+        (PASSWORD, "short"),
+        (PASSWORD, PASSWORD),
+    ] {
+        let (status, reply, _) = call!(srv, POST, uri, here, body(current, new));
+        assert_eq!(status, 400, "{reply}");
+    }
+    let me = "/api/auth/me";
+    assert_eq!(call!(srv, GET, me, here, None::<Value>).0, 200);
+
+    let (status, _, fresh) = call!(srv, POST, uri, here, body(PASSWORD, NEW));
+    assert_eq!(status, 204);
+    assert_eq!(call!(srv, GET, me, fresh, None::<Value>).0, 200);
+    for old in [&here, &elsewhere] {
+        assert_eq!(call!(srv, GET, me, *old, None::<Value>).0, 401);
+    }
+    let login =
+        |password: &str| Some(json!({ "login": "cashier@example.test", "password": password }));
+    assert_eq!(
+        call!(srv, POST, "/api/auth/login", NONE, login(PASSWORD)).0,
+        401
+    );
+    assert_eq!(call!(srv, POST, "/api/auth/login", NONE, login(NEW)).0, 204);
+    let notes = call!(srv, GET, "/api/notifications", fresh, None::<Value>).1;
+    assert!(notes.to_string().contains("Password changed"), "{notes}");
+
+    // Guessing the current password from an open session is cut off.
+    let mut last = 0;
+    for _ in 0..10 {
+        last = call!(srv, POST, uri, fresh, body("guess", NEW)).0;
+    }
+    assert_eq!(last, 429);
+}
+
+#[sqlx::test]
 async fn corrected_details(db: PgPool) {
     let app = start(db.clone(), true).await;
     let srv = service!(app);

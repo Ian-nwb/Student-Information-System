@@ -238,6 +238,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 ### 11. Administration
 - **School setup (Admin):** school years, grade levels, sections, subjects, schedules, teaching loads, fee schedules, payment details (QR image and bank account), branding (school name, logo, address, accent color).
 - **Users (Superadmin):** create, deactivate, and reset users; assign roles; view the audit log.
+- **My account (everyone):** see the name, email and roles on the account, and change the password with the current one. Other devices are signed out, and the user is notified.
 - **Maintenance mode (Superadmin):** one switch with an optional message. While it is on, every user except Superadmin sees a maintenance page and API calls return `503`.
 
 ### 12. Reports and export

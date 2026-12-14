@@ -21,6 +21,7 @@ import MyClasses from './pages/academics/MyClasses'
 import ReportCard from './pages/academics/ReportCard'
 
 // Staff screens load on demand to keep the phone bundle small.
+const Account = lazy(() => import('./pages/Account'))
 const AuditLog = lazy(() => import('./pages/AuditLog'))
 const Branding = lazy(() => import('./pages/Branding'))
 const MaintenanceMode = lazy(() => import('./pages/MaintenanceMode'))
@@ -172,6 +173,7 @@ function App() {
         <Route path="/hr/attendance/:id" component={guard(EmployeeTimeRecord, 'hr.manage')} />
         <Route path="/enrollment" component={guard(Enrollments, 'enrollment.view')} />
         <Route path="/enrollment/:id" component={guard(EnrollmentDetail, 'enrollment.view')} />
+        <Route path="/account" component={guard(Account)} />
         <Route path="/notifications" component={guard(Notifications)} />
         <Route path="/users" component={guard(Users, 'users.manage')} />
         <Route path="/branding" component={guard(Branding, 'settings.manage')} />

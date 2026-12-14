@@ -51,6 +51,25 @@ pub async fn set_password(
     Ok(HttpResponse::NoContent().finish())
 }
 
+pub async fn change_password(
+    auth: Auth,
+    app: web::Data<App>,
+    body: web::Json<dto::ChangePassword>,
+) -> Result<HttpResponse> {
+    app.limiter.check(
+        "change-password",
+        auth.user.id.to_string(),
+        10,
+        Duration::from_secs(900),
+    )?;
+    check(&body.0)?;
+    let user = auth::change_password(&app, &auth.user, body.0).await?;
+    let token = auth::sign(&app, &user)?;
+    Ok(HttpResponse::NoContent()
+        .cookie(session_cookie(&app, token))
+        .finish())
+}
+
 pub async fn me(auth: Auth) -> web::Json<Me> {
     web::Json(Me {
         user: auth.user,
