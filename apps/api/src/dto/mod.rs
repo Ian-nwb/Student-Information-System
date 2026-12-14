@@ -65,8 +65,14 @@ pub struct UserQuery {
 }
 
 #[derive(Deserialize)]
-pub struct PageQuery {
+pub struct AuditQuery {
     pub page: Option<i64>,
+    #[serde(default)]
+    pub area: String,
+    #[serde(default)]
+    pub q: String,
+    pub from: Option<chrono::NaiveDate>,
+    pub to: Option<chrono::NaiveDate>,
 }
 
 #[derive(Deserialize, Validate)]

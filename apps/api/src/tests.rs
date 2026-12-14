@@ -220,6 +220,58 @@ async fn lockout_after_five_wrong_passwords(db: PgPool) {
         call!(srv, POST, "/api/auth/login", NONE, attempt(PASSWORD)).0,
         429
     );
+
+    // All of it is in the audit log, without what was typed for an unknown account.
+    let typed = json!({ "login": "MyPassword123", "password": "x" });
+    call!(srv, POST, "/api/auth/login", NONE, Some(typed));
+    sqlx::query("UPDATE users SET locked_until = NULL")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let log = |query: &str| format!("/api/audit-logs?{query}");
+    let (_, all, _) = call!(srv, GET, &log("area=sign_in"), root, None::<Value>);
+    let actions: Vec<&str> = all["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(all["total"], 8, "{actions:?}");
+    assert_eq!(
+        actions[..3],
+        ["sign_in.ok", "sign_in.failed", "sign_in.locked"]
+    );
+    assert!(!all.to_string().contains("MyPassword123"));
+    let count = async |query: &str| {
+        call!(srv, GET, &log(query), root, None::<Value>).1["total"]
+            .as_i64()
+            .unwrap()
+    };
+    assert_eq!(count("area=changes&q=unknown").await, 0);
+    assert_eq!(count("q=UNKNOWN%20account").await, 1);
+    let today = services::billing::today();
+    assert_eq!(
+        count(&format!("area=sign_in&from={today}&to={today}")).await,
+        8
+    );
+    assert_eq!(
+        count(&format!("to={}", today - chrono::Days::new(1))).await,
+        0
+    );
+
+    // Sign-ins are kept for a year, other records for good.
+    sqlx::query("INSERT INTO audit_logs (action, detail) VALUES ('user.update', 'kept')")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE audit_logs SET created_at = now() - interval '13 months'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let purged = crate::repositories::audit::purge_sign_ins(&app.db).await;
+    assert_eq!(purged.unwrap(), 8);
+    assert!(count("q=kept").await == 1);
 }
 
 #[sqlx::test]
@@ -5291,6 +5343,20 @@ async fn ticket_flow(db: PgPool) {
             .len(),
         1
     );
+
+    // Each step is in the audit log, under the person who took it. Comments are noted, not copied.
+    let log = "/api/audit-logs?area=tickets";
+    assert_eq!(call!(srv, GET, log, teacher, none()).0, 403);
+    let rows = call!(srv, GET, log, owner, none()).1["rows"].clone();
+    let rows = rows.as_array().unwrap();
+    for action in ["file", "assign", "step", "comment"] {
+        let action = format!("tickets.{action}");
+        let row = rows.iter().find(|r| r["action"] == action.as_str());
+        assert!(
+            row.is_some_and(|r| r["detail"].as_str().unwrap().starts_with("TKT-")),
+            "{action} in {rows:?}"
+        );
+    }
 }
 
 /// Report totals agree with the pages they summarize.

@@ -226,16 +226,16 @@ pub async fn set_password(tx: &mut PgConnection, id: i64, hash: Option<&str>) ->
     Ok(())
 }
 
-pub async fn record_failed_login(db: &PgPool, id: i64) -> sqlx::Result<()> {
-    sqlx::query(
+/// Returns whether this attempt locked the account.
+pub async fn record_failed_login(db: &PgPool, id: i64) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
         "UPDATE users SET failed_logins = CASE WHEN failed_logins >= 4 THEN 0 ELSE failed_logins + 1 END, \
          locked_until = CASE WHEN failed_logins >= 4 THEN now() + interval '15 minutes' ELSE locked_until END \
-         WHERE id = $1",
+         WHERE id = $1 RETURNING coalesce(locked_until > now(), false)",
     )
     .bind(id)
-    .execute(db)
-    .await?;
-    Ok(())
+    .fetch_one(db)
+    .await
 }
 
 pub async fn reset_failed_logins(db: &PgPool, id: i64) -> sqlx::Result<()> {

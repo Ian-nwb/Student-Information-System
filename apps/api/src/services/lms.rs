@@ -105,6 +105,7 @@ pub async fn update(app: &App, auth: &Auth, id: i64, p: dto::Post) -> Result<()>
     check_link(&p)?;
     editable(app, auth, id).await?;
     repo::update(&app.db, id, &p).await?;
+    audit::insert(&app.db, auth.user.id, "lms.edit", p.title.trim()).await?;
     Ok(())
 }
 

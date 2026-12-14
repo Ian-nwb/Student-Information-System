@@ -17,7 +17,6 @@ Order and size are in `docs/Roadmap.md`.
 **After launch**
 
 - [ ] **Records from before this system.** Form 137 lists only the school years kept here. Earlier years are attached on paper.
-- [ ] **Audit log of tickets and sign-ins.** Both are left out of it.
 - [ ] **Tests for the screens.** The automated tests cover the API only.
 - [ ] **User guide:** screenshots of the current design, and steps for importing students, moving several at once and choosing the grading periods.
 
@@ -318,7 +317,10 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 ### Across all modules
 - **Email:** nothing is sent to addresses reserved for examples, such as `example.com`, so the sample school never sends mail. Links that would have been emailed are shown on screen instead.
 - **Notifications:** in-app notifications plus email for key events: registration approved, payment posted or rejected, due date reminders, document ready for release, leave decided, payslip released. Released grades and tickets are in-app only.
-- **Data privacy:** consent at enrollment, private files served through short-lived links, access checked on every request, and an audit log of changes to grades, payments, payroll, and user accounts.
+- **Data privacy:** consent at enrollment, private files served through short-lived links, access checked on every request, and an audit log.
+- **Audit log:** changes to grades, payments, payroll, records, setup and user accounts, every step of a ticket, and every sign-in, also the ones that failed. It can be filtered by area, person and date, and downloaded as CSV.
+  - Sign-ins record the network address they came from and are deleted after one year. What was typed for an account that does not exist is not kept, as it can be a password.
+  - Faculty evaluation answers are left out, because they are anonymous.
 - **Demo data:** a sample school year with students, faculty, bills, payroll, and tickets, with a reset before a presentation.
 
 ---

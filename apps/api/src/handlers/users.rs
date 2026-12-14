@@ -76,10 +76,10 @@ pub async fn reset_password(
 pub async fn audit_log(
     auth: Auth,
     app: web::Data<App>,
-    query: web::Query<dto::PageQuery>,
+    query: web::Query<dto::AuditQuery>,
 ) -> Result<HttpResponse> {
     auth.require("audit.view")?;
-    let (rows, total) = audit::page(&app.db, PAGE, offset(query.page)).await?;
+    let (rows, total) = audit::page(&app.db, &query, PAGE, offset(query.page)).await?;
     Ok(HttpResponse::Ok()
         .json(serde_json::json!({ "rows": rows, "total": total, "page_size": PAGE })))
 }

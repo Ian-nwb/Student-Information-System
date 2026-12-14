@@ -6,7 +6,7 @@ use crate::{
     error::{AppError, Result},
     middleware::Auth,
     models::tickets::Ticket,
-    repositories::{notifications, tickets as repo},
+    repositories::{audit, notifications, tickets as repo},
     services::storage,
 };
 
@@ -86,6 +86,7 @@ pub async fn file_ticket(
         t.location.trim(),
         t.priority
     );
+    record(app, auth, "tickets.file", id, &text).await?;
     for s in repo::staff(&app.db, &t.department).await? {
         if s.id != auth.user.id {
             notifications::insert(&app.db, s.id, &title, &text).await?;
@@ -116,6 +117,12 @@ pub async fn view(app: &App, auth: &Auth, id: i64) -> Result<Value> {
         "staff": staff,
         "ticket": t,
     }))
+}
+
+async fn record(app: &App, auth: &Auth, action: &str, id: i64, what: &str) -> Result<()> {
+    let detail = format!("{}: {what}", reference(id));
+    audit::insert(&app.db, auth.user.id, action, &detail).await?;
+    Ok(())
 }
 
 /// Tells whoever filed the ticket and whoever works on it, except the one who acted.
@@ -153,6 +160,7 @@ pub async fn assign(app: &App, auth: &Auth, id: i64, a: dto::Assign) -> Result<(
     let event = format!("Assigned to {}, {} priority", person.full_name, a.priority);
     repo::comment(&mut tx, id, auth.user.id, &event, "").await?;
     tx.commit().await?;
+    record(app, auth, "tickets.assign", id, &event).await?;
     tell(app, auth, &ticket(app, auth, id).await?, &event).await
 }
 
@@ -192,6 +200,7 @@ pub async fn step(app: &App, auth: &Auth, id: i64, s: dto::Step) -> Result<()> {
     } else {
         format!("{event}: {note}")
     };
+    record(app, auth, "tickets.step", id, &text).await?;
     tell(app, auth, &t, &text).await
 }
 
@@ -206,5 +215,7 @@ pub async fn comment(app: &App, auth: &Auth, id: i64, c: dto::Comment) -> Result
     }
     let mut db = app.db.acquire().await?;
     repo::comment(&mut db, id, auth.user.id, "", body).await?;
+    drop(db);
+    record(app, auth, "tickets.comment", id, "Commented").await?;
     tell(app, auth, &t, &format!("{}: {body}", auth.user.full_name)).await
 }

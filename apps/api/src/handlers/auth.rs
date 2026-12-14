@@ -21,7 +21,7 @@ pub async fn login(
     app.limiter
         .check("login", limiter::client(&req), 20, Duration::from_secs(600))?;
     check(&body.0)?;
-    let user = auth::login(&app, body.0).await?;
+    let user = auth::login(&app, body.0, &limiter::client(&req)).await?;
     let token = auth::sign(&app, &user)?;
     Ok(HttpResponse::NoContent()
         .cookie(session_cookie(&app, token))

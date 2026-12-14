@@ -117,7 +117,7 @@ async fn main() -> std::io::Result<()> {
     services::users::bootstrap(&app)
         .await
         .expect("could not create the initial accounts");
-    // Drops overdue registrations, sends payment reminders and deletes expired photos, at startup and every 10 minutes.
+    // Drops overdue registrations, sends payment reminders and deletes expired photos and sign-in records, at startup and every 10 minutes.
     let job = app.clone();
     actix_web::rt::spawn(async move {
         let mut tick = actix_web::rt::time::interval(std::time::Duration::from_secs(600));
@@ -135,6 +135,9 @@ async fn main() -> std::io::Result<()> {
             }
             if let Err(e) = services::evaluation::announce(&job).await {
                 log::error!("announcing faculty evaluations failed: {e:?}");
+            }
+            if let Err(e) = repositories::audit::purge_sign_ins(&job.db).await {
+                log::error!("deleting old sign-in records failed: {e:?}");
             }
             match services::hr::purge_photos(&job).await {
                 Ok(0) => {}

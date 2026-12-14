@@ -87,7 +87,9 @@ async fn verify_password(password: String, hash: Option<String>) -> Result<bool>
     .map_err(internal)
 }
 
-pub async fn login(app: &App, input: dto::Login) -> Result<User> {
+/// Every attempt is in the audit log, with the address it came from. What was typed
+/// for an account that does not exist is left out, as it can be a password.
+pub async fn login(app: &App, input: dto::Login, from: &str) -> Result<User> {
     let login = input.login.trim();
     let user = if login.contains('@') {
         users::by_email(&app.db, &login.to_lowercase()).await?
@@ -107,16 +109,36 @@ pub async fn login(app: &App, input: dto::Login) -> Result<User> {
         .and_then(|u| u.password_hash.clone());
     let valid = verify_password(input.password, hash).await?;
     let Some(user) = user else {
+        let detail = format!("Unknown account, from {from}");
+        audit::system(&app.db, "sign_in.failed", &detail).await?;
         return Err(AppError::Unauthorized("Wrong sign-in details or password"));
     };
     if !valid {
-        users::record_failed_login(&app.db, user.id).await?;
+        let locked = users::record_failed_login(&app.db, user.id).await?;
+        let reason = if user.active {
+            "wrong password"
+        } else {
+            "the account is deactivated"
+        };
+        let detail = format!("{}, {reason}, from {from}", user.full_name);
+        audit::system(&app.db, "sign_in.failed", &detail).await?;
+        if locked {
+            let detail = format!(
+                "{}, for 15 minutes after five wrong passwords",
+                user.full_name
+            );
+            audit::system(&app.db, "sign_in.locked", &detail).await?;
+        }
         return Err(AppError::Unauthorized("Wrong sign-in details or password"));
     }
     if settings::get(&app.db).await?.maintenance_on && !user.has_role("superadmin") {
         return Err(AppError::Maintenance);
     }
-    users::reset_failed_logins(&app.db, user.id).await?;
+    let detail = format!("From {from}");
+    try_join!(
+        users::reset_failed_logins(&app.db, user.id),
+        audit::insert(&app.db, user.id, "sign_in.ok", &detail)
+    )?;
     Ok(user)
 }
 
@@ -132,6 +154,13 @@ pub async fn set_password(app: &App, input: dto::SetPassword) -> Result<()> {
         .ok_or_else(|| AppError::BadRequest("This link has expired or was already used".into()))?;
     users::set_password(&mut tx, user_id, Some(&hash)).await?;
     tx.commit().await?;
+    audit::insert(
+        &app.db,
+        user_id,
+        "user.set_password",
+        "From an emailed link",
+    )
+    .await?;
     Ok(())
 }
 

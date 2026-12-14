@@ -177,6 +177,17 @@ pub async fn cancel_own(app: &App, user: &User, id: i64) -> Result<()> {
         return Err(CHANGED);
     }
     tx.commit().await?;
+    audit::insert(
+        &app.db,
+        user.id,
+        "hr.leave.cancelled",
+        &format!(
+            "{}, {}, by the employee",
+            user.full_name,
+            dates(r.starts_on, r.ends_on)
+        ),
+    )
+    .await?;
     Ok(())
 }
 
