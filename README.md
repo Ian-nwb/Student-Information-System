@@ -27,7 +27,7 @@ npm run preview           # http://localhost:4173, sign-in skipped, role switche
 
 Use a separate database for local work: development mode adds passwordless demo accounts to whatever database it points at.
 
-Sample data for demos and training, into an empty database only (every sample account signs in with `SEED_PASSWORD`; the accounts are listed in chapter 13 of the user guide):
+Sample data for demos and training, into an empty database only (every sample account signs in with `SEED_PASSWORD`; the accounts are listed in chapter 15 of the user guide):
 
 ```sh
 cd apps/api
@@ -36,7 +36,11 @@ SEED_PASSWORD='choose-a-password' cargo run -- seed
 
 On Render, run `SEED_PASSWORD='...' sis-api seed` once from the service shell. The command refuses a database that already has students.
 
-Tests, from `apps/api` (needs a database where temporary databases can be created): `cargo test`
+Tests, from `apps/api`. They create temporary databases on the server in `DATABASE_URL`, so point them at the local one when `.env` uses a hosted database:
+
+```sh
+DATABASE_URL=postgres://sis:sis@127.0.0.1:5433/sis cargo test
+```
 
 ---
 

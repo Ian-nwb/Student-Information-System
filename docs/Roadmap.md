@@ -22,7 +22,7 @@ Status of the build plan in the README, the order of the remaining work, and the
 
 | # | Phase | Size | Scope | Depends on |
 |---|-------|------|-------|------------|
-| 11 | Hardening | S | Demo reset before a presentation, audit log review, end-to-end tests, user guide chapters for the new modules, Render deploy check with real keys | All modules |
+| 11 | Hardening | S | Demo reset before a presentation, audit log review, end-to-end tests, Render deploy check with real keys | All modules |
 
 Remaining effort is about half a phase unit.
 
