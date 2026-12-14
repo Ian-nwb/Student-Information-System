@@ -74,6 +74,8 @@ pub struct Statement {
     pub guardian_name: String,
     pub guardian_email: String,
     pub downpayment_centavos: i64,
+    /// Paid for this school year before the school used this system.
+    pub paid_before_centavos: i64,
     pub withdrawn_on: Option<NaiveDate>,
     pub withdrawal_reason: String,
     /// The downpayment is due when the enrollment period closes.

@@ -5,6 +5,7 @@ pub mod documents;
 pub mod enrollment;
 pub mod evaluation;
 pub mod hr;
+pub mod import;
 pub mod leave;
 pub mod library;
 pub mod lms;

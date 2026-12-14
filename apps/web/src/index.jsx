@@ -39,6 +39,7 @@ const Subjects = lazy(() => import('./pages/setup/Subjects'))
 const Rooms = lazy(() => import('./pages/setup/Rooms'))
 const Fees = lazy(() => import('./pages/setup/Fees'))
 const Enrollments = lazy(() => import('./pages/enrollment/Enrollments'))
+const ImportStudents = lazy(() => import('./pages/enrollment/ImportStudents'))
 const EnrollmentDetail = lazy(() => import('./pages/enrollment/EnrollmentDetail'))
 const Payments = lazy(() => import('./pages/billing/Payments'))
 const Statements = lazy(() => import('./pages/billing/Statements'))
@@ -179,6 +180,7 @@ function App() {
         <Route path="/hr/attendance" component={guard(EmployeeAttendance, 'hr.manage')} />
         <Route path="/hr/attendance/:id" component={guard(EmployeeTimeRecord, 'hr.manage')} />
         <Route path="/enrollment" component={guard(Enrollments, 'enrollment.view')} />
+        <Route path="/enrollment/import" component={guard(ImportStudents, 'enrollment.manage')} />
         <Route path="/enrollment/:id" component={guard(EnrollmentDetail, 'enrollment.view')} />
         <Route path="/account" component={guard(Account)} />
         <Route path="/notifications" component={guard(Notifications)} />

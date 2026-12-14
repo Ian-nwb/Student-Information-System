@@ -145,7 +145,7 @@ pub async fn statement(app: &App, enrollment_id: i64) -> Result<Statement> {
             .map(|p| p.amount_centavos)
             .sum::<i64>()
     };
-    s.paid_centavos = sum("posted") - s.refunded_centavos;
+    s.paid_centavos = sum("posted") + s.paid_before_centavos - s.refunded_centavos;
     s.pending_centavos = sum("pending");
     s.balance_centavos = s.total_centavos - s.paid_centavos;
     s.installments = installments(

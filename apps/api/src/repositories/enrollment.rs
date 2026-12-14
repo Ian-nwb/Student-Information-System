@@ -398,10 +398,21 @@ pub async fn candidate_sections(
 }
 
 pub async fn next_student_number(tx: &mut PgConnection, year: i32) -> sqlx::Result<String> {
-    let n: i64 = sqlx::query_scalar("SELECT nextval('student_number_seq')")
-        .fetch_one(tx)
-        .await?;
-    Ok(format!("{year}-{n:05}"))
+    // Imported students can already have some of these numbers.
+    loop {
+        let n: i64 = sqlx::query_scalar("SELECT nextval('student_number_seq')")
+            .fetch_one(&mut *tx)
+            .await?;
+        let number = format!("{year}-{n:05}");
+        let taken: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM students WHERE student_number = $1)")
+                .bind(&number)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !taken {
+            return Ok(number);
+        }
+    }
 }
 
 pub async fn set_student_account(

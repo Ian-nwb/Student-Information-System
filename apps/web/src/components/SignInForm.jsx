@@ -35,7 +35,7 @@ export default function SignInForm(props) {
       </Field>
       <button class={`btn w-full ${props.onColor ? 'btn-second' : 'btn-primary'}`} disabled={busy()}>{busy() ? 'Signing in' : 'Sign in'}</button>
       <Show when={school().can_email} fallback={<p class="text-sm opacity-85">Forgot your password? Ask the school to reset it.</p>}>
-        <A href="/forgot-password" class="inline-flex min-h-11 items-center text-sm underline underline-offset-2">I forgot my password</A>
+        <A href="/forgot-password" class="inline-flex min-h-11 items-center text-sm underline underline-offset-2">First time here, or forgot your password?</A>
       </Show>
     </form>
   )

@@ -604,6 +604,258 @@ async fn change_own_password(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn import_of_existing_students(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let registrar = invite!(srv, root, "registrar@example.test", "registrar");
+    let cashier = invite!(srv, root, "cashier@example.test", "cashier");
+    let teacher = invite!(srv, root, "teacher@example.test", "faculty");
+    let year = json!({ "name": "2026-2027", "starts_on": "2026-06-08", "ends_on": "2027-04-02", "downpayment_centavos": 500000 });
+    let sy = call!(srv, POST, "/api/setup/school-years", owner, Some(year)).1["id"].clone();
+    let section = |name: &str, grade: i32, capacity: i32| {
+        Some(
+            json!({ "school_year_id": sy, "grade_level_id": grade, "name": name, "strand": null, "capacity": capacity, "adviser_id": null }),
+        )
+    };
+    let rizal = call!(
+        srv,
+        POST,
+        "/api/setup/sections",
+        owner,
+        section("Rizal", 7, 3)
+    )
+    .1["id"]
+        .clone();
+    call!(
+        srv,
+        POST,
+        "/api/setup/sections",
+        owner,
+        section("Mabini", 8, 30)
+    );
+    let fee = json!({ "school_year_id": sy, "grade_level_id": 7, "name": "Tuition", "amount_centavos": 2000000 });
+    assert_eq!(call!(srv, POST, "/api/setup/fees", owner, Some(fee)).0, 201);
+
+    let row = |line: i32, last: &str, changes: Value| {
+        let mut r = json!({
+            "line": line, "student_number": "", "lrn": "", "last_name": last, "first_name": "Ana", "middle_name": "",
+            "suffix": "", "sex": "F", "birthdate": "03/14/2013", "address": "12 Mabini St., Quezon City", "student_email": "",
+            "grade_level": "Grade 7", "section": "rizal", "guardian_name": "Liza Cruz", "guardian_relationship": "Mother",
+            "guardian_email": "liza@example.test", "guardian_phone": "9171234567", "paid": "0"
+        });
+        for (k, v) in changes.as_object().unwrap() {
+            r[k] = v.clone();
+        }
+        r
+    };
+    let uri = "/api/enrollments/import";
+    let body = |rows: &[Value], save: bool| {
+        Some(json!({ "school_year_id": sy, "rows": rows, "save": save, "consent": true }))
+    };
+    let one = [row(2, "Cruz", json!({}))];
+    assert_eq!(call!(srv, POST, uri, cashier, body(&one, false)).0, 403);
+    assert_eq!(call!(srv, POST, uri, registrar, body(&[], false)).0, 400);
+    let no_consent = Some(json!({ "school_year_id": sy, "rows": one, "save": true }));
+    assert_eq!(call!(srv, POST, uri, registrar, no_consent).0, 400);
+
+    // Every problem of every line, at once.
+    let wrong = [
+        (json!({ "last_name": "" }), "Last name is blank"),
+        (json!({ "sex": "x" }), "Sex must be"),
+        (json!({ "birthdate": "14/03/2013" }), "Birthdate must be"),
+        (json!({ "lrn": "1.3654E+11" }), "LRN must have 12 digits"),
+        (json!({ "guardian_email": "" }), "Guardian email is missing"),
+        (
+            json!({ "guardian_email": "root@example.test" }),
+            "student or system account",
+        ),
+        (
+            json!({ "student_email": "cashier@example.test" }),
+            "already used by another person",
+        ),
+        (
+            json!({ "guardian_phone": "12345" }),
+            "Guardian mobile must be",
+        ),
+        (json!({ "section": "Luna" }), "no section Luna"),
+        (
+            json!({ "grade_level": "8" }),
+            "Section Rizal is for Grade 7",
+        ),
+        (
+            json!({ "section": "Mabini", "grade_level": "8" }),
+            "Set the fees of Grade 8 first",
+        ),
+        (json!({ "paid": "" }), "Paid so far must be an amount"),
+        (json!({ "paid": "20,000.01" }), "more than the"),
+    ];
+    let rows: Vec<Value> = wrong
+        .iter()
+        .enumerate()
+        .map(|(i, (change, _))| row(i as i32 + 2, &format!("Wrong{i}"), change.clone()))
+        .collect();
+    let (status, reply, _) = call!(srv, POST, uri, registrar, body(&rows, true));
+    assert_eq!(
+        (status, &reply["ready"], &reply["saved"]),
+        (200, &json!(0), &json!(false)),
+        "{reply}"
+    );
+    for (i, (_, reason)) in wrong.iter().enumerate() {
+        let problems = reply["problems"].as_array().unwrap();
+        let found = problems
+            .iter()
+            .any(|p| p["line"] == i as i64 + 2 && p["reason"].as_str().unwrap().contains(reason));
+        assert!(found, "line {} should say {reason}: {reply}", i + 2);
+    }
+    let count = |table: &'static str| {
+        sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+            .fetch_one(&db)
+    };
+    assert_eq!(count("students").await.unwrap(), 0);
+
+    // Two sisters, a teacher's child, a repeated line, and one more than the section holds.
+    let rows = [
+        row(
+            2,
+            "Cruz",
+            json!({ "student_number": "S-0042", "lrn": "136540000001", "paid": "12,500" }),
+        ),
+        row(
+            3,
+            "Cruz",
+            json!({ "first_name": "Bea", "birthdate": "2012-01-30" }),
+        ),
+        row(4, "Cruz", json!({ "lrn": "136540000001" })),
+        row(
+            5,
+            "Santos",
+            json!({ "guardian_email": "Teacher@example.test", "guardian_name": "Test Person", "student_email": "ana.santos@example.test" }),
+        ),
+        row(6, "Reyes", json!({})),
+    ];
+    let (_, checked, _) = call!(srv, POST, uri, registrar, body(&rows, false));
+    assert_eq!(
+        (&checked["ready"], &checked["saved"]),
+        (&json!(3), &json!(false)),
+        "{checked}"
+    );
+    assert_eq!(checked["sections"], json!([["Grade 7 Rizal", 3]]));
+    let said = checked["problems"].to_string();
+    assert!(
+        said.contains("LRN is already used by line 2")
+            && said.contains("already line 2")
+            && said.contains("no more places"),
+        "{said}"
+    );
+    assert_eq!(
+        count("students").await.unwrap(),
+        0,
+        "checking saves nothing"
+    );
+    let (_, saved, _) = call!(srv, POST, uri, registrar, body(&rows, true));
+    assert_eq!(
+        (&saved["ready"], &saved["saved"]),
+        (&json!(3), &json!(true)),
+        "{saved}"
+    );
+    assert_eq!(count("students").await.unwrap(), 3);
+
+    // Enrolled in the section, with a number, and both parents see their children.
+    let list = call!(
+        srv,
+        GET,
+        &format!("/api/sections/{rizal}/students"),
+        registrar,
+        None::<Value>
+    )
+    .1;
+    let list = list.as_array().unwrap();
+    assert!(
+        list.iter()
+            .all(|s| s["status"] == "enrolled" && s["student_number"].is_string()),
+        "{list:?}"
+    );
+    let kids = call!(srv, GET, "/api/my/students", teacher, None::<Value>).1;
+    assert_eq!(kids.as_array().unwrap().len(), 1, "{kids}");
+    let liza: i64 = sqlx::query_scalar("SELECT count(*) FROM student_guardians g JOIN users u ON u.id = g.user_id WHERE u.email = 'liza@example.test'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(liza, 2, "one account for both sisters");
+
+    // What was paid before lowers the balance, without a receipt or a collection here.
+    let id: i64 = sqlx::query_scalar("SELECT e.id FROM enrollments e JOIN students s ON s.id = e.student_id WHERE s.student_number = 'S-0042'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let soa = call!(
+        srv,
+        GET,
+        &format!("/api/statements/{id}"),
+        cashier,
+        None::<Value>
+    )
+    .1;
+    assert_eq!(
+        (
+            &soa["total_centavos"],
+            &soa["paid_centavos"],
+            &soa["balance_centavos"],
+            &soa["paid_before_centavos"]
+        ),
+        (
+            &json!(2000000),
+            &json!(1250000),
+            &json!(750000),
+            &json!(1250000)
+        ),
+        "{soa}"
+    );
+    assert_eq!(soa["payments"], json!([]));
+    let row = call!(
+        srv,
+        GET,
+        &format!("/api/billing/statements?school_year_id={sy}&q=S-0042"),
+        cashier,
+        None::<Value>
+    )
+    .1;
+    assert_eq!(row["rows"][0]["paid_centavos"], 1250000, "the list agrees");
+    let cash = Some(json!({ "amount_centavos": 750000, "reference": "" }));
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/statements/{id}/onsite"),
+            cashier,
+            cash
+        )
+        .0,
+        201
+    );
+    let soa = call!(
+        srv,
+        GET,
+        &format!("/api/statements/{id}"),
+        cashier,
+        None::<Value>
+    )
+    .1;
+    assert_eq!(soa["balance_centavos"], 0);
+
+    // The same file again finds everyone already here.
+    let (_, again, _) = call!(srv, POST, uri, registrar, body(&rows[..2], true));
+    assert_eq!(again["ready"], 0, "{again}");
+    assert!(
+        again.to_string().contains("already student no. S-0042"),
+        "{again}"
+    );
+    assert_eq!(count("students").await.unwrap(), 3);
+}
+
+#[sqlx::test]
 async fn change_of_section(db: PgPool) {
     let app = start(db.clone(), true).await;
     crate::seed::run(&app, PASSWORD.into()).await.unwrap();

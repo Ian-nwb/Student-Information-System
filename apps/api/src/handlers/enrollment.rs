@@ -7,11 +7,11 @@ use serde_json::json;
 use super::check;
 use crate::{
     App,
-    dto::enrollment as dto,
+    dto::{enrollment as dto, import::Import},
     error::{AppError, Result},
     middleware::Auth,
     repositories::{enrollment as repo, setup},
-    services::{enrollment as service, limiter, storage},
+    services::{enrollment as service, import, limiter, storage},
 };
 
 const VIEW: &str = "enrollment.view";
@@ -195,6 +195,16 @@ pub async fn reject(
     Ok(HttpResponse::NoContent().finish())
 }
 
+/// Checks a file of students the school already has, or imports it.
+pub async fn import(
+    auth: Auth,
+    app: web::Data<App>,
+    body: web::Json<Import>,
+) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    Ok(HttpResponse::Ok().json(import::students(&app, &auth.user, body.0).await?))
+}
+
 pub async fn transfer(
     auth: Auth,
     app: web::Data<App>,
@@ -290,6 +300,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/enrollment/periods", web::get().to(periods))
         .route("/enrollment/periods/{id}", web::put().to(set_period))
         .route("/enrollments", web::get().to(list))
+        .route("/enrollments/import", web::post().to(import))
         .route("/enrollments/transfer", web::post().to(transfer))
         .route("/enrollments/{id}", web::get().to(detail))
         .route("/enrollments/{id}/details", web::put().to(correct))

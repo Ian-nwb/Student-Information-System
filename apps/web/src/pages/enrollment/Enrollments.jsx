@@ -1,5 +1,5 @@
 import { A } from '@solidjs/router'
-import { Settings2 } from 'lucide-solid'
+import { FileUp, Settings2 } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { Async, Badge, createAction, DataTable, Drawer, Field, formatDate, Message, PageHeader, Pager, when } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -71,6 +71,7 @@ export default function Enrollments() {
     <>
       <PageHeader title="Enrollment">
         <Show when={can('enrollment.manage') && year()}>
+          <A href="/enrollment/import" class="btn"><FileUp size={16} /> Import students</A>
           <button class="btn" onClick={() => setEditing(true)}><Settings2 size={16} /> Enrollment period</button>
         </Show>
       </PageHeader>

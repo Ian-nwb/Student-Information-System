@@ -93,7 +93,7 @@ pub async fn statement(db: &PgPool, enrollment_id: i64) -> sqlx::Result<Option<S
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT e.id AS enrollment_id, s.id AS student_id, {NAME} AS student_name, s.student_number, \
          y.name AS school_year, g.name AS grade_level, e.strand, sec.name AS section, e.status, e.guardian_name, \
-         e.guardian_email, e.downpayment_centavos, e.withdrawn_on, e.withdrawal_reason, y.enrollment_closes_on \
+         e.guardian_email, e.downpayment_centavos, e.paid_before_centavos, e.withdrawn_on, e.withdrawal_reason, y.enrollment_closes_on \
          FROM enrollments e JOIN students s ON s.id = e.student_id JOIN school_years y ON y.id = e.school_year_id \
          JOIN grade_levels g ON g.id = e.grade_level_id LEFT JOIN sections sec ON sec.id = e.section_id \
          WHERE e.id = $1 AND e.downpayment_centavos IS NOT NULL"
@@ -126,7 +126,7 @@ pub async fn statement_due_dates(db: &PgPool, enrollment_id: i64) -> sqlx::Resul
 pub const TOTALS: &str = "coalesce((SELECT sum(amount_centavos) FROM enrollment_fees f WHERE f.enrollment_id = e.id), 0)::bigint AS fees_centavos, \
      (coalesce((SELECT sum(amount_centavos) FROM enrollment_fees f WHERE f.enrollment_id = e.id), 0) \
       - coalesce((SELECT sum(amount_centavos) FROM enrollment_discounts d WHERE d.enrollment_id = e.id), 0))::bigint AS total_centavos, \
-     (coalesce((SELECT sum(amount_centavos) FROM payments p WHERE p.enrollment_id = e.id AND p.status = 'posted'), 0) \
+     (coalesce((SELECT sum(amount_centavos) FROM payments p WHERE p.enrollment_id = e.id AND p.status = 'posted'), 0) + e.paid_before_centavos \
       - coalesce((SELECT sum(amount_centavos) FROM refunds r WHERE r.enrollment_id = e.id), 0))::bigint AS paid_centavos, \
      coalesce((SELECT sum(amount_centavos) FROM payments p WHERE p.enrollment_id = e.id AND p.status = 'pending'), 0)::bigint AS pending_centavos";
 

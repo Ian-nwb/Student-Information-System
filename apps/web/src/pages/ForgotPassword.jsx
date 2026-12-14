@@ -26,7 +26,8 @@ export default function ForgotPassword() {
         }
       >
         <form class="space-y-4" onSubmit={submit}>
-          <h1 class="text-lg font-semibold">Forgot your password?</h1>
+          <h1 class="text-lg font-semibold">Set your password</h1>
+          <p class="text-sm text-muted">For your first sign-in, or when you forgot it. We email you a link.</p>
           <Message tone="danger">{error()}</Message>
           <Field label="Email or student number" hint="For a student without an email, the link goes to the parent or guardian.">
             <input class="input" name="login" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required />

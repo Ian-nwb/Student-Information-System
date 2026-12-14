@@ -2,7 +2,7 @@
 
 An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
-> Status: Phases 1 to 10 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, overtime and night differential, 13th month pay and bonuses, tax-free allowances, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Phase 9 covers maintenance and IT tickets with a queue per department, assignment, comments and notifications. Phase 10 covers CSV download on the data tables, the printable class list, enrollment summary, collection report and ticket summary, and the Owner dashboard. Parents with several children switch between them from the top bar. Built after those phases: correcting student and guardian details, moving students between sections, the account page with a password change, forgotten passwords by email, correcting the email of an account, sortable tables, the demo reset, and the two school colors with a campus photo. The user guide for every role is in `docs/User-Guide.pdf`. What is left is listed next.
+> Status: Phases 1 to 10 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, overtime and night differential, 13th month pay and bonuses, tax-free allowances, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Phase 9 covers maintenance and IT tickets with a queue per department, assignment, comments and notifications. Phase 10 covers CSV download on the data tables, the printable class list, enrollment summary, collection report and ticket summary, and the Owner dashboard. Parents with several children switch between them from the top bar. Built after those phases: correcting student and guardian details, moving students between sections, importing the students a school already has, the account page with a password change, forgotten passwords by email, correcting the email of an account, sortable tables, the demo reset, and the two school colors with a campus photo. The user guide for every role is in `docs/User-Guide.pdf`. What is left is listed next.
 
 ## What is still missing
 
@@ -11,7 +11,6 @@ Order and size are in `docs/Roadmap.md`.
 **Before a real school uses it**
 
 - [ ] **DepEd's 2026 grading rules.** Grades are computed with the weights and transmutation table of DepEd Order 8, s. 2015. A newer order took effect in 2026-2027. Its official text is needed first, and earlier school years have to keep the old rules.
-- [ ] **Import of existing students.** Every student now enters through the application form. A school that moves here needs to load its students, guardians and sections from a file.
 - [ ] **A trial deployment on Render**, with the database in the same region as the app.
 - [ ] **Each school's own settings:** name, logo, campus photo, colors and contact details under School branding; payment details and receipt wording; `SMTP_FROM`, SMTP and Cloudinary keys; contribution and tax tables confirmed by an accountant.
 
@@ -20,7 +19,7 @@ Order and size are in `docs/Roadmap.md`.
 - [ ] **Printed Form 137 (SF10) and certificates**, filled in from the records. Only the requests are tracked today.
 - [ ] **Audit log of tickets and sign-ins.** Both are left out of it.
 - [ ] **Tests for the screens.** The automated tests cover the API only.
-- [ ] **User guide:** screenshots of the current design, and steps for moving several students at once and choosing the grading periods.
+- [ ] **User guide:** screenshots of the current design, and steps for importing students, moving several at once and choosing the grading periods.
 
 **Smaller items**
 
@@ -151,6 +150,15 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
   - **Dropped:** the Registrar sets an enrollment period per school year. When it closes, students still in Registered are dropped from the class list and their slots are released.
 - A section cannot take more students than its capacity.
 - Returning students re-enroll from their own portal; their records carry over. A parent with more than one child picks the child from a switcher at the top of every page.
+- Import of existing students (Registrar): a school that moves to this system loads the students it already has from a CSV file, up to 1,000 at a time, with their sections, guardians and what each family has paid so far.
+  - Every line is checked before anything is saved: the rules of the application form, the section and its free places, and students or LRNs that are repeated or already here. The correct lines are then saved together or not at all.
+  - Students come in as Enrolled with the fees of their grade level. What was paid before lowers the balance without using a receipt number, and is left out of the collection report. A school's own student numbers are kept.
+  - Good to know:
+    - No sign-in emails are sent. Families choose "First time here, or forgot your password?" on the sign-in page and get a link by email.
+    - Payment reminders do go out to imported families, as to everyone else.
+    - Every student needs a guardian email, because it becomes the parent's account. Brothers and sisters with the same one share an account.
+    - Grades and attendance from before are not imported.
+    - Lines with problems are left out. The corrected file can be imported again; nobody is added twice.
 - Corrections (Registrar): the student's name, birthdate, sex, LRN, address and email, the previous school, and the guardian's contact can be corrected at any time, with a reason. The audit log keeps the old and new values, and a registered student's family is notified.
   - A new guardian email moves the parent account there: the old password and sessions stop working and a new set-password link is sent. If the new email already has an account, the student is linked to it instead. A staff account is never renamed this way.
   - Before registration, the document upload link is sent again to the new email and the old link stops working.
@@ -470,8 +478,7 @@ Status, order and size of the remaining work are in `docs/Roadmap.md`.
 | 9. Ticketing | Maintenance and IT tickets, queues, comments |
 | 10. Reports | CSV export on all tables, PDF documents, Owner dashboard |
 | 11. Current DepEd grading rules | Component weights, transmutation and passing grade of the 2026 order, per school year |
-| 12. Import of existing students | Students with their guardians and sections from a file, checked before saving |
-| 13. Printed records | Form 137 (SF10) and certificates filled in from the records |
-| 14. Hardening | Audit log review, screen tests, user guide screenshots, Render deploy check |
+| 12. Printed records | Form 137 (SF10) and certificates filled in from the records |
+| 13. Hardening | Audit log review, screen tests, user guide screenshots, Render deploy check |
 
 What is left, with the smaller items, is under [What is still missing](#what-is-still-missing).

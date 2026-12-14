@@ -210,6 +210,9 @@ export default function Statement(props) {
               )}
             </For>
           </dl>
+          <Show when={s.latest.paid_before_centavos > 0}>
+            <p class="mb-4 text-sm text-muted">Paid includes <span class="font-medium text-ink tabular-nums">{peso(s.latest.paid_before_centavos)}</span> from before the school used this system. Its receipts are in the school's earlier records.</p>
+          </Show>
           <Message tone="danger">{removeError()}</Message>
           <Show when={s.latest.withdrawn_on}>
             <p class="panel mb-4 p-4 text-sm">
