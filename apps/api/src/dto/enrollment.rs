@@ -42,6 +42,44 @@ pub struct Apply {
     pub consent: bool,
 }
 
+/// Corrected details of a student, with the rules of the application form.
+#[derive(Deserialize, Validate)]
+pub struct Correct {
+    #[validate(length(min = 1, max = 60, message = "Enter the student's last name"))]
+    pub last_name: String,
+    #[validate(length(min = 1, max = 60, message = "Enter the student's first name"))]
+    pub first_name: String,
+    #[validate(length(max = 60, message = "The middle name is too long"))]
+    #[serde(default)]
+    pub middle_name: String,
+    #[validate(length(max = 10, message = "The suffix is too long"))]
+    #[serde(default)]
+    pub suffix: String,
+    pub sex: String,
+    pub birthdate: NaiveDate,
+    pub lrn: Option<String>,
+    #[validate(length(min = 5, max = 200, message = "Enter the home address"))]
+    pub address: String,
+    #[validate(email(message = "Enter a valid student email, or leave it blank"))]
+    pub student_email: Option<String>,
+    #[validate(length(max = 120, message = "The previous school name is too long"))]
+    #[serde(default)]
+    pub previous_school: String,
+    #[validate(length(
+        min = 2,
+        max = 120,
+        message = "Enter the parent or guardian's full name"
+    ))]
+    pub guardian_name: String,
+    #[validate(length(min = 2, max = 40, message = "Enter the relationship to the student"))]
+    pub guardian_relationship: String,
+    #[validate(email(message = "Enter a valid parent or guardian email"))]
+    pub guardian_email: String,
+    pub guardian_phone: String,
+    #[validate(length(min = 5, max = 300, message = "Say why the details are corrected"))]
+    pub reason: String,
+}
+
 #[derive(Deserialize)]
 pub struct Reenroll {
     pub strand: Option<String>,

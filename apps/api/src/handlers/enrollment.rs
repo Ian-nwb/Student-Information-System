@@ -195,6 +195,17 @@ pub async fn reject(
     Ok(HttpResponse::NoContent().finish())
 }
 
+pub async fn correct(
+    auth: Auth,
+    app: web::Data<App>,
+    id: web::Path<i64>,
+    body: web::Json<dto::Correct>,
+) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    check(&body.0)?;
+    Ok(HttpResponse::Ok().json(service::correct(&app, &auth.user, *id, body.0).await?))
+}
+
 pub async fn complete_document(
     auth: Auth,
     app: web::Data<App>,
@@ -267,6 +278,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/enrollment/periods/{id}", web::put().to(set_period))
         .route("/enrollments", web::get().to(list))
         .route("/enrollments/{id}", web::get().to(detail))
+        .route("/enrollments/{id}/details", web::put().to(correct))
         .route("/enrollments/{id}/sections", web::get().to(sections))
         .route("/enrollments/{id}/review", web::post().to(review))
         .route("/enrollments/{id}/register", web::post().to(register))

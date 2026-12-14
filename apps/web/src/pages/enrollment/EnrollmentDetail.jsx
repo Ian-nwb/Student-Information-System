@@ -1,6 +1,7 @@
 import { A, useParams } from '@solidjs/router'
 import { ChevronLeft, ExternalLink } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
+import { GuardianFields, StudentFields } from '../../components/PersonFields'
 import { Badge, createAction, Drawer, Field, formatDate, Message, PageHeader, peso, when } from '../../components/ui'
 import { api } from '../../lib/api'
 import { DOCUMENTS, KINDS, STATUSES, statusTone } from '../../lib/enrollment'
@@ -24,6 +25,19 @@ function Facts(props) {
   )
 }
 
+/** One-time links to hand over when the emails could not be sent. */
+function Links(props) {
+  return (
+    <For each={props.links}>
+      {(l) => (
+        <Field label={l.account}>
+          <input class="input font-mono" readOnly value={l.link} onFocus={(e) => e.currentTarget.select()} />
+        </Field>
+      )}
+    </For>
+  )
+}
+
 function RegisterForm(props) {
   const [sections] = createResource(() => api(`/enrollments/${props.id}/sections`))
   const { busy, error, run } = createAction()
@@ -44,13 +58,7 @@ function RegisterForm(props) {
           </Show>
           <Show when={result().links.length}>
             <Message>Some emails could not be sent. Give these one-time links to the family. They expire in 48 hours.</Message>
-            <For each={result().links}>
-              {(l) => (
-                <Field label={l.account}>
-                  <input class="input font-mono" readOnly value={l.link} onFocus={(e) => e.currentTarget.select()} />
-                </Field>
-              )}
-            </For>
+            <Links links={result().links} />
           </Show>
         </div>
       }
@@ -137,6 +145,61 @@ function WithdrawForm(props) {
   )
 }
 
+function CorrectForm(props) {
+  // Kept as it was when the form opened, so a refresh behind it does not undo typing.
+  const before = props.application
+  const { busy, error, run } = createAction()
+  const [result, setResult] = createSignal(null)
+  function submit(e) {
+    e.preventDefault()
+    const body = Object.fromEntries(new FormData(e.currentTarget))
+    body.student_email ||= null
+    run(async () => setResult(await api(`/enrollments/${before.id}/details`, { method: 'PUT', body }))).then((ok) => ok && props.onDone())
+  }
+  return (
+    <Show
+      when={!result()}
+      fallback={
+        <div class="space-y-3">
+          <Message tone="ok">Details corrected.</Message>
+          <Show when={result().emailed.length}>
+            <p class="text-sm">A new link was emailed to {result().emailed.join(' and ')}.</p>
+          </Show>
+          <Show when={result().links.length}>
+            <Message>Give these links to the family. The old ones no longer work. A set-password link expires in 48 hours, an upload link in 7 days.</Message>
+            <Links links={result().links} />
+          </Show>
+        </div>
+      }
+    >
+      <form class="space-y-6" onSubmit={submit}>
+        <fieldset class="space-y-4">
+          <legend class="mb-3 font-semibold">Student</legend>
+          <StudentFields values={before} />
+          <Field label="Previous school"><input class="input" name="previous_school" maxlength="120" value={before.previous_school} /></Field>
+        </fieldset>
+        <fieldset class="space-y-4">
+          <legend class="mb-3 font-semibold">Parent or guardian</legend>
+          <GuardianFields values={before} />
+          <p class="text-sm text-muted">
+            <Show
+              when={before.student_number}
+              fallback="If the email changes, any upload link sent before stops working and a new one is sent."
+            >
+              If the email changes, the parent account moves to the new one and needs a new password. The old email can no longer open this student's records.
+            </Show>
+          </p>
+        </fieldset>
+        <Field label="Reason" hint="Kept in the audit log with the old and new details.">
+          <input class="input" name="reason" required minlength="5" maxlength="300" placeholder="As on the PSA birth certificate" />
+        </Field>
+        <Message tone="danger">{error()}</Message>
+        <button class="btn btn-primary" disabled={busy()}>Save corrections</button>
+      </form>
+    </Show>
+  )
+}
+
 function RejectForm(props) {
   const { busy, error, run } = createAction()
   function submit(e) {
@@ -176,6 +239,7 @@ export default function EnrollmentDetail() {
       <Show when={!app.error} fallback={<p class="panel p-4 text-danger" role="alert">{app.error.message}</p>}>
         <Show when={a()} fallback={<p class="text-muted" role="status">Loading</p>}>
           <PageHeader title={name()}>
+            <Show when={manage}><button class="btn" onClick={() => setDrawer('correct')}>Correct details</button></Show>
             <Show when={manage && undecided()}>
               <Show when={a().status === 'submitted'}>
                 <button class="btn" disabled={busy()} onClick={() => act(() => api(`/enrollments/${a().id}/review`, { method: 'POST' }))}>Start review</button>
@@ -285,9 +349,12 @@ export default function EnrollmentDetail() {
             </section>
           </div>
 
-          <Drawer open={!!drawer()} onClose={() => setDrawer(null)} title={{ register: 'Register into a section', reject: 'Reject application', withdraw: 'Withdraw student' }[drawer()]}>
+          <Drawer open={!!drawer()} onClose={() => setDrawer(null)} title={{ register: 'Register into a section', reject: 'Reject application', withdraw: 'Withdraw student', correct: 'Correct details' }[drawer()]}>
             <Show when={drawer() === 'register'}>
               <RegisterForm id={a().id} strand={a().strand} onDone={refetch} />
+            </Show>
+            <Show when={drawer() === 'correct'}>
+              <CorrectForm application={a()} onDone={refetch} />
             </Show>
             <Show when={drawer() === 'withdraw'}>
               <WithdrawForm id={a().id} onDone={refetch} />

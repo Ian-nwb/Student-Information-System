@@ -424,12 +424,150 @@ pub async fn link_guardian(
     user_id: i64,
     relationship: &str,
 ) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO student_guardians (student_id, user_id, relationship) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
-        .bind(student_id)
-        .bind(user_id)
-        .bind(relationship)
+    sqlx::query(
+        "INSERT INTO student_guardians (student_id, user_id, relationship) VALUES ($1, $2, $3) \
+         ON CONFLICT (student_id, user_id) DO UPDATE SET relationship = excluded.relationship",
+    )
+    .bind(student_id)
+    .bind(user_id)
+    .bind(relationship)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+// Corrections
+
+/// The number of another registered student with this LRN.
+pub async fn lrn_holder(
+    tx: &mut PgConnection,
+    lrn: &str,
+    student_id: i64,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT student_number FROM students WHERE lrn = $1 AND id <> $2 AND student_number IS NOT NULL",
+    )
+    .bind(lrn)
+    .bind(student_id)
+    .fetch_optional(tx)
+    .await
+}
+
+pub async fn update_student(
+    tx: &mut PgConnection,
+    id: i64,
+    s: &NewStudent<'_>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE students SET lrn = $2, last_name = $3, first_name = $4, middle_name = $5, suffix = $6, sex = $7, \
+         birthdate = $8, address = $9, email = $10 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(s.lrn)
+    .bind(s.last_name)
+    .bind(s.first_name)
+    .bind(s.middle_name)
+    .bind(s.suffix)
+    .bind(s.sex)
+    .bind(s.birthdate)
+    .bind(s.address)
+    .bind(s.email)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+pub struct Contact<'a> {
+    pub name: &'a str,
+    pub relationship: &'a str,
+    pub email: &'a str,
+    pub phone: &'a str,
+}
+
+/// Sets the guardian on this enrollment, and on the student's others with the same guardian email.
+pub async fn update_contact(
+    tx: &mut PgConnection,
+    id: i64,
+    old_email: &str,
+    c: &Contact<'_>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE enrollments SET guardian_name = $3, guardian_relationship = $4, guardian_email = $5, guardian_phone = $6 \
+         WHERE id = $1 OR (guardian_email = $2 AND student_id = (SELECT student_id FROM enrollments WHERE id = $1))",
+    )
+    .bind(id)
+    .bind(old_email)
+    .bind(c.name)
+    .bind(c.relationship)
+    .bind(c.email)
+    .bind(c.phone)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_previous_school(tx: &mut PgConnection, id: i64, school: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE enrollments SET previous_school = $2 WHERE id = $1")
+        .bind(id)
+        .bind(school)
         .execute(tx)
         .await?;
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Guardian {
+    pub id: i64,
+    /// Has no other role, such as a teacher whose child studies here.
+    pub only_parent: bool,
+}
+
+/// The guardian account of the student that goes by this email.
+pub async fn guardian_by_email(
+    tx: &mut PgConnection,
+    student_id: i64,
+    email: &str,
+) -> sqlx::Result<Option<Guardian>> {
+    sqlx::query_as(
+        "SELECT u.id, NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id \
+         WHERE ur.user_id = u.id AND r.key <> 'parent') AS only_parent FROM users u \
+         JOIN student_guardians g ON g.user_id = u.id WHERE g.student_id = $1 AND u.email = $2",
+    )
+    .bind(student_id)
+    .bind(email)
+    .fetch_optional(tx)
+    .await
+}
+
+pub async fn unlink_guardian(
+    tx: &mut PgConnection,
+    student_id: i64,
+    user_id: i64,
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM student_guardians WHERE student_id = $1 AND user_id = $2")
+        .bind(student_id)
+        .bind(user_id)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Follows a guardian account to its new email on the enrollments of all its children.
+pub async fn move_guardian_email(
+    tx: &mut PgConnection,
+    user_id: i64,
+    old: &str,
+    new: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE enrollments SET guardian_email = $3 WHERE guardian_email = $2 \
+         AND student_id IN (SELECT student_id FROM student_guardians WHERE user_id = $1)",
+    )
+    .bind(user_id)
+    .bind(old)
+    .bind(new)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 

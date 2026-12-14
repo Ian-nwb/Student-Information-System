@@ -113,6 +113,9 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
   - **Dropped:** the Registrar sets an enrollment period per school year. When it closes, students still in Registered are dropped from the class list and their slots are released.
 - A section cannot take more students than its capacity.
 - Returning students re-enroll from their own portal; their records carry over. A parent with more than one child picks the child from a switcher at the top of every page.
+- Corrections (Registrar): the student's name, birthdate, sex, LRN, address and email, the previous school, and the guardian's contact can be corrected at any time, with a reason. The audit log keeps the old and new values, and a registered student's family is notified.
+  - A new guardian email moves the parent account there: the old password and sessions stop working and a new set-password link is sent. If the new email already has an account, the student is linked to it instead. A staff account is never renamed this way.
+  - Before registration, the document upload link is sent again to the new email and the old link stops working.
 - Withdrawal (Registrar): after registration, the student can be withdrawn with the date of the written request and a reason. The slot is released and charges follow the refund policy (see Billing).
 - On registration, the system creates the student and parent/guardian accounts and emails the guardian a one-time link to set a password (no plain-text passwords in email).
 - Student record keeps the 12-digit LRN (Learner Reference Number) alongside the school's own student number (`2026-00001`). Students sign in with their student number or email.

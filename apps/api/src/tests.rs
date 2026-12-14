@@ -555,6 +555,263 @@ fn application(last_name: &str, grade: i32, guardian_email: &str) -> Value {
     })
 }
 
+#[sqlx::test]
+async fn corrected_details(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let registrar = invite!(srv, root, "registrar@example.test", "registrar");
+    let cashier = invite!(srv, root, "cashier@example.test", "cashier");
+    let teacher = invite!(srv, root, "teacher@example.test", "faculty");
+
+    let year = json!({ "name": "2026-2027", "starts_on": "2026-06-08", "ends_on": "2027-04-02", "downpayment_centavos": 500000 });
+    let sy = call!(srv, POST, "/api/setup/school-years", owner, Some(year)).1["id"]
+        .as_i64()
+        .unwrap();
+    let today = chrono::Utc::now().date_naive();
+    let period = json!({ "opens_on": today, "closes_on": today + chrono::Days::new(10), "document_mode": "both" });
+    let uri = format!("/api/enrollment/periods/{sy}");
+    assert_eq!(call!(srv, PUT, &uri, registrar, Some(period)).0, 204);
+    let fee = json!({ "school_year_id": sy, "grade_level_id": 7, "name": "Tuition", "amount_centavos": 2000000 });
+    assert_eq!(call!(srv, POST, "/api/setup/fees", owner, Some(fee)).0, 201);
+    let section = json!({ "school_year_id": sy, "grade_level_id": 7, "name": "Rizal", "strand": null, "capacity": 30, "adviser_id": null });
+    let section = call!(srv, POST, "/api/setup/sections", owner, Some(section)).1["id"].clone();
+
+    let mut ip = 0;
+    // An application and its upload token.
+    macro_rules! apply {
+        ($last:expr, $email:expr) => {{
+            ip += 1;
+            let (status, body) = call_with!(
+                srv,
+                POST,
+                "/api/public/applications",
+                ("x-forwarded-for", format!("10.0.1.{ip}")),
+                Some(application($last, 7, $email))
+            );
+            assert_eq!(status, 201, "{body}");
+            let id: i64 = body["reference"].as_str().unwrap()[4..].parse().unwrap();
+            (id, body["upload_token"].as_str().unwrap().to_owned())
+        }};
+    }
+    macro_rules! register {
+        ($id:expr) => {{
+            let uri = format!("/api/enrollments/{}/register", $id);
+            let (status, body, _) =
+                call!(srv, POST, &uri, registrar, Some(json!({ "section_id": section })));
+            assert_eq!(status, 200, "{body}");
+            body
+        }};
+    }
+    macro_rules! correct {
+        ($id:expr, $who:expr, $changes:expr) => {{
+            let uri = format!("/api/enrollments/{}", $id);
+            let (_, now, _) = call!(srv, GET, &uri, registrar, None::<Value>);
+            let mut body = json!({ "reason": "As on the PSA birth certificate" });
+            for key in [
+                "last_name", "first_name", "middle_name", "suffix", "sex", "birthdate", "lrn", "address",
+                "student_email", "previous_school", "guardian_name", "guardian_relationship",
+                "guardian_email", "guardian_phone",
+            ] {
+                body[key] = now[key].clone();
+            }
+            let changes: Value = $changes;
+            for (key, value) in changes.as_object().unwrap() {
+                body[key] = value.clone();
+            }
+            let (status, reply, _) = call!(srv, PUT, &format!("{uri}/details"), $who, Some(body));
+            (status, reply)
+        }};
+    }
+    let token_of = |reply: &Value, account: &str| -> String {
+        let links = reply["links"].as_array().unwrap();
+        let link = links
+            .iter()
+            .find(|l| l["account"].as_str().unwrap().starts_with(account))
+            .unwrap_or_else(|| panic!("no {account} link in {reply}"));
+        let link = link["link"].as_str().unwrap();
+        link.split('#').nth(1).unwrap().to_owned()
+    };
+    macro_rules! set_password {
+        ($token:expr) => {
+            call!(
+                srv,
+                POST,
+                "/api/auth/set-password",
+                NONE,
+                Some(json!({ "token": $token, "password": PASSWORD }))
+            )
+            .0
+        };
+    }
+
+    // Before registration: a wrong email also means the wrong person holds the upload link.
+    let (ana, upload) = apply!("Cruz", "wrong@example.test");
+    assert_eq!(
+        correct!(ana, cashier, json!({ "first_name": "Anna" })).0,
+        403
+    );
+    assert_eq!(
+        correct!(ana, teacher, json!({ "first_name": "Anna" })).0,
+        403
+    );
+    assert_eq!(
+        correct!(ana, registrar, json!({})).0,
+        400,
+        "nothing changed"
+    );
+    for bad in [
+        json!({ "lrn": "123" }),
+        json!({ "first_name": "  " }),
+        json!({ "birthdate": "1950-01-01" }),
+        json!({ "guardian_phone": "12345" }),
+        json!({ "guardian_email": "nobody" }),
+        json!({ "first_name": "Anna", "reason": "" }),
+    ] {
+        let (status, reply) = correct!(ana, registrar, bad.clone());
+        assert_eq!(status, 400, "{bad} {reply}");
+    }
+    let (status, reply) = correct!(
+        ana,
+        registrar,
+        json!({ "first_name": "Anna", "lrn": "136540000001", "guardian_email": "Typo@Example.test" })
+    );
+    assert_eq!(status, 200, "{reply}");
+    let view = |token: String| ("x-upload-token", token);
+    let page = "/api/public/application";
+    assert_eq!(
+        call_with!(srv, GET, page, view(upload), None::<Value>).0,
+        401
+    );
+    let (status, seen) = call_with!(
+        srv,
+        GET,
+        page,
+        view(token_of(&reply, "Document upload")),
+        None::<Value>
+    );
+    assert_eq!((status, &seen["student_name"]), (200, &json!("Anna Cruz")));
+
+    // Registered: the parent account moves to the right email, for a sibling too.
+    let registered = register!(ana);
+    let number = registered["student_number"].as_str().unwrap().to_owned();
+    assert_eq!(set_password!(token_of(&registered, "Parent")), 204);
+    assert_eq!(set_password!(token_of(&registered, "Student")), 204);
+    let (ben, _) = apply!("Cruz", "typo@example.test");
+    register!(ben);
+    let stranger = sign_in!(srv, "typo@example.test", PASSWORD);
+    let (status, reply) = correct!(
+        ana,
+        registrar,
+        json!({ "guardian_email": "liza@example.test", "guardian_name": "Liza R. Cruz" })
+    );
+    assert_eq!(status, 200, "{reply}");
+    let me = "/api/auth/me";
+    assert_eq!(
+        call!(srv, GET, me, stranger, None::<Value>).0,
+        401,
+        "signed out"
+    );
+    let old = json!({ "login": "typo@example.test", "password": PASSWORD });
+    assert_eq!(call!(srv, POST, "/api/auth/login", NONE, Some(old)).0, 401);
+    assert_eq!(set_password!(token_of(&reply, "Parent")), 204);
+    let parent = sign_in!(srv, "liza@example.test", PASSWORD);
+    assert_eq!(
+        call!(srv, GET, me, parent, None::<Value>).1["full_name"],
+        "Liza R. Cruz"
+    );
+    let kids = call!(srv, GET, "/api/my/students", parent, None::<Value>).1;
+    assert_eq!(kids.as_array().unwrap().len(), 2, "{kids}");
+    let (_, sibling, _) = call!(
+        srv,
+        GET,
+        &format!("/api/enrollments/{ben}"),
+        registrar,
+        None::<Value>
+    );
+    assert_eq!(sibling["guardian_email"], "liza@example.test");
+
+    // A corrected name reaches the student's account, and the family is told.
+    let student = sign_in!(srv, number.as_str(), PASSWORD);
+    let (status, reply) = correct!(
+        ana,
+        registrar,
+        json!({ "last_name": "Dela Cruz", "birthdate": "2013-03-15" })
+    );
+    assert_eq!((status, reply["links"].as_array().unwrap().len()), (200, 0));
+    assert_eq!(
+        call!(srv, GET, me, student, None::<Value>).1["full_name"],
+        "Anna Dela Cruz"
+    );
+    let notes = call!(srv, GET, "/api/notifications", parent, None::<Value>).1;
+    assert!(
+        notes.to_string().contains("last name, birthdate"),
+        "{notes}"
+    );
+
+    // Another student's LRN, and emails that belong to someone else.
+    let (status, reply) = correct!(ben, registrar, json!({ "lrn": "136540000001" }));
+    assert_eq!(status, 400);
+    assert!(
+        reply["error"].as_str().unwrap().contains(&number),
+        "{reply}"
+    );
+    for bad in [
+        json!({ "student_email": "cashier@example.test" }),
+        json!({ "guardian_email": "root@example.test" }),
+    ] {
+        assert_eq!(correct!(ben, registrar, bad).0, 400);
+    }
+
+    // A guardian who already has an account gets the child there, with no new link.
+    let (status, reply) = correct!(
+        ben,
+        registrar,
+        json!({ "guardian_email": "teacher@example.test", "guardian_relationship": "Aunt" })
+    );
+    assert_eq!((status, reply["links"].as_array().unwrap().len()), (200, 0));
+    let kids = call!(srv, GET, "/api/my/students", teacher, None::<Value>).1;
+    assert_eq!(kids.as_array().unwrap().len(), 1, "{kids}");
+    let kids = call!(srv, GET, "/api/my/students", parent, None::<Value>).1;
+    assert_eq!(kids.as_array().unwrap().len(), 1, "{kids}");
+
+    // A staff account is never renamed: a new parent account takes over instead.
+    let (status, reply) = correct!(
+        ben,
+        registrar,
+        json!({ "guardian_email": "aunt@example.test" })
+    );
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(call!(srv, GET, me, teacher, None::<Value>).0, 200);
+    let kids = call!(srv, GET, "/api/my/students", teacher, None::<Value>).1;
+    assert_eq!(kids.as_array().unwrap().len(), 0, "{kids}");
+    assert_eq!(set_password!(token_of(&reply, "Parent")), 204);
+    let aunt = sign_in!(srv, "aunt@example.test", PASSWORD);
+    let kids = call!(srv, GET, "/api/my/students", aunt, None::<Value>).1;
+    assert_eq!(kids.as_array().unwrap().len(), 1, "{kids}");
+
+    // Every correction is kept with the old and the new value.
+    let log = call!(srv, GET, "/api/audit-logs", owner, None::<Value>).1;
+    let log = log["rows"].as_array().unwrap();
+    let entry = log
+        .iter()
+        .find(|r| {
+            r["detail"]
+                .as_str()
+                .unwrap()
+                .contains("birthdate 2013-03-14 to 2013-03-15")
+        })
+        .unwrap_or_else(|| panic!("{log:?}"));
+    assert_eq!(entry["action"], "enrollment.correct");
+    assert!(
+        entry["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with("As on the PSA birth certificate")
+    );
+}
+
 /// Builds a multipart body from text fields and an optional file.
 fn multipart(fields: &[(&str, &str)], file: Option<&[u8]>) -> (String, Vec<u8>) {
     let boundary = "XBOUNDARYX";

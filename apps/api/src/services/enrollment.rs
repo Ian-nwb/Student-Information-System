@@ -1,4 +1,4 @@
-use chrono::{Datelike, Duration, Utc};
+use chrono::{Datelike, Duration, NaiveDate, Utc};
 use futures_util::try_join;
 use serde::Serialize;
 
@@ -69,6 +69,20 @@ fn blank_to_none(value: &Option<String>) -> Option<&str> {
     value.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
+/// `on` is the day the age is checked against.
+fn check_student(sex: &str, lrn: Option<&str>, birthdate: NaiveDate, on: NaiveDate) -> Result<()> {
+    if !["male", "female"].contains(&sex) {
+        return Err(bad("Choose the student's sex"));
+    }
+    if lrn.is_some_and(|l| l.len() != 12 || !l.chars().all(|c| c.is_ascii_digit())) {
+        return Err(bad("The LRN has 12 digits"));
+    }
+    if !(3..=25).contains(&on.years_since(birthdate).unwrap_or(0)) {
+        return Err(bad("Check the birthdate"));
+    }
+    Ok(())
+}
+
 // Enrollment periods
 
 pub async fn set_period(
@@ -136,9 +150,6 @@ pub async fn apply(app: &App, a: dto::Apply) -> Result<Applied> {
             "The parent or guardian must agree to the data privacy notice",
         ));
     }
-    if !["male", "female"].contains(&a.sex.as_str()) {
-        return Err(bad("Choose the student's sex"));
-    }
     if !["new", "transferee"].contains(&a.kind.as_str()) {
         return Err(bad("Choose new student or transferee"));
     }
@@ -146,16 +157,7 @@ pub async fn apply(app: &App, a: dto::Apply) -> Result<Applied> {
         return Err(bad("Enter the previous school"));
     }
     let lrn = blank_to_none(&a.lrn);
-    if lrn.is_some_and(|l| l.len() != 12 || !l.chars().all(|c| c.is_ascii_digit())) {
-        return Err(bad("The LRN has 12 digits"));
-    }
-    let age = Utc::now()
-        .date_naive()
-        .years_since(a.birthdate)
-        .unwrap_or(0);
-    if !(3..=25).contains(&age) {
-        return Err(bad("Check the birthdate"));
-    }
+    check_student(&a.sex, lrn, a.birthdate, Utc::now().date_naive())?;
     let strand = blank_to_none(&a.strand);
     check_strand(a.grade_level_id, strand)?;
     let phone = normalize_phone(&a.guardian_phone)
@@ -608,6 +610,254 @@ pub async fn register(app: &App, actor: &User, id: i64, section_id: i64) -> Resu
         email_sent,
         links,
     })
+}
+
+#[derive(Serialize)]
+pub struct Corrected {
+    /// Addresses that were emailed a new link.
+    pub emailed: Vec<String>,
+    /// Links that could not be emailed, for the Registrar to hand over.
+    pub links: Vec<PendingLink>,
+}
+
+/// Corrects what was typed on the application. The student's own details apply
+/// to every school year, the guardian's to the years with the same guardian.
+///
+/// An email that changes may have belonged to a stranger, so whatever was sent
+/// there stops working: the account is signed out and gets a new link.
+pub async fn correct(app: &App, actor: &User, id: i64, d: dto::Correct) -> Result<Corrected> {
+    let mut tx = app.db.begin().await?;
+    let locked = repo::lock_application(&mut tx, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let a = repo::application(&app.db, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let lrn = blank_to_none(&d.lrn);
+    check_student(&d.sex, lrn, d.birthdate, a.submitted_at.date_naive())?;
+    let phone = normalize_phone(&d.guardian_phone)
+        .ok_or_else(|| bad("Enter a mobile number such as 0917 123 4567"))?;
+    let guardian_email = d.guardian_email.trim().to_lowercase();
+    let student_email = blank_to_none(&d.student_email).map(str::to_lowercase);
+    let student_email = student_email.as_deref();
+    let student = NewStudent {
+        lrn,
+        last_name: d.last_name.trim(),
+        first_name: d.first_name.trim(),
+        middle_name: d.middle_name.trim(),
+        suffix: d.suffix.trim(),
+        sex: &d.sex,
+        birthdate: d.birthdate,
+        address: d.address.trim(),
+        email: student_email,
+    };
+    if student.last_name.is_empty() || student.first_name.is_empty() {
+        return Err(bad("Enter the student's first and last name"));
+    }
+    let contact = repo::Contact {
+        name: d.guardian_name.trim(),
+        relationship: d.guardian_relationship.trim(),
+        email: &guardian_email,
+        phone: &phone,
+    };
+    let previous_school = d.previous_school.trim();
+
+    let (born, now_born) = (a.birthdate.to_string(), d.birthdate.to_string());
+    let changes: Vec<(&str, &str, &str)> = [
+        ("last name", a.last_name.as_str(), student.last_name),
+        ("first name", &a.first_name, student.first_name),
+        ("middle name", &a.middle_name, student.middle_name),
+        ("suffix", &a.suffix, student.suffix),
+        ("sex", &a.sex, student.sex),
+        ("birthdate", &born, &now_born),
+        ("LRN", a.lrn.as_deref().unwrap_or(""), lrn.unwrap_or("")),
+        ("address", &a.address, student.address),
+        (
+            "student email",
+            a.student_email.as_deref().unwrap_or(""),
+            student_email.unwrap_or(""),
+        ),
+        ("previous school", &a.previous_school, previous_school),
+        ("guardian name", &a.guardian_name, contact.name),
+        (
+            "guardian relationship",
+            &a.guardian_relationship,
+            contact.relationship,
+        ),
+        ("guardian email", &a.guardian_email, contact.email),
+        ("guardian mobile", &a.guardian_phone, contact.phone),
+    ]
+    .into_iter()
+    .filter(|(_, old, new)| old != new)
+    .collect();
+    if changes.is_empty() {
+        return Err(bad("Nothing was changed"));
+    }
+
+    let registered = a.student_number.is_some();
+    if registered
+        && let Some(lrn) = lrn
+        && let Some(number) = repo::lrn_holder(&mut tx, lrn, a.student_id).await?
+    {
+        return Err(AppError::BadRequest(format!(
+            "Student no. {number} already has this LRN"
+        )));
+    }
+    repo::update_student(&mut tx, a.student_id, &student).await?;
+    repo::update_contact(&mut tx, id, &a.guardian_email, &contact).await?;
+    repo::set_previous_school(&mut tx, id, previous_school).await?;
+
+    let student_name = format!("{} {}", student.first_name, student.last_name);
+    // Accounts that need a new link: who it is for, and where it goes.
+    let mut relink: Vec<(i64, String, &str)> = Vec::new();
+    if let Some(user_id) = locked.student_user_id {
+        let changed = a.student_email.as_deref() != student_email;
+        if changed
+            && let Some(email) = student_email
+            && users::by_email(&app.db, email).await?.is_some()
+        {
+            return Err(bad("Another account already uses the student's email"));
+        }
+        users::set_identity(&mut tx, user_id, student_email, &student_name).await?;
+        if changed && a.student_email.is_some() {
+            let number = a.student_number.as_deref().unwrap_or_default();
+            let to = student_email.unwrap_or(contact.email);
+            relink.push((user_id, format!("Student: {number}"), to));
+        }
+    }
+    if registered {
+        let old = repo::guardian_by_email(&mut tx, a.student_id, &a.guardian_email).await?;
+        let label = format!("Parent: {}", contact.email);
+        if a.guardian_email == contact.email {
+            if let Some(g) = &old {
+                repo::link_guardian(&mut tx, a.student_id, g.id, contact.relationship).await?;
+                if g.only_parent && a.guardian_name != contact.name {
+                    users::set_identity(&mut tx, g.id, Some(contact.email), contact.name).await?;
+                }
+            }
+        } else {
+            let target = users::by_email(&app.db, contact.email).await?;
+            if target
+                .as_ref()
+                .is_some_and(|t| t.has_role("superadmin") || t.has_role("student"))
+            {
+                return Err(bad(
+                    "The guardian email belongs to a system or student account. Ask the family for another email.",
+                ));
+            }
+            match (target, old) {
+                // The same person at another address. Staff accounts are changed by an administrator only.
+                (None, Some(g)) if g.only_parent => {
+                    repo::move_guardian_email(&mut tx, g.id, &a.guardian_email, contact.email)
+                        .await?;
+                    users::set_identity(&mut tx, g.id, Some(contact.email), contact.name).await?;
+                    repo::link_guardian(&mut tx, a.student_id, g.id, contact.relationship).await?;
+                    relink.push((g.id, label, contact.email));
+                }
+                (target, old) => {
+                    if let Some(g) = old {
+                        repo::unlink_guardian(&mut tx, a.student_id, g.id).await?;
+                    }
+                    let (user_id, needs_link) = match target {
+                        Some(t) => (t.id, t.password_hash.is_none()),
+                        None => {
+                            let email = Some(contact.email);
+                            (
+                                users::insert(&mut tx, email, contact.name, None, false).await?,
+                                true,
+                            )
+                        }
+                    };
+                    users::add_role(&mut tx, user_id, "parent").await?;
+                    repo::link_guardian(&mut tx, a.student_id, user_id, contact.relationship)
+                        .await?;
+                    if needs_link {
+                        relink.push((user_id, label, contact.email));
+                    }
+                }
+            }
+        }
+    }
+    // The upload link of an undecided application went to the old address.
+    let undecided = ["submitted", "under_review"].contains(&a.status.as_str());
+    let upload = (undecided
+        && a.kind != "returning"
+        && a.document_mode != "onsite"
+        && a.guardian_email != contact.email)
+        .then(|| hex::encode(rand::random::<[u8; 32]>()));
+    if let Some(token) = &upload {
+        let until = Utc::now() + Duration::days(UPLOAD_DAYS);
+        repo::set_upload_token(&mut tx, id, &auth::token_hash(token), until).await?;
+    }
+    tx.commit().await?;
+
+    let described: Vec<String> = changes
+        .iter()
+        .map(|(field, old, new)| {
+            let shown = |v: &str| {
+                if v.is_empty() {
+                    "blank".to_owned()
+                } else {
+                    v.to_owned()
+                }
+            };
+            format!("{field} {} to {}", shown(old), shown(new))
+        })
+        .collect();
+    audit::insert(
+        &app.db,
+        actor.id,
+        "enrollment.correct",
+        &format!(
+            "{} {student_name}: {}. {}",
+            reference(id),
+            described.join("; "),
+            d.reason.trim()
+        ),
+    )
+    .await?;
+    if registered {
+        let fields: Vec<&str> = changes.iter().map(|(field, ..)| *field).collect();
+        let text = format!(
+            "The Registrar corrected these details of {student_name}: {}.",
+            fields.join(", ")
+        );
+        for user in repo::guardian_ids(&app.db, a.student_id).await? {
+            notifications::insert(&app.db, user, "Details corrected", &text).await?;
+        }
+    }
+
+    let mut out = Corrected {
+        emailed: Vec::new(),
+        links: Vec::new(),
+    };
+    let mut messages = Vec::new();
+    for (user_id, account, to) in relink {
+        let link = accounts::new_link(app, user_id).await?;
+        let body = format!(
+            "Hello,\n\nThe school corrected the email of this account ({account}). Set a new password here \
+             (works once, expires in 48 hours):\n{link}\n"
+        );
+        messages.push((account, to, "Set your password", body, link));
+    }
+    if let Some(token) = upload {
+        let link = format!("{}/apply/documents#{token}", app.config.app_url);
+        let body = format!(
+            "Hello {},\n\nUpload the documents of {student_name} here within {UPLOAD_DAYS} days:\n{link}\n",
+            contact.name
+        );
+        let subject = "Enrollment application documents";
+        messages.push(("Document upload".into(), contact.email, subject, body, link));
+    }
+    for (account, to, subject, body, link) in messages {
+        if email::send(app, to, subject, body).await {
+            out.emailed.push(to.to_owned());
+        } else {
+            out.links.push(PendingLink { account, link });
+        }
+    }
+    Ok(out)
 }
 
 /// Drops registrations whose enrollment period closed without a downpayment.

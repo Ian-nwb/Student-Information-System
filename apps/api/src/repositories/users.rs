@@ -170,6 +170,22 @@ pub async fn update(
     Ok(())
 }
 
+/// Changes the name and email an account goes by.
+pub async fn set_identity(
+    tx: &mut PgConnection,
+    id: i64,
+    email: Option<&str>,
+    full_name: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE users SET email = $2, full_name = $3 WHERE id = $1")
+        .bind(id)
+        .bind(email)
+        .bind(full_name)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
 /// Sets (or clears) the password, ends sessions and lifts any lockout.
 pub async fn set_password(tx: &mut PgConnection, id: i64, hash: Option<&str>) -> sqlx::Result<()> {
     sqlx::query(
