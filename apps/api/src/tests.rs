@@ -604,6 +604,509 @@ async fn change_own_password(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn change_of_section(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let registrar = sign_in!(srv, "liza.mendoza@example.com", PASSWORD);
+    let admin = sign_in!(srv, "ramon.bautista@example.com", PASSWORD);
+    let cashier = sign_in!(srv, "jocelyn.ramos@example.com", PASSWORD);
+    let old_teacher = sign_in!(srv, "jose.morales@example.com", PASSWORD);
+    let new_teacher = sign_in!(srv, "ana.javier@example.com", PASSWORD);
+
+    let (rizal, year): (i64, i64) = sqlx::query_as(
+        "SELECT sec.id, sec.school_year_id FROM sections sec JOIN school_years y ON y.id = sec.school_year_id \
+         WHERE y.is_current AND sec.name = 'Rizal'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let learners: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, guardian_email FROM enrollments WHERE section_id = $1 AND status = 'enrolled' ORDER BY id",
+    )
+    .bind(rizal)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let (learner, guardian) = learners[0].clone();
+    let new_adviser: i64 =
+        sqlx::query_scalar("SELECT id FROM users WHERE email = 'ana.javier@example.com'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let luna = json!({ "school_year_id": year, "grade_level_id": 7, "name": "Luna", "strand": null, "capacity": 1, "adviser_id": new_adviser });
+    let luna = call!(srv, POST, "/api/setup/sections", admin, Some(luna)).1["id"]
+        .as_i64()
+        .unwrap();
+
+    let uri = |id: i64| format!("/api/enrollments/{id}/transfer");
+    let to =
+        |section: i64| Some(json!({ "section_id": section, "reason": "Requested by the parent" }));
+    assert_eq!(call!(srv, POST, &uri(learner), cashier, to(luna)).0, 403);
+    assert_eq!(
+        call!(srv, POST, &uri(learner), registrar, to(rizal)).0,
+        400,
+        "already there"
+    );
+    let no_reason = Some(json!({ "section_id": luna, "reason": "" }));
+    assert_eq!(call!(srv, POST, &uri(learner), registrar, no_reason).0, 400);
+    let grade8: i64 = sqlx::query_scalar(
+        "SELECT section_id FROM enrollments e JOIN sections s ON s.id = e.section_id \
+         WHERE s.school_year_id = $1 AND s.grade_level_id = 8 LIMIT 1",
+    )
+    .bind(year)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        call!(srv, POST, &uri(learner), registrar, to(grade8)).0,
+        400
+    );
+    let undecided: i64 =
+        sqlx::query_scalar("SELECT id FROM enrollments WHERE status = 'submitted' LIMIT 1")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        call!(srv, POST, &uri(undecided), registrar, to(luna)).0,
+        400
+    );
+    // Grades would be lost in a section without the subject.
+    let (status, reply, _) = call!(srv, POST, &uri(learner), registrar, to(luna));
+    assert!(
+        status == 400 && reply["error"].as_str().unwrap().contains("has no class in"),
+        "{reply}"
+    );
+
+    sqlx::query(
+        "INSERT INTO class_offerings (section_id, subject_id, semester, teacher_id) \
+         SELECT $1, subject_id, semester, $3 FROM class_offerings WHERE section_id = $2",
+    )
+    .bind(luna)
+    .bind(rizal)
+    .bind(new_adviser)
+    .execute(&db)
+    .await
+    .unwrap();
+    let fil = |section: i64| {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT o.id FROM class_offerings o JOIN subjects s ON s.id = o.subject_id \
+             WHERE o.section_id = $1 AND s.code = 'FIL7'",
+        )
+        .bind(section)
+        .fetch_one(&db)
+    };
+    let (old_class, new_class) = (fil(rizal).await.unwrap(), fil(luna).await.unwrap());
+
+    // The report card, attendance and statement, as the family and the school see them.
+    let parent = sign_in!(srv, guardian.as_str(), PASSWORD);
+    macro_rules! records {
+        () => {{
+            let mut all = Vec::new();
+            for who in [&parent, &registrar] {
+                let card = call!(
+                    srv,
+                    GET,
+                    &format!("/api/report-cards/{learner}"),
+                    *who,
+                    None::<Value>
+                )
+                .1;
+                let mut subjects = card["subjects"].as_array().unwrap().clone();
+                subjects.sort_by_key(|s| s["subject_code"].as_str().unwrap().to_owned());
+                let days: Vec<_> = card["attendance"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|m| json!([m["month"], m["present"], m["absent"], m["late"]]))
+                    .collect();
+                all.push(json!([subjects, card["general_averages"], days]));
+            }
+            let statement = call!(
+                srv,
+                GET,
+                &format!("/api/statements/{learner}"),
+                parent,
+                None::<Value>
+            )
+            .1;
+            all.push(json!([
+                statement["balance_centavos"],
+                statement["installments"]
+            ]));
+            all
+        }};
+    }
+    let before = records!();
+    assert!(before[0][0][0]["quarters"][0].is_i64(), "{}", before[0]);
+    let (status, reply, _) = call!(srv, POST, &uri(learner), registrar, to(luna));
+    assert_eq!(status, 204, "{reply}");
+    assert_eq!(records!(), before);
+    let card = call!(
+        srv,
+        GET,
+        &format!("/api/report-cards/{learner}"),
+        parent,
+        None::<Value>
+    )
+    .1;
+    assert_eq!(card["learner"]["section"], "Luna");
+
+    // The former teacher no longer has the learner; the new one sees the grade and where it is from.
+    let sheet = |class: i64, quarter: i16| format!("/api/grade-sheets/{class}/{quarter}");
+    let row = |view: &Value| {
+        let mut rows = view["rows"].as_array().unwrap().iter();
+        rows.find(|r| r["enrollment_id"] == learner).cloned()
+    };
+    assert!(row(&call!(srv, GET, &sheet(old_class, 1), old_teacher, None::<Value>).1).is_none());
+    let view = call!(srv, GET, &sheet(new_class, 1), new_teacher, None::<Value>).1;
+    let carried = row(&view).unwrap();
+    let fil7 = before[0][0]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["subject_code"] == "FIL7");
+    assert_eq!(carried["carried_grade"], fil7.unwrap()["quarters"][0]);
+    assert_eq!(
+        (&carried["carried_from"], &carried["grade"]),
+        (&json!("Rizal"), &Value::Null)
+    );
+    // So the new class record can be submitted without entering it again, and nothing changes.
+    let blank = json!({ "ww_max": 10, "pt_max": 10, "qa_max": 10, "entries": [{ "enrollment_id": learner }] });
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &sheet(new_class, 1),
+            new_teacher,
+            Some(blank.clone())
+        )
+        .0,
+        200
+    );
+    let submit = format!("{}/submit", sheet(new_class, 1));
+    assert_eq!(call!(srv, POST, &submit, new_teacher, None::<Value>).0, 204);
+    assert_eq!(records!(), before);
+    // A quarter without a submitted grade is the new teacher's to fill in.
+    assert_eq!(
+        call!(srv, PUT, &sheet(new_class, 4), new_teacher, Some(blank)).0,
+        200
+    );
+    let submit = format!("{}/submit", sheet(new_class, 4));
+    assert_eq!(call!(srv, POST, &submit, new_teacher, None::<Value>).0, 400);
+
+    // No list counts more graded learners than there are.
+    for quarter in 1..=3 {
+        let uri = format!("/api/grades/sheets?school_year_id={year}&quarter={quarter}");
+        let list = call!(srv, GET, &uri, registrar, None::<Value>).1;
+        for s in list.as_array().unwrap() {
+            assert!(s["graded"].as_i64() <= s["students"].as_i64(), "{s}");
+        }
+    }
+
+    // Luna has one place, and it is taken. The family and both advisers were told.
+    let (status, reply, _) = call!(srv, POST, &uri(learners[1].0), registrar, to(luna));
+    assert!(
+        status == 400 && reply["error"].as_str().unwrap().contains("full"),
+        "{reply}"
+    );
+    for who in [&parent, &old_teacher, &new_teacher] {
+        let notes = call!(srv, GET, "/api/notifications", *who, None::<Value>).1;
+        assert!(
+            notes.to_string().contains("Grade 7 Rizal to Luna"),
+            "{notes}"
+        );
+    }
+    // And back again.
+    assert_eq!(call!(srv, POST, &uri(learner), registrar, to(rizal)).0, 204);
+    assert_eq!(records!(), before);
+}
+
+#[sqlx::test]
+async fn corrected_staff_email(db: PgPool) {
+    let app = start(db, true).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let typo = invite!(srv, root, "typo@example.test", "cashier");
+    let people = call!(srv, GET, "/api/users?q=example.test", root, None::<Value>).1;
+    let id_of = |email: &str| {
+        let rows = people["rows"].as_array().unwrap();
+        rows.iter().find(|u| u["email"] == email).unwrap()["id"].clone()
+    };
+    let edit = |email: Value, role: &str| {
+        Some(json!({ "full_name": "Test Person", "roles": [role], "active": true, "email": email }))
+    };
+    let uri = format!("/api/users/{}", id_of("typo@example.test"));
+    let me = "/api/auth/me";
+
+    // The same email changes nothing, and a taken or invalid one is refused.
+    for same in [json!(null), json!("typo@example.test")] {
+        let (status, reply, _) = call!(srv, PUT, &uri, owner, edit(same, "cashier"));
+        assert_eq!((status, reply), (204, Value::Null));
+    }
+    assert_eq!(call!(srv, GET, me, typo, None::<Value>).0, 200);
+    for bad in ["owner@example.test", "not an email"] {
+        assert_eq!(
+            call!(srv, PUT, &uri, owner, edit(json!(bad), "cashier")).0,
+            400
+        );
+    }
+    // Nobody changes their own, and only a Superadmin touches a Superadmin.
+    let own = format!("/api/users/{}", id_of("owner@example.test"));
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &own,
+            owner,
+            edit(json!("new@example.test"), "owner")
+        )
+        .0,
+        403
+    );
+    let top = format!("/api/users/{}", id_of("root@example.test"));
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &top,
+            owner,
+            edit(json!("new@example.test"), "superadmin")
+        )
+        .0,
+        403
+    );
+
+    let (status, reply, _) = call!(
+        srv,
+        PUT,
+        &uri,
+        owner,
+        edit(json!("Right@example.test"), "cashier")
+    );
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(
+        call!(srv, GET, me, typo, None::<Value>).0,
+        401,
+        "signed out"
+    );
+    let token = reply["link"].as_str().unwrap().split('#').nth(1).unwrap();
+    let set = Some(json!({ "token": token, "password": PASSWORD }));
+    assert_eq!(call!(srv, POST, "/api/auth/set-password", NONE, set).0, 204);
+    sign_in!(srv, "right@example.test", PASSWORD);
+    let old = Some(json!({ "login": "typo@example.test", "password": PASSWORD }));
+    assert_eq!(call!(srv, POST, "/api/auth/login", NONE, old).0, 401);
+}
+
+#[sqlx::test]
+async fn demo_reset_spares_real_data(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    let name: String = sqlx::query_scalar("SELECT current_database()::text")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let count = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users").fetch_one(&db);
+    let before = count().await.unwrap();
+    let clear = |development: bool, named: Option<&str>| {
+        let (db, named) = (db.clone(), named.map(str::to_owned));
+        async move { crate::seed::clear(&db, &config(development), named, PASSWORD).await }
+    };
+    assert!(
+        clear(false, Some(&name))
+            .await
+            .unwrap_err()
+            .contains("development")
+    );
+    assert!(clear(true, None).await.unwrap_err().contains(&name));
+    assert!(clear(true, Some("another")).await.is_err());
+    sqlx::query(
+        "INSERT INTO users (email, full_name) VALUES ('teacher@school.edu.ph', 'Real Teacher')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert!(
+        clear(true, Some(&name))
+            .await
+            .unwrap_err()
+            .contains("do not belong")
+    );
+    assert_eq!(count().await.unwrap(), before + 1);
+
+    sqlx::query("DELETE FROM users WHERE email = 'teacher@school.edu.ph'")
+        .execute(&db)
+        .await
+        .unwrap();
+    clear(true, Some(&name)).await.unwrap();
+    assert!(count().await.is_err(), "the tables are gone");
+    drop(app);
+}
+
+#[sqlx::test]
+async fn forgotten_password(db: PgPool) {
+    use services::{email::INBOX, users::forgot_password};
+    let app = start(db.clone(), true).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    // Links are handed back only when no email was sent, so accounts move to the test inbox after.
+    macro_rules! with_inbox {
+        ($name:expr, $role:expr) => {{
+            let session = invite!(srv, root, concat!($name, "@example.test"), $role);
+            sqlx::query(
+                "UPDATE users SET email = $1 || '@inbox.local' WHERE email = $1 || '@example.test'",
+            )
+            .bind($name)
+            .execute(&db)
+            .await
+            .unwrap();
+            session
+        }};
+    }
+    let open = with_inbox!("forgetful", "cashier");
+    let mail = || -> Vec<(String, String)> {
+        let inbox = INBOX.lock().unwrap();
+        let ours = inbox
+            .iter()
+            .filter(|(_, text)| text.contains("asked to reset"));
+        ours.cloned().collect()
+    };
+    let token = |text: &str| text.split('#').nth(1).unwrap()[..64].to_owned();
+    let set = |token: &str, password: &str| Some(json!({ "token": token, "password": password }));
+    const SET: &str = "/api/auth/set-password";
+
+    // Without email there is nothing to offer, and the sign-in page is told so.
+    let uri = "/api/auth/forgot-password";
+    let ask = Some(json!({ "login": "forgetful@inbox.local" }));
+    assert_eq!(call!(srv, POST, uri, NONE, ask).0, 400);
+    let public = call!(srv, GET, "/api/public/settings", NONE, None::<Value>).1;
+    assert_eq!(public["can_email"], false);
+    assert!(public["school_name"].is_string());
+
+    // Nothing is sent, and nothing is said, about an unknown account.
+    forgot_password(&app, "nobody@inbox.local").await.unwrap();
+    assert!(mail().is_empty());
+
+    forgot_password(&app, " Forgetful@Inbox.local ")
+        .await
+        .unwrap();
+    let (to, first) = mail().pop().unwrap();
+    assert_eq!(to, "forgetful@inbox.local");
+    // The account is untouched until the link is used.
+    let me = "/api/auth/me";
+    assert_eq!(call!(srv, GET, me, open, None::<Value>).0, 200);
+    sign_in!(srv, "forgetful@inbox.local", PASSWORD);
+    // A second link replaces the first.
+    forgot_password(&app, "forgetful@inbox.local")
+        .await
+        .unwrap();
+    let second = mail().pop().unwrap().1;
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            SET,
+            NONE,
+            set(&token(&first), "a brand new password")
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            SET,
+            NONE,
+            set(&token(&second), "a brand new password")
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call!(srv, GET, me, open, None::<Value>).0,
+        401,
+        "signed out"
+    );
+    let open = sign_in!(srv, "forgetful@inbox.local", "a brand new password");
+
+    // Changing the password voids a link sent before, and three an hour is the most.
+    forgot_password(&app, "forgetful@inbox.local")
+        .await
+        .unwrap();
+    let third = mail().pop().unwrap().1;
+    let change = json!({ "current": "a brand new password", "password": PASSWORD });
+    assert_eq!(
+        call!(srv, POST, "/api/auth/change-password", open, Some(change)).0,
+        204
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            SET,
+            NONE,
+            set(&token(&third), "yet another password")
+        )
+        .0,
+        400
+    );
+    assert!(
+        forgot_password(&app, "forgetful@inbox.local")
+            .await
+            .is_err()
+    );
+    assert_eq!(mail().len(), 3);
+
+    // An expired link, and a deactivated account.
+    with_inbox!("late", "faculty");
+    forgot_password(&app, "late@inbox.local").await.unwrap();
+    let late = mail().pop().unwrap().1;
+    sqlx::query("UPDATE password_tokens SET expires_at = expires_at - interval '61 minutes'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            SET,
+            NONE,
+            set(&token(&late), "a brand new password")
+        )
+        .0,
+        400
+    );
+    sqlx::query("UPDATE users SET active = false WHERE email = 'late@inbox.local'")
+        .execute(&db)
+        .await
+        .unwrap();
+    forgot_password(&app, "late@inbox.local").await.unwrap();
+    assert_eq!(mail().len(), 4);
+
+    // A student without an email gets the link through a parent.
+    with_inbox!("parent", "parent");
+    sqlx::query(
+        "WITH u AS (INSERT INTO users (full_name) VALUES ('Ana Cruz') RETURNING id), \
+         s AS (INSERT INTO students (user_id, student_number, last_name, first_name, sex, birthdate, address) \
+         SELECT id, '2026-00001', 'Cruz', 'Ana', 'female', '2013-03-14', 'Quezon City' FROM u RETURNING id) \
+         INSERT INTO student_guardians SELECT s.id, p.id, 'Mother' FROM s, users p WHERE p.email = 'parent@inbox.local'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    forgot_password(&app, "2026-00001").await.unwrap();
+    let (to, text) = mail().pop().unwrap();
+    assert_eq!(to, "parent@inbox.local");
+    assert!(text.contains("Ana Cruz"), "{text}");
+    assert_eq!(
+        call!(srv, POST, SET, NONE, set(&token(&text), PASSWORD)).0,
+        204
+    );
+    sign_in!(srv, "2026-00001", PASSWORD);
+}
+
+#[sqlx::test]
 async fn corrected_details(db: PgPool) {
     let app = start(db.clone(), true).await;
     let srv = service!(app);

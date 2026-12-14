@@ -1,6 +1,6 @@
-import { Download, X } from 'lucide-solid'
-import { createEffect, createSignal, For, getOwner, Show } from 'solid-js'
-import { allRows, download, toCsv } from '../lib/csv'
+import { ChevronDown, ChevronsUpDown, ChevronUp, Download, X } from 'lucide-solid'
+import { createEffect, createMemo, createSignal, For, getOwner, Show } from 'solid-js'
+import { allRows, cellText, download, toCsv } from '../lib/csv'
 
 export const when = (iso) =>
   new Date(iso).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })
@@ -90,16 +90,59 @@ export function CsvButton(props) {
   )
 }
 
+/** A cell's text as something to sort by: a number, a date, a length of time, or the text itself. */
+function sortKey(text) {
+  if (!text) return null
+  const plain = text.replace(/[₱,%]/g, '')
+  if (/^-?\d+(\.\d+)?$/.test(plain)) return Number(plain)
+  const time = text.match(/^(?:(\d+) ?hr?)? ?(?:(\d+) ?m(?:in)?)?$/)
+  if (time) return Number(time[1] ?? 0) * 60 + Number(time[2] ?? 0)
+  const date = /^[A-Z][a-z]{2} \d{1,2}, \d{4}/.test(text) ? Date.parse(text.split(' to ')[0]) : NaN
+  return Number.isNaN(date) ? text : date
+}
+
+function compare(a, b) {
+  if (typeof a === 'number' && typeof b === 'number') return a - b
+  return String(a).localeCompare(String(b), 'en-PH', { numeric: true, sensitivity: 'base' })
+}
+
 /**
  * A table from tablet width up and on paper, a tappable list on phones.
  * `csv` names the download of these rows. A paged list also gives `load(page)`,
- * so the file has every page of the current filters.
+ * so the file has every page of the current filters. Lists shown whole sort by
+ * a click on a heading; a paged one keeps its order, since only one page is here.
  */
 export function DataTable(props) {
+  const owner = getOwner()
+  const [order, setOrder] = createSignal(null) // { label, down }
+  const sortable = (c) => !props.load && typeof c.label === 'string' && c.label !== '' && props.rows.length > 1
+  // Up, down, then back to the order the list came in.
+  const next = (label) => setOrder((o) => (o?.label !== label ? { label, down: false } : o.down ? null : { label, down: true }))
+  const rows = createMemo(() => {
+    const column = order() && props.columns.find((c) => c.label === order().label)
+    if (!column || props.load) return props.rows
+    const keyed = props.rows.map((row) => [sortKey(cellText(column, row, owner)), row])
+    // Blanks stay last either way.
+    keyed.sort(([a], [b]) => (a === null || b === null ? (a === null) - (b === null) : compare(a, b) * (order().down ? -1 : 1)))
+    return keyed.map(([, row]) => row)
+  })
+  const Heading = (p) => (
+    <Show when={sortable(p.column)} fallback={p.column.label}>
+      <button class="-mx-1 inline-flex items-center gap-1 rounded px-1 text-left hover:text-ink" onClick={() => next(p.column.label)}>
+        {p.column.label}
+        <span class="print:hidden" aria-hidden="true">
+          <Show when={order()?.label === p.column.label} fallback={<ChevronsUpDown size={14} class="opacity-40" />}>
+            {order().down ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+          </Show>
+        </span>
+      </button>
+    </Show>
+  )
+  const direction = (c) => (order()?.label === c.label ? (order().down ? 'descending' : 'ascending') : undefined)
   return (
     <>
       <ul class="panel divide-y divide-line md:hidden print:hidden">
-        <For each={props.rows}>
+        <For each={rows()}>
           {(row) => (
             <li>
               <Show when={props.onSelect} fallback={<div class="px-4 py-3">{props.mobile(row)}</div>}>
@@ -115,14 +158,14 @@ export function DataTable(props) {
         <table class="w-full text-left text-sm">
           <thead class="border-b border-line text-muted">
             <tr>
-              <For each={props.columns}>{(c) => <th class="px-4 py-2 font-medium">{c.label}</th>}</For>
+              <For each={props.columns}>{(c) => <th class="px-4 py-2 font-medium" aria-sort={direction(c)}><Heading column={c} /></th>}</For>
               <Show when={props.onSelect}>
                 <th class="px-4 py-2 print:hidden"><span class="sr-only">Actions</span></th>
               </Show>
             </tr>
           </thead>
           <tbody class="divide-y divide-line">
-            <For each={props.rows}>
+            <For each={rows()}>
               {(row) => (
                 <tr>
                   <For each={props.columns}>{(c) => <td class="px-4 py-2 align-top">{c.cell(row)}</td>}</For>
@@ -137,7 +180,7 @@ export function DataTable(props) {
           </tbody>
         </table>
       </div>
-      <Show when={props.csv}><CsvButton name={props.csv} rows={props.rows} columns={props.columns} load={props.load} /></Show>
+      <Show when={props.csv}><CsvButton name={props.csv} rows={rows()} columns={props.columns} load={props.load} /></Show>
     </>
   )
 }

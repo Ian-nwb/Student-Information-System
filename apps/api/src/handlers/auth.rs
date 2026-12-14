@@ -5,11 +5,11 @@ use actix_web::{HttpRequest, HttpResponse, web};
 use super::{check, session_cookie};
 use crate::{
     App, dto,
-    error::Result,
+    error::{AppError, Result},
     middleware::Auth,
     services::{
         auth::{self, Me},
-        limiter,
+        email, limiter, users,
     },
 };
 
@@ -48,6 +48,32 @@ pub async fn set_password(
 ) -> Result<HttpResponse> {
     check(&body.0)?;
     auth::set_password(&app, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+/// Always answers the same, and right away, so it cannot be used to find out who has an account.
+pub async fn forgot_password(
+    req: HttpRequest,
+    app: web::Data<App>,
+    body: web::Json<dto::ForgotPassword>,
+) -> Result<HttpResponse> {
+    app.limiter.check(
+        "forgot",
+        limiter::client(&req),
+        10,
+        Duration::from_secs(3600),
+    )?;
+    check(&body.0)?;
+    if !email::enabled(&app) {
+        return Err(AppError::BadRequest(
+            "Email is not set up here. Ask the school to reset your password.".into(),
+        ));
+    }
+    actix_web::rt::spawn(async move {
+        if let Err(e) = users::forgot_password(&app, &body.login).await {
+            log::warn!("password link not sent: {e:?}");
+        }
+    });
     Ok(HttpResponse::NoContent().finish())
 }
 

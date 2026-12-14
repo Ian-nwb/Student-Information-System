@@ -306,6 +306,61 @@ struct Student {
     guardian_email: String,
 }
 
+/// Empties a database that holds nothing but the sample school, before seeding
+/// it again. `named` is the database typed after the command, so the wrong
+/// DATABASE_URL is caught before anything is deleted.
+pub async fn clear(
+    db: &sqlx::PgPool,
+    config: &crate::config::Config,
+    named: Option<String>,
+    password: &str,
+) -> std::result::Result<(), String> {
+    let failed = |e: sqlx::Error| format!("The database was not changed: {e}");
+    if !config.development {
+        return Err("reset-demo runs only with APP_ENV=development".into());
+    }
+    if !(10..=72).contains(&password.len()) {
+        return Err("Set SEED_PASSWORD (10 to 72 characters) first".into());
+    }
+    let (database, has_tables): (String, bool) = sqlx::query_as(
+        "SELECT current_database()::text, to_regclass('public.students') IS NOT NULL",
+    )
+    .fetch_one(db)
+    .await
+    .map_err(failed)?;
+    if named.as_deref() != Some(database.as_str()) {
+        return Err(format!(
+            "This deletes everything in the database \"{database}\". To go on, run: reset-demo {database}"
+        ));
+    }
+    if has_tables {
+        let real: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM users u WHERE email IS NOT NULL AND email !~ '@example\\.(com|test)$' \
+             AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id \
+             WHERE ur.user_id = u.id AND r.key = 'superadmin')) \
+             + (SELECT count(*) FROM enrollments WHERE guardian_email !~ '@example\\.(com|test)$')",
+        )
+        .fetch_one(db)
+        .await
+        .map_err(failed)?;
+        if real > 0 {
+            return Err(format!(
+                "Not reset: {real} accounts or applications here do not belong to the sample school"
+            ));
+        }
+    }
+    let mut tx = db.begin().await.map_err(failed)?;
+    for statement in ["DROP SCHEMA public CASCADE", "CREATE SCHEMA public"] {
+        sqlx::query(statement)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+    }
+    tx.commit().await.map_err(failed)?;
+    log::info!("emptied {database}");
+    Ok(())
+}
+
 pub async fn run(app: &App, password: String) -> Result<()> {
     let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM students")
         .fetch_one(&app.db)

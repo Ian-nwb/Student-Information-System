@@ -49,7 +49,9 @@ export default function ClassRecord() {
     const ig = initialGrade(values.map(Number), maxima(), v().weights)
     return [ig, transmute(ig)]
   }
-  const missing = () => v()?.rows.filter((r) => !computed(r.enrollment_id)).length ?? 0
+  /** The grade here, or the one submitted in the section the learner moved from. */
+  const gradeOf = (r) => computed(r.enrollment_id)?.[1] ?? r.carried_grade
+  const missing = () => v()?.rows.filter((r) => gradeOf(r) == null).length ?? 0
 
   const body = () => ({
     ww_max: Number(max.ww) || 0,
@@ -171,19 +173,20 @@ export default function ClassRecord() {
                           <td class="sticky left-0 max-w-44 bg-surface px-3 py-1.5">
                             <span class="block truncate">{r.name}</span>
                             <span class="block font-mono text-xs text-muted">{r.student_number}</span>
+                            <Show when={r.carried_grade != null}><span class="block text-xs text-muted">Grade from {r.carried_from}</span></Show>
                           </td>
                           <For each={COMPONENTS}>
                             {([k]) => (
                               <td class="px-2 py-1.5 text-right tabular-nums">
-                                <Show when={v().can_edit} fallback={scores[r.enrollment_id]?.[k] === '' ? '' : scores[r.enrollment_id]?.[k]}>
+                                <Show when={v().can_edit && r.carried_grade == null} fallback={scores[r.enrollment_id]?.[k] === '' ? '' : scores[r.enrollment_id]?.[k]}>
                                   {input(r.enrollment_id, k)}
                                 </Show>
                               </td>
                             )}
                           </For>
                           <td class="px-2 py-1.5 text-right text-muted tabular-nums">{computed(r.enrollment_id) ? hundredths(computed(r.enrollment_id)[0]) : ''}</td>
-                          <td class="px-3 py-1.5 text-right font-medium tabular-nums" classList={{ 'text-danger': computed(r.enrollment_id)?.[1] < 75 }}>
-                            {computed(r.enrollment_id)?.[1] ?? ''}
+                          <td class="px-3 py-1.5 text-right font-medium tabular-nums" classList={{ 'text-danger': gradeOf(r) != null && gradeOf(r) < 75 }}>
+                            {gradeOf(r) ?? ''}
                           </td>
                         </tr>
                       </>
@@ -201,7 +204,7 @@ export default function ClassRecord() {
                 { label: 'Sex', cell: (r) => (r.sex === 'female' ? 'Female' : 'Male') },
                 ...COMPONENTS.map(([k, label]) => ({ label: `${label} (of ${max[k]})`, cell: (r) => scores[r.enrollment_id]?.[k] })),
                 { label: 'Initial grade', cell: (r) => (computed(r.enrollment_id) ? hundredths(computed(r.enrollment_id)[0]) : '') },
-                { label: 'Grade', cell: (r) => computed(r.enrollment_id)?.[1] },
+                { label: 'Grade', cell: gradeOf },
               ]}
             />
             <Show when={v().can_edit}>

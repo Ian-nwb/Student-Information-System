@@ -49,8 +49,15 @@ function UserForm(props) {
     }
     run(async () => {
       if (user) {
-        await api(`/users/${user.id}`, { method: 'PUT', body: { ...body, active: self || form.has('active') } })
-        props.onSaved(true)
+        const email = form.get('email')
+        const changed = email && email !== user.email
+        if (changed && !confirm(`Change the email to ${email}? The current password stops working and a new link goes to that address.`)) return
+        const link = await api(`/users/${user.id}`, { method: 'PUT', body: { ...body, active: self || form.has('active'), email: changed ? email : null } })
+        if (link) {
+          setEmail(email)
+          setInvite(link)
+        }
+        props.onSaved(!link)
       } else {
         setEmail(form.get('email'))
         setInvite(await api('/users', { method: 'POST', body: { ...body, email: form.get('email') } }))
@@ -72,7 +79,7 @@ function UserForm(props) {
           <input class="input" name="full_name" value={user?.full_name ?? ''} minlength="2" required />
         </Field>
         <Field label="Email">
-          <input class="input" name="email" type="email" value={user?.email ?? ''} disabled={!!user} required />
+          <input class="input" name="email" type="email" value={user?.email ?? ''} disabled={self} required={!user || !!user.email} />
         </Field>
         <fieldset disabled={self}>
           <legend class="mb-1 text-sm font-medium">Roles</legend>

@@ -49,9 +49,9 @@ function Grades(props) {
 }
 
 /** DepEd Form 9 (SF9), the learner's progress report card. "Save as PDF" in the print dialog makes the PDF copy. */
-export default function ReportCard() {
+export default function ReportCard(props) {
   const params = useParams()
-  const [card] = createResource(() => params.id, (id) => api(`/report-cards/${id}`))
+  const [card] = createResource(() => props.id ?? params.id, (id) => api(`/report-cards/${id}`))
   const c = () => card.latest
   const senior = () => c().learner.grade_level_id >= 11
   const average = (semester) => c().general_averages.find(([s]) => s === semester)?.[1]
@@ -60,9 +60,11 @@ export default function ReportCard() {
     <Show when={!card.error} fallback={<p class="panel p-4 text-danger" role="alert">{card.error.message}</p>}>
       <Show when={c()} fallback={<p class="text-muted" role="status">Loading</p>}>
         <div class="mb-3 flex items-center justify-between gap-3 print:hidden">
-          <button class="inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0" onClick={() => history.back()}>
-            <ChevronLeft size={16} /> Back
-          </button>
+          <Show when={!props.id} fallback={<h1 class="text-xl font-semibold">Report card</h1>}>
+            <button class="inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0" onClick={() => history.back()}>
+              <ChevronLeft size={16} /> Back
+            </button>
+          </Show>
           <button class="btn" onClick={() => window.print()}><Printer size={16} /> Print or save as PDF</button>
         </div>
         <Show when={!c().released_only}>

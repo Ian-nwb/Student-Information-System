@@ -63,6 +63,10 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
         .route("/auth/logout", web::post().to(auth::logout))
         .route("/auth/set-password", web::post().to(auth::set_password))
         .route(
+            "/auth/forgot-password",
+            web::post().to(auth::forgot_password),
+        )
+        .route(
             "/auth/change-password",
             web::post().to(auth::change_password),
         )

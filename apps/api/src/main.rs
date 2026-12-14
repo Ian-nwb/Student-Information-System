@@ -63,7 +63,10 @@ async fn main() -> std::io::Result<()> {
     env_logger::init_from_env(env_logger::Env::default().default_filter_or("info"));
     let mut config = config::Config::from_env();
     // `sis-api seed` fills an empty database with a sample school year, then exits.
-    let seeding = std::env::args().nth(1).as_deref() == Some("seed");
+    // `sis-api reset-demo <database>` empties a sample database first.
+    let command = std::env::args().nth(1).unwrap_or_default();
+    let resetting = command == "reset-demo";
+    let seeding = command == "seed" || resetting;
     if seeding {
         config.smtp = None;
     }
@@ -83,6 +86,13 @@ async fn main() -> std::io::Result<()> {
         .connect(&config.database_url)
         .await
         .expect("could not connect to the database");
+    let password = std::env::var("SEED_PASSWORD").unwrap_or_default();
+    if resetting
+        && let Err(reason) = seed::clear(&db, &config, std::env::args().nth(2), &password).await
+    {
+        eprintln!("{reason}");
+        std::process::exit(1);
+    }
     sqlx::migrate!().run(&db).await.expect("migrations failed");
 
     let (port, development, static_dir) =
@@ -91,7 +101,7 @@ async fn main() -> std::io::Result<()> {
     let host = if development { "127.0.0.1" } else { "0.0.0.0" };
     let app = App::new(db, config);
     if seeding {
-        return seed::run(&app, std::env::var("SEED_PASSWORD").unwrap_or_default())
+        return seed::run(&app, password)
             .await
             .map_err(|e| std::io::Error::other(format!("{e:?}")));
     }

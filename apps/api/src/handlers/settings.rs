@@ -1,18 +1,31 @@
 use actix_multipart::Multipart;
 use actix_web::{HttpResponse, web};
 use futures_util::TryStreamExt;
+use serde::Serialize;
 
 use super::check;
 use crate::{
     App, dto,
     error::{AppError, Result},
     middleware::Auth,
+    models::Settings,
     repositories::settings,
-    services::settings as service,
+    services::{email, settings as service},
 };
 
+#[derive(Serialize)]
+struct PublicSettings {
+    #[serde(flatten)]
+    settings: Settings,
+    /// Whether forgotten passwords can be reset by email.
+    can_email: bool,
+}
+
 pub async fn public(app: web::Data<App>) -> Result<HttpResponse> {
-    Ok(HttpResponse::Ok().json(settings::get(&app.db).await?))
+    Ok(HttpResponse::Ok().json(PublicSettings {
+        settings: settings::get(&app.db).await?,
+        can_email: email::enabled(&app),
+    }))
 }
 
 pub async fn branding(

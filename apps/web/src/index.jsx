@@ -21,6 +21,9 @@ import MyClasses from './pages/academics/MyClasses'
 import ReportCard from './pages/academics/ReportCard'
 
 // Staff screens load on demand to keep the phone bundle small.
+const MyGrades = lazy(() => import('./pages/MyRecords').then((m) => ({ default: m.MyGrades })))
+const MyBills = lazy(() => import('./pages/MyRecords').then((m) => ({ default: m.MyBills })))
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'))
 const Account = lazy(() => import('./pages/Account'))
 const AuditLog = lazy(() => import('./pages/AuditLog'))
 const Branding = lazy(() => import('./pages/Branding'))
@@ -82,7 +85,7 @@ const ApplyDocuments = lazy(() => import('./pages/ApplyDocuments'))
 
 function Layout(props) {
   const location = useLocation()
-  const open = () => ['/login', '/set-password', '/apply', '/apply/documents', '/request-document'].includes(location.pathname)
+  const open = () => ['/login', '/forgot-password', '/set-password', '/apply', '/apply/documents', '/request-document'].includes(location.pathname)
   const locked = () => school().maintenance_on && !hasRole('superadmin') && location.pathname !== '/login'
   return (
     <Show when={!locked()} fallback={<Maintenance />}>
@@ -133,10 +136,13 @@ function App() {
       <Router root={Layout}>
         <Route path="/" component={() => <Show when={me()} fallback={<Landing />}><Home /></Show>} />
         <Route path="/login" component={() => <Show when={!me()} fallback={<Navigate href="/" />}><Login /></Show>} />
+        <Route path="/forgot-password" component={ForgotPassword} />
         <Route path="/set-password" component={SetPassword} />
         <Route path="/apply" component={Apply} />
         <Route path="/apply/documents" component={ApplyDocuments} />
         <Route path="/request-document" component={RequestDocument} />
+        <Route path="/my/grades" component={guard(MyGrades)} />
+        <Route path="/my/bills" component={guard(MyBills)} />
         <Route path="/my/documents" component={guard(MyDocuments)} />
         <Route path="/document-requests" component={guard(DocumentRequests, 'documents.view')} />
         <Route path="/document-requests/:id" component={guard(DocumentRequest)} />

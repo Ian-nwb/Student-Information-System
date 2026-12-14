@@ -11,6 +11,7 @@ use crate::{
 };
 
 const LINK_HOURS: i64 = 48;
+const FORGOT_HOURS: i64 = 1;
 
 /// Result of issuing a set-password link. `link` is only filled in when the
 /// email could not be sent, so the administrator can hand it over directly.
@@ -64,6 +65,49 @@ async fn issue_link(app: &App, user_id: i64, address: Option<&str>, name: &str) 
     })
 }
 
+/// Emails a link to whoever owns the account. The current password keeps working
+/// until the link is used, so asking for one cannot lock anybody out.
+pub async fn forgot_password(app: &App, login: &str) -> Result<()> {
+    let login = login.trim();
+    let user = if login.contains('@') {
+        users::by_email(&app.db, &login.to_lowercase()).await?
+    } else {
+        users::by_student_number(&app.db, login).await?
+    };
+    let Some(user) = user.filter(|u| u.active) else {
+        return Ok(());
+    };
+    let hour = std::time::Duration::from_secs(3600);
+    app.limiter
+        .check("forgot-account", user.id.to_string(), 3, hour)?;
+
+    let token = hex::encode(rand::random::<[u8; 32]>());
+    let body = format!(
+        "Hello,\n\nSomeone asked to reset the password of {}. Use this link to set a new one. \
+         It works once and expires in {FORGOT_HOURS} hour.\n\n{}/set-password#{token}\n\n\
+         If you did not ask for this, ignore this email. The current password still works.\n",
+        user.full_name, app.config.app_url
+    );
+    let mut sent = false;
+    for to in users::link_addresses(&app.db, user.id).await? {
+        sent |= email::send(app, &to, "Reset your password", body.clone()).await;
+    }
+    // A link that reached nobody must not replace one that did.
+    if sent {
+        let mut tx = app.db.begin().await?;
+        users::replace_password_token(
+            &mut tx,
+            user.id,
+            &auth::token_hash(&token),
+            Utc::now() + Duration::hours(FORGOT_HOURS),
+        )
+        .await?;
+        tx.commit().await?;
+        audit::insert(&app.db, user.id, "user.forgot_password", &user.full_name).await?;
+    }
+    Ok(())
+}
+
 pub async fn create(app: &App, actor: &User, input: NewUser) -> Result<Invite> {
     guard_superadmin(actor, input.roles.iter().any(|r| r == "superadmin"))?;
     let address = input.email.trim().to_lowercase();
@@ -86,7 +130,9 @@ pub async fn create(app: &App, actor: &User, input: NewUser) -> Result<Invite> {
     issue_link(app, id, Some(&address), name).await
 }
 
-pub async fn update(app: &App, actor: &User, id: i64, input: UpdateUser) -> Result<()> {
+/// Returns a new set-password link when the email changed: the old address may
+/// have been someone else's, so the password and sessions from before end.
+pub async fn update(app: &App, actor: &User, id: i64, input: UpdateUser) -> Result<Option<Invite>> {
     let target = users::by_id(&app.db, id).await?.ok_or(AppError::NotFound)?;
     guard_superadmin(
         actor,
@@ -105,13 +151,35 @@ pub async fn update(app: &App, actor: &User, id: i64, input: UpdateUser) -> Resu
         ));
     }
 
+    let address = input.email.as_deref().map(|e| e.trim().to_lowercase());
+    let address = address.filter(|e| target.email.as_deref() != Some(e.as_str()));
+    if let Some(new) = &address {
+        if actor.id == id {
+            return Err(AppError::Forbidden(
+                "Another administrator has to change your email",
+            ));
+        }
+        if users::by_email(&app.db, new).await?.is_some() {
+            return Err(AppError::BadRequest(
+                "Another account already uses that email".into(),
+            ));
+        }
+    }
+
     let mut tx = app.db.begin().await?;
     users::update(&mut tx, id, input.full_name.trim(), input.active).await?;
+    if let Some(new) = &address {
+        users::move_email(&mut tx, id, target.email.as_deref(), new).await?;
+    }
     if roles_changed && users::set_roles(&mut tx, id, &wanted).await? != wanted.len() as u64 {
         return Err(AppError::BadRequest("Unknown role".into()));
     }
     tx.commit().await?;
 
+    let moved = address.as_ref().map_or(String::new(), |new| {
+        let old = target.email.as_deref().unwrap_or("none");
+        format!(", email {old} to {new}")
+    });
     let status = if input.active {
         "active"
     } else {
@@ -121,7 +189,11 @@ pub async fn update(app: &App, actor: &User, id: i64, input: UpdateUser) -> Resu
         &app.db,
         actor.id,
         "user.update",
-        &format!("{} {status} [{}]", target.full_name, wanted.join(", ")),
+        &format!(
+            "{} {status} [{}]{moved}",
+            target.full_name,
+            wanted.join(", ")
+        ),
     )
     .await?;
     if roles_changed {
@@ -133,7 +205,12 @@ pub async fn update(app: &App, actor: &User, id: i64, input: UpdateUser) -> Resu
         )
         .await?;
     }
-    Ok(())
+    match &address {
+        Some(new) => Ok(Some(
+            issue_link(app, id, Some(new), input.full_name.trim()).await?,
+        )),
+        None => Ok(None),
+    }
 }
 
 pub async fn reset_password(app: &App, actor: &User, id: i64) -> Result<Invite> {

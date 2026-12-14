@@ -333,6 +333,7 @@ pub struct Locked {
     pub school_year_id: i64,
     pub school_year: String,
     pub starts_on: NaiveDate,
+    pub section_id: Option<i64>,
     pub student_id: i64,
     pub student_user_id: Option<i64>,
     pub student_email: Option<String>,
@@ -347,7 +348,7 @@ pub struct Locked {
 
 pub async fn lock_application(tx: &mut PgConnection, id: i64) -> sqlx::Result<Option<Locked>> {
     sqlx::query_as(
-        "SELECT e.status, e.school_year_id, y.name AS school_year, y.starts_on, e.student_id, \
+        "SELECT e.status, e.school_year_id, y.name AS school_year, y.starts_on, e.section_id, e.student_id, \
          s.user_id AS student_user_id, s.email AS student_email, s.first_name || ' ' || s.last_name AS student_name, \
          e.grade_level_id, g.name AS grade_level, e.strand, e.guardian_name, e.guardian_relationship, e.guardian_email \
          FROM enrollments e JOIN students s ON s.id = e.student_id JOIN school_years y ON y.id = e.school_year_id \
@@ -434,6 +435,47 @@ pub async fn link_guardian(
     .execute(tx)
     .await?;
     Ok(())
+}
+
+// Moving to another section
+
+/// A subject the student has a submitted grade in that the section does not have.
+pub async fn graded_subject_missing(
+    tx: &mut PgConnection,
+    enrollment_id: i64,
+    section_id: i64,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT sub.name FROM grade_entries ge JOIN grade_sheets gs ON gs.id = ge.sheet_id \
+         JOIN class_offerings o ON o.id = gs.offering_id JOIN subjects sub ON sub.id = o.subject_id \
+         WHERE ge.enrollment_id = $1 AND ge.grade IS NOT NULL AND gs.status <> 'draft' \
+         AND NOT EXISTS (SELECT 1 FROM class_offerings n WHERE n.section_id = $2 AND n.subject_id = o.subject_id \
+         AND n.semester IS NOT DISTINCT FROM o.semester) ORDER BY sub.name LIMIT 1",
+    )
+    .bind(enrollment_id)
+    .bind(section_id)
+    .fetch_optional(tx)
+    .await
+}
+
+pub async fn move_to(tx: &mut PgConnection, id: i64, section_id: i64) -> sqlx::Result<()> {
+    sqlx::query("UPDATE enrollments SET section_id = $2 WHERE id = $1")
+        .bind(id)
+        .bind(section_id)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// The adviser and the subject teachers of these sections.
+pub async fn section_staff(db: &PgPool, sections: &[i64]) -> sqlx::Result<Vec<i64>> {
+    sqlx::query_scalar(
+        "SELECT adviser_id FROM sections WHERE id = ANY($1) AND adviser_id IS NOT NULL \
+         UNION SELECT teacher_id FROM class_offerings WHERE section_id = ANY($1) AND teacher_id IS NOT NULL",
+    )
+    .bind(sections)
+    .fetch_all(db)
+    .await
 }
 
 // Corrections

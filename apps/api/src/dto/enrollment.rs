@@ -99,6 +99,13 @@ pub struct Register {
 }
 
 #[derive(Deserialize, Validate)]
+pub struct Transfer {
+    pub section_id: i64,
+    #[validate(length(min = 5, max = 300, message = "Say why the student is moved"))]
+    pub reason: String,
+}
+
+#[derive(Deserialize, Validate)]
 pub struct Reject {
     #[validate(length(
         min = 5,

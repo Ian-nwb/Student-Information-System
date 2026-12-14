@@ -45,6 +45,9 @@ pub struct SheetRow {
     /// Hundredths: 8325 is 83.25.
     pub initial_grade: Option<i32>,
     pub grade: Option<i16>,
+    /// Submitted in the section the learner moved from, when there is no grade here.
+    pub carried_grade: Option<i16>,
+    pub carried_from: Option<String>,
 }
 
 #[derive(Serialize)]

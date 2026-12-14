@@ -38,6 +38,55 @@ function Links(props) {
   )
 }
 
+/** One section out of several, with the places taken in each. Full ones cannot be picked. */
+function SectionChoice(props) {
+  return (
+    <fieldset class="space-y-2">
+      <legend class="mb-1 text-sm font-medium">Section</legend>
+      <For each={props.sections}>
+        {(s) => (
+          <label class="flex min-h-11 items-center justify-between gap-3 rounded-md border border-line px-3 text-sm" classList={{ 'text-muted': s.filled >= s.capacity }}>
+            <span class="flex items-center gap-3">
+              <input type="radio" name="section_id" value={s.id} required disabled={s.filled >= s.capacity} class="accent-[var(--color-accent)]" />
+              {s.name}
+            </span>
+            <span class="tabular-nums">{s.filled} of {s.capacity}{s.filled >= s.capacity ? ', full' : ''}</span>
+          </label>
+        )}
+      </For>
+    </fieldset>
+  )
+}
+
+function TransferForm(props) {
+  const [sections] = createResource(async () => (await api(`/enrollments/${props.application.id}/sections`)).filter((s) => s.id !== props.application.section_id))
+  const { busy, error, run } = createAction()
+  function submit(e) {
+    e.preventDefault()
+    const f = new FormData(e.currentTarget)
+    const body = { section_id: Number(f.get('section_id')), reason: f.get('reason') }
+    run(() => api(`/enrollments/${props.application.id}/transfer`, { method: 'POST', body })).then((ok) => ok && props.onDone())
+  }
+  return (
+    <form class="space-y-4" onSubmit={submit}>
+      <p class="text-sm text-muted">
+        Now in {props.application.section}. Submitted grades and attendance stay with the student, and the statement of account does not change.
+        Scores not submitted yet have to be entered again by the new teachers.
+      </p>
+      <Message tone="danger">{error() || sections.error?.message}</Message>
+      <Show when={!sections.error && sections.latest} fallback={<p class="text-muted" role="status">{sections.error ? '' : 'Loading sections'}</p>}>
+        <Show when={sections.latest.length} fallback={<p class="text-sm">There is no other section for this grade level{props.application.strand ? ' and strand' : ''}.</p>}>
+          <SectionChoice sections={sections.latest} />
+          <Field label="Reason" hint="Kept in the audit log.">
+            <input class="input" name="reason" required minlength="5" maxlength="300" placeholder="Requested by the parent" />
+          </Field>
+          <button class="btn btn-primary" disabled={busy()}>Move student</button>
+        </Show>
+      </Show>
+    </form>
+  )
+}
+
 function RegisterForm(props) {
   const [sections] = createResource(() => api(`/enrollments/${props.id}/sections`))
   const { busy, error, run } = createAction()
@@ -71,20 +120,7 @@ function RegisterForm(props) {
         <Message tone="danger">{error()}</Message>
         <Show when={sections.latest} fallback={<p class="text-muted" role="status">Loading sections</p>}>
           <Show when={sections.latest.length} fallback={<p class="text-sm">No sections for this grade level{props.strand ? ' and strand' : ''} yet. Add one under School setup.</p>}>
-            <fieldset class="space-y-2">
-              <legend class="mb-1 text-sm font-medium">Section</legend>
-              <For each={sections.latest}>
-                {(s) => (
-                  <label class="flex min-h-11 items-center justify-between gap-3 rounded-md border border-line px-3 text-sm" classList={{ 'text-muted': s.filled >= s.capacity }}>
-                    <span class="flex items-center gap-3">
-                      <input type="radio" name="section_id" value={s.id} required disabled={s.filled >= s.capacity} class="accent-[var(--color-accent)]" />
-                      {s.name}
-                    </span>
-                    <span class="tabular-nums">{s.filled} of {s.capacity}{s.filled >= s.capacity ? ', full' : ''}</span>
-                  </label>
-                )}
-              </For>
-            </fieldset>
+            <SectionChoice sections={sections.latest} />
             <button class="btn btn-primary" disabled={busy()}>Register</button>
           </Show>
         </Show>
@@ -254,6 +290,7 @@ export default function EnrollmentDetail() {
               <A href={`/report-cards/${a().id}`} class="btn">Report card</A>
             </Show>
             <Show when={manage && ['registered', 'enrolled'].includes(a().status)}>
+              <button class="btn" onClick={() => setDrawer('transfer')}>Change section</button>
               <button class="btn btn-danger" onClick={() => setDrawer('withdraw')}>Withdraw</button>
             </Show>
           </PageHeader>
@@ -349,9 +386,12 @@ export default function EnrollmentDetail() {
             </section>
           </div>
 
-          <Drawer open={!!drawer()} onClose={() => setDrawer(null)} title={{ register: 'Register into a section', reject: 'Reject application', withdraw: 'Withdraw student', correct: 'Correct details' }[drawer()]}>
+          <Drawer open={!!drawer()} onClose={() => setDrawer(null)} title={{ register: 'Register into a section', reject: 'Reject application', withdraw: 'Withdraw student', correct: 'Correct details', transfer: 'Change section' }[drawer()]}>
             <Show when={drawer() === 'register'}>
               <RegisterForm id={a().id} strand={a().strand} onDone={refetch} />
+            </Show>
+            <Show when={drawer() === 'transfer'}>
+              <TransferForm application={a()} onDone={() => { refetch(); setDrawer(null) }} />
             </Show>
             <Show when={drawer() === 'correct'}>
               <CorrectForm application={a()} onDone={refetch} />

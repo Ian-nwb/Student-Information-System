@@ -111,7 +111,14 @@ pub async fn sheet_view(
     let (class, teacher) = class_for(app, auth, offering_id).await?;
     check_quarter(&class, quarter)?;
     let sheet = repo::sheet(&app.db, offering_id, quarter).await?;
-    let rows = repo::sheet_rows(&app.db, class.section_id, sheet.as_ref().map(|s| s.id)).await?;
+    let rows = repo::sheet_rows(
+        &app.db,
+        class.section_id,
+        sheet.as_ref().map(|s| s.id),
+        offering_id,
+        quarter,
+    )
+    .await?;
     let can_edit = teacher && sheet.as_ref().is_none_or(|s| s.status == "draft");
     Ok(SheetView {
         weights: weights(&class.grading_group).unwrap_or([0; 3]),
@@ -210,7 +217,11 @@ pub async fn submit(app: &App, auth: &Auth, offering_id: i64, quarter: i16) -> R
     if view.rows.is_empty() {
         return Err(bad("No learners are enrolled in this class yet"));
     }
-    let missing = view.rows.iter().filter(|r| r.grade.is_none()).count();
+    let missing = view
+        .rows
+        .iter()
+        .filter(|r| r.grade.is_none() && r.carried_grade.is_none())
+        .count();
     if missing > 0 {
         return Err(bad(format!(
             "{missing} learner{} still {} no grade",

@@ -83,6 +83,22 @@ fn check_student(sex: &str, lrn: Option<&str>, birthdate: NaiveDate, on: NaiveDa
     Ok(())
 }
 
+/// Whether the section takes this student.
+fn check_section(a: &repo::Locked, section: &repo::LockedSection) -> Result<()> {
+    if section.school_year_id != a.school_year_id
+        || section.grade_level_id != a.grade_level_id
+        || section.strand != a.strand
+    {
+        return Err(bad(
+            "That section is for a different school year, grade level or strand",
+        ));
+    }
+    if section.filled >= i64::from(section.capacity) {
+        return Err(bad("That section is full"));
+    }
+    Ok(())
+}
+
 // Enrollment periods
 
 pub async fn set_period(
@@ -451,17 +467,7 @@ pub async fn register(app: &App, actor: &User, id: i64, section_id: i64) -> Resu
     let section = repo::lock_section(&mut tx, section_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    if section.school_year_id != a.school_year_id
-        || section.grade_level_id != a.grade_level_id
-        || section.strand != a.strand
-    {
-        return Err(bad(
-            "That section is for a different school year, grade level or strand",
-        ));
-    }
-    if section.filled >= i64::from(section.capacity) {
-        return Err(bad("That section is full"));
-    }
+    check_section(&a, &section)?;
     if billing::assess(&mut tx, id).await? == 0 {
         return Err(AppError::BadRequest(format!(
             "Set the {} fees for {} under School setup first",
@@ -610,6 +616,63 @@ pub async fn register(app: &App, actor: &User, id: i64, section_id: i64) -> Resu
         email_sent,
         links,
     })
+}
+
+/// Moves a placed student to another section of the same grade level. Submitted
+/// grades stay in the former section's class records and still count; attendance
+/// and the statement belong to the enrollment, so nothing about them changes.
+pub async fn transfer(app: &App, actor: &User, id: i64, t: dto::Transfer) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    let a = repo::lock_application(&mut tx, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let Some(from_id) = a
+        .section_id
+        .filter(|_| ["registered", "enrolled"].contains(&a.status.as_str()))
+    else {
+        return Err(bad("Only a registered or enrolled student can be moved"));
+    };
+    if from_id == t.section_id {
+        return Err(bad("The student is already in that section"));
+    }
+    let section = repo::lock_section(&mut tx, t.section_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    check_section(&a, &section)?;
+    if let Some(subject) = repo::graded_subject_missing(&mut tx, id, t.section_id).await? {
+        return Err(AppError::BadRequest(format!(
+            "{} has no class in {subject}, where the student already has a grade. Add the subject to the section first.",
+            section.name
+        )));
+    }
+    let from: String = sqlx::query_scalar("SELECT name FROM sections WHERE id = $1")
+        .bind(from_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    repo::move_to(&mut tx, id, t.section_id).await?;
+    tx.commit().await?;
+
+    let moved = format!(
+        "{} moved from {} {from} to {}",
+        a.student_name, a.grade_level, section.name
+    );
+    audit::insert(
+        &app.db,
+        actor.id,
+        "enrollment.transfer",
+        &format!("{} {moved}. {}", reference(id), t.reason.trim()),
+    )
+    .await?;
+    let mut tell = repo::guardian_ids(&app.db, a.student_id).await?;
+    tell.extend(a.student_user_id);
+    tell.extend(repo::section_staff(&app.db, &[from_id, t.section_id]).await?);
+    // A teacher can also be the parent.
+    tell.sort();
+    tell.dedup();
+    for user in tell {
+        notifications::insert(&app.db, user, "Section changed", &format!("{moved}.")).await?;
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]

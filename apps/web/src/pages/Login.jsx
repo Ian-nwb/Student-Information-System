@@ -1,9 +1,9 @@
 import { A, useNavigate } from '@solidjs/router'
-import { createSignal } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import School from '../components/School'
 import { Field, Message } from '../components/ui'
 import { api } from '../lib/api'
-import { loadMe } from '../lib/session'
+import { loadMe, school } from '../lib/session'
 
 export default function Login() {
   const navigate = useNavigate()
@@ -34,10 +34,13 @@ export default function Login() {
         <Field label="Email or student number">
           <input class="input" name="login" autocomplete="username" autocapitalize="none" spellcheck="false" required />
         </Field>
-        <Field label="Password" hint="Forgot it? Ask the school to reset your password.">
+        <Field label="Password" hint={school().can_email ? undefined : 'Forgot it? Ask the school to reset your password.'}>
           <input class="input" name="password" type="password" autocomplete="current-password" required />
         </Field>
         <button class="btn btn-primary w-full" disabled={busy()}>{busy() ? 'Signing in' : 'Sign in'}</button>
+        <Show when={school().can_email}>
+          <A href="/forgot-password" class="inline-flex min-h-11 items-center text-sm underline md:min-h-0">Forgot password?</A>
+        </Show>
       </form>
       <A href="/" class="text-sm text-muted underline">Back</A>
     </main>

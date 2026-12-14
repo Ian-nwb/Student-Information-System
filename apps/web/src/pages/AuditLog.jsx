@@ -18,7 +18,7 @@ export default function AuditLog() {
               rows={rows()}
               columns={[
                 { label: 'When', cell: (r) => <span class="whitespace-nowrap">{when(r.created_at)}</span> },
-                { label: 'Who', cell: (r) => r.actor ?? 'Deleted user' },
+                { label: 'Who', cell: (r) => r.actor ?? 'System' },
                 { label: 'Action', cell: (r) => <span class="font-mono">{r.action}</span> },
                 { label: 'Detail', cell: (r) => <span class="break-all">{r.detail}</span> },
               ]}
@@ -26,7 +26,7 @@ export default function AuditLog() {
                 <>
                   <span class="block font-mono text-sm">{r.action}</span>
                   <span class="block text-sm break-all">{r.detail}</span>
-                  <span class="block text-xs text-muted">{r.actor ?? 'Deleted user'}, {when(r.created_at)}</span>
+                  <span class="block text-xs text-muted">{r.actor ?? 'System'}, {when(r.created_at)}</span>
                 </>
               )}
             />

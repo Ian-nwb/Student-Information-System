@@ -9,8 +9,11 @@ import { Drawer } from './ui'
 
 const NAV = [
   { group: 'General', href: '/', label: 'Home', icon: House, tab: true },
+  { group: 'General', href: '/my/grades', label: 'Grades', icon: GraduationCap, role: ['student', 'parent'], tab: true },
+  { group: 'General', href: '/my/bills', label: 'Bills', icon: Wallet, role: ['student', 'parent'], tab: true },
   { group: 'General', href: '/classes', label: 'Classes', icon: BookOpenText, role: 'student', end: false, tab: true },
-  { group: 'General', href: '/notifications', label: 'Notifications', icon: Bell, tab: true },
+  // The bar has room for four and More; students have Classes there instead.
+  { group: 'General', href: '/notifications', label: 'Notifications', icon: Bell, tab: () => !hasRole('student') },
   { group: 'General', href: '/announcements', label: 'Announcements', icon: Megaphone },
   { group: 'General', href: '/my/time-record', label: 'My time record', icon: Clock, role: STAFF },
   { group: 'General', href: '/my/leave', label: 'My leave', icon: CalendarOff, role: STAFF },
@@ -125,7 +128,7 @@ export default function Shell(props) {
           aria-label="Quick"
           class="fixed inset-x-0 bottom-0 grid auto-cols-fr grid-flow-col print:hidden border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
         >
-          <For each={items().filter((i) => i.tab)}>
+          <For each={items().filter((i) => (typeof i.tab === 'function' ? i.tab() : i.tab))}>
             {(item) => (
               <A href={item.href} end class="flex min-h-14 flex-col items-center justify-center text-xs" activeClass="text-accent font-medium" inactiveClass="text-muted">
                 <item.icon size={20} /> {item.label}

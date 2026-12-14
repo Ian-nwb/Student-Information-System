@@ -20,6 +20,12 @@ pub struct SetPassword {
 }
 
 #[derive(Deserialize, Validate)]
+pub struct ForgotPassword {
+    #[validate(length(min = 1, max = 254, message = "Enter your email or student number"))]
+    pub login: String,
+}
+
+#[derive(Deserialize, Validate)]
 pub struct ChangePassword {
     #[validate(length(min = 1, max = 72, message = "Enter your current password"))]
     pub current: String,
@@ -39,6 +45,9 @@ pub struct NewUser {
 
 #[derive(Deserialize, Validate)]
 pub struct UpdateUser {
+    /// Left out when it stays the same.
+    #[validate(email(message = "Enter a valid email address"))]
+    pub email: Option<String>,
     #[validate(length(min = 2, max = 120, message = "Enter the full name"))]
     pub full_name: String,
     #[validate(length(min = 1, message = "Choose at least one role"))]

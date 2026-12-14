@@ -56,8 +56,12 @@ pub async fn update(
 ) -> Result<HttpResponse> {
     auth.require("users.manage")?;
     check(&body.0)?;
-    service::update(&app, &auth.user, *id, body.0).await?;
-    Ok(HttpResponse::NoContent().finish())
+    Ok(
+        match service::update(&app, &auth.user, *id, body.0).await? {
+            Some(invite) => HttpResponse::Ok().json(invite),
+            None => HttpResponse::NoContent().finish(),
+        },
+    )
 }
 
 pub async fn reset_password(

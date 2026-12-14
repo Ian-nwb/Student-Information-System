@@ -186,7 +186,30 @@ pub async fn set_identity(
     Ok(())
 }
 
-/// Sets (or clears) the password, ends sessions and lifts any lockout.
+/// Changes an account's email, on the student or family records that repeat it too.
+pub async fn move_email(
+    tx: &mut PgConnection,
+    id: i64,
+    old: Option<&str>,
+    new: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE users SET email = $2 WHERE id = $1")
+        .bind(id)
+        .bind(new)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE students SET email = $2 WHERE user_id = $1")
+        .bind(id)
+        .bind(new)
+        .execute(&mut *tx)
+        .await?;
+    if let Some(old) = old {
+        super::enrollment::move_guardian_email(tx, id, old, new).await?;
+    }
+    Ok(())
+}
+
+/// Sets (or clears) the password, ends sessions, lifts any lockout, and voids links sent before.
 pub async fn set_password(tx: &mut PgConnection, id: i64, hash: Option<&str>) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE users SET password_hash = $2, token_version = token_version + 1, \
@@ -194,8 +217,12 @@ pub async fn set_password(tx: &mut PgConnection, id: i64, hash: Option<&str>) ->
     )
     .bind(id)
     .bind(hash)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
+    sqlx::query("DELETE FROM password_tokens WHERE user_id = $1")
+        .bind(id)
+        .execute(tx)
+        .await?;
     Ok(())
 }
 
@@ -238,6 +265,20 @@ pub async fn replace_password_token(
     .execute(tx)
     .await?;
     Ok(())
+}
+
+/// Where a password link for this account can go: its own email, or the
+/// guardians' for a student without one.
+pub async fn link_addresses(db: &PgPool, user_id: i64) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT email FROM users WHERE id = $1 AND email IS NOT NULL \
+         UNION SELECT g.email FROM users u JOIN students s ON s.user_id = u.id \
+         JOIN student_guardians sg ON sg.student_id = s.id JOIN users g ON g.id = sg.user_id \
+         WHERE u.id = $1 AND u.email IS NULL AND g.email IS NOT NULL AND g.active",
+    )
+    .bind(user_id)
+    .fetch_all(db)
+    .await
 }
 
 /// Deletes the token and returns its owner, so a link works exactly once.

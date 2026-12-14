@@ -48,19 +48,31 @@ pub async fn lock_sheet(
 }
 
 /// Enrolled learners of the class's section, with their entries for the sheet.
+/// Someone who moved here keeps the grade submitted in the former section.
 pub async fn sheet_rows(
     db: &PgPool,
     section_id: i64,
     sheet_id: Option<i64>,
+    offering_id: i64,
+    quarter: i16,
 ) -> sqlx::Result<Vec<SheetRow>> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT e.id AS enrollment_id, s.student_number, {NAME} AS name, s.sex, ge.ww, ge.pt, ge.qa, \
-         ge.initial_grade, ge.grade FROM enrollments e JOIN students s ON s.id = e.student_id \
+         ge.initial_grade, ge.grade, c.grade AS carried_grade, c.section AS carried_from \
+         FROM enrollments e JOIN students s ON s.id = e.student_id \
          LEFT JOIN grade_entries ge ON ge.enrollment_id = e.id AND ge.sheet_id = $2 \
+         LEFT JOIN LATERAL (SELECT x.grade, sec.name AS section FROM grade_entries x JOIN grade_sheets gs ON gs.id = x.sheet_id \
+          JOIN class_offerings old ON old.id = gs.offering_id JOIN sections sec ON sec.id = old.section_id \
+          JOIN class_offerings o ON o.id = $3 \
+          WHERE x.enrollment_id = e.id AND x.grade IS NOT NULL AND gs.quarter = $4 AND gs.status <> 'draft' AND old.id <> o.id \
+          AND old.subject_id = o.subject_id AND old.semester IS NOT DISTINCT FROM o.semester \
+          ORDER BY gs.submitted_at DESC NULLS LAST LIMIT 1) c ON ge.grade IS NULL \
          WHERE e.section_id = $1 AND e.status = 'enrolled' ORDER BY s.sex DESC, s.last_name, s.first_name"
     )))
     .bind(section_id)
     .bind(sheet_id)
+    .bind(offering_id)
+    .bind(quarter)
     .fetch_all(db)
     .await
 }
@@ -158,8 +170,10 @@ pub async fn sheets(
         "SELECT o.id AS offering_id, sec.name AS section, g.name AS grade_level, sub.code AS subject_code, \
          sub.name AS subject_name, t.full_name AS teacher, o.semester, gs.status, gs.submitted_at, \
          (SELECT count(*) FROM enrollments e WHERE e.section_id = sec.id AND e.status = 'enrolled') AS students, \
-         (SELECT count(*) FROM grade_entries ge JOIN enrollments e ON e.id = ge.enrollment_id \
-          WHERE ge.sheet_id = gs.id AND ge.grade IS NOT NULL AND e.status = 'enrolled') AS graded \
+         (SELECT count(*) FROM enrollments e WHERE e.section_id = sec.id AND e.status = 'enrolled' AND EXISTS ( \
+          SELECT 1 FROM grade_entries ge JOIN grade_sheets x ON x.id = ge.sheet_id JOIN class_offerings xo ON xo.id = x.offering_id \
+          WHERE ge.enrollment_id = e.id AND ge.grade IS NOT NULL AND x.quarter = $2 AND (x.id = gs.id OR (x.status <> 'draft' \
+          AND xo.subject_id = o.subject_id AND xo.semester IS NOT DISTINCT FROM o.semester)))) AS graded \
          FROM class_offerings o JOIN sections sec ON sec.id = o.section_id JOIN grade_levels g ON g.id = sec.grade_level_id \
          JOIN subjects sub ON sub.id = o.subject_id LEFT JOIN users t ON t.id = o.teacher_id \
          LEFT JOIN grade_sheets gs ON gs.offering_id = o.id AND gs.quarter = $2 \
@@ -336,6 +350,7 @@ pub async fn learner(db: &PgPool, enrollment_id: i64) -> sqlx::Result<Option<Lea
 }
 
 /// The section's subjects with the learner's quarterly grades from sheets in `statuses`.
+/// Grades from a section the learner moved out of count too, matched by subject.
 pub async fn grades(
     db: &PgPool,
     enrollment_id: i64,
@@ -344,10 +359,13 @@ pub async fn grades(
 ) -> sqlx::Result<Vec<GradeRow>> {
     sqlx::query_as(
         "SELECT o.id AS offering_id, sub.code AS subject_code, sub.name AS subject_name, o.semester, \
-         gs.quarter, ge.grade FROM class_offerings o JOIN subjects sub ON sub.id = o.subject_id \
-         LEFT JOIN grade_sheets gs ON gs.offering_id = o.id AND gs.status = ANY($3) \
-         LEFT JOIN grade_entries ge ON ge.sheet_id = gs.id AND ge.enrollment_id = $1 \
-         WHERE o.section_id = $2 ORDER BY o.semester NULLS FIRST, o.id, gs.quarter",
+         q.quarter, q.grade FROM class_offerings o JOIN subjects sub ON sub.id = o.subject_id \
+         LEFT JOIN LATERAL (SELECT DISTINCT ON (gs.quarter) gs.quarter, ge.grade FROM grade_entries ge \
+          JOIN grade_sheets gs ON gs.id = ge.sheet_id JOIN class_offerings x ON x.id = gs.offering_id \
+          WHERE ge.enrollment_id = $1 AND ge.grade IS NOT NULL AND gs.status = ANY($3) \
+          AND x.subject_id = o.subject_id AND x.semester IS NOT DISTINCT FROM o.semester \
+          ORDER BY gs.quarter, (x.id = o.id) DESC, gs.submitted_at DESC NULLS LAST) q ON true \
+         WHERE o.section_id = $2 ORDER BY o.semester NULLS FIRST, o.id, q.quarter",
     )
     .bind(enrollment_id)
     .bind(section_id)

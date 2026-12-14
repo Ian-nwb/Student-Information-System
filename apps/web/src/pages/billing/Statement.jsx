@@ -143,14 +143,14 @@ function RefundForm(props) {
   )
 }
 
-export default function Statement() {
+export default function Statement(props) {
   const params = useParams()
   const staff = can('billing.view')
   const manage = can('billing.manage')
   const discount = can('billing.discount')
   const { error: removeError, run: runRemove } = createAction()
   const removeDiscount = (d) => confirm(`Remove ${d.name}? The balance goes up by ${peso(d.amount_centavos)}.`) && runRemove(() => api(`/discounts/${d.id}`, { method: 'DELETE' })).then((ok) => ok && refetch())
-  const [s, { refetch }] = createResource(() => params.id, (id) => api(`/statements/${id}`))
+  const [s, { refetch }] = createResource(() => props.id ?? params.id, (id) => api(`/statements/${id}`))
   const [drawer, setDrawer] = createSignal(null) // 'pay' | 'onsite' | payment
   const active = () => ['registered', 'enrolled'].includes(s.latest?.status)
   // A withdrawn student may still owe the withdrawal charge.
@@ -162,9 +162,11 @@ export default function Statement() {
 
   return (
     <>
-      <A href={staff ? '/billing/statements' : '/'} class="mb-2 inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0 print:hidden">
-        <ChevronLeft size={16} /> {staff ? 'Statements of account' : 'Home'}
-      </A>
+      <Show when={!props.id}>
+        <A href={staff ? '/billing/statements' : '/'} class="mb-2 inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0 print:hidden">
+          <ChevronLeft size={16} /> {staff ? 'Statements of account' : 'Home'}
+        </A>
+      </Show>
       <Show when={!s.error} fallback={<p class="panel p-4 text-danger" role="alert">{s.error.message}</p>}>
         <Show when={s.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
           <PageHeader title={s.latest.student_name}>

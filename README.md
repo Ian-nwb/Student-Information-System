@@ -36,6 +36,12 @@ SEED_PASSWORD='choose-a-password' cargo run -- seed
 
 On Render, run `SEED_PASSWORD='...' sis-api seed` once from the service shell. The command refuses a database that already has students.
 
+To start over before a presentation, stop the app, then empty and refill the sample database. Type the database name after the command. It runs only in development, and refuses a database with accounts or applications from outside the sample school:
+
+```sh
+SEED_PASSWORD='choose-a-password' cargo run -- reset-demo sis
+```
+
 Tests, from `apps/api`. They create temporary databases on the server in `DATABASE_URL`, so point them at the local one when `.env` uses a hosted database:
 
 ```sh
@@ -116,6 +122,9 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Corrections (Registrar): the student's name, birthdate, sex, LRN, address and email, the previous school, and the guardian's contact can be corrected at any time, with a reason. The audit log keeps the old and new values, and a registered student's family is notified.
   - A new guardian email moves the parent account there: the old password and sessions stop working and a new set-password link is sent. If the new email already has an account, the student is linked to it instead. A staff account is never renamed this way.
   - Before registration, the document upload link is sent again to the new email and the old link stops working.
+- Change of section (Registrar): a registered or enrolled student can move to another section of the same grade level and strand that has a free slot, with a reason. The family and the teachers of both sections are notified.
+  - Attendance and the statement belong to the enrollment, so they do not change. Submitted grades stay in the former section's class records and keep counting on the report card, matched by subject; the new teacher sees them as carried over. Scores not submitted yet are entered again.
+  - The move is refused when the new section has no class in a subject the student already has a grade in.
 - Withdrawal (Registrar): after registration, the student can be withdrawn with the date of the written request and a reason. The slot is released and charges follow the refund policy (see Billing).
 - On registration, the system creates the student and parent/guardian accounts and emails the guardian a one-time link to set a password (no plain-text passwords in email).
 - Student record keeps the 12-digit LRN (Learner Reference Number) alongside the school's own student number (`2026-00001`). Students sign in with their student number or email.
@@ -237,18 +246,20 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 
 ### 11. Administration
 - **School setup (Admin):** school years, grade levels, sections, subjects, schedules, teaching loads, fee schedules, payment details (QR image and bank account), branding (school name, logo, address, accent color).
-- **Users (Superadmin):** create, deactivate, and reset users; assign roles; view the audit log.
+- **Users (Superadmin):** create, deactivate, and reset users; correct a name or email; assign roles; view the audit log. A new email ends the old password and sessions and sends a new link.
+- **Forgotten passwords:** the sign-in page emails a link that works once and expires in an hour, when email is set up. For a student without an email it goes to the guardian. The current password works until the link is used, and the page answers the same whether or not the account exists.
 - **My account (everyone):** see the name, email and roles on the account, and change the password with the current one. Other devices are signed out, and the user is notified.
 - **Maintenance mode (Superadmin):** one switch with an optional message. While it is on, every user except Superadmin sees a maintenance page and API calls return `503`.
 
 ### 12. Reports and export
-- Every data table can be exported to **CSV** with its current filters.
+- Every data table can be exported to **CSV** with its current filters. Tables shown whole sort by a click on a column heading; lists split into pages keep their own order.
 - Documents are exported to **PDF**: report card (SF9), class list, statement of account, official receipt, payslip, payroll register, enrollment summary, collection report, and ticket summary.
 - Owner dashboard: enrollment count per grade level, collections against receivables, outstanding balances, payroll totals, and open tickets per department.
 - Collections count a payment on the day the Cashier posted it, less the refunds given that day. A report covers up to one year at a time.
 - PDFs come from the browser's print dialog (Print or save as PDF).
 
 ### Across all modules
+- **Email:** nothing is sent to addresses reserved for examples, such as `example.com`, so the sample school never sends mail. Links that would have been emailed are shown on screen instead.
 - **Notifications:** in-app notifications plus email for key events: registration approved, payment posted or rejected, due date reminders, grades released, document ready for release, leave decided, payslip released.
 - **Data privacy:** consent at enrollment, private files served through short-lived links, access checked on every request, and an audit log of changes to grades, payments, payroll, and user accounts.
 - **Demo data:** a sample school year with students, faculty, bills, payroll, and tickets, with a reset before a presentation.

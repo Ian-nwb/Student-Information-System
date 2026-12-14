@@ -12,6 +12,13 @@ function textOf(node) {
   return node.classList.contains('block') && text ? `, ${text}` : text
 }
 
+/** What a table cell shows, as text. `owner` is the component the cell belongs to. */
+export const cellText = (column, row, owner) => createRoot((dispose) => {
+  const text = column.csv ? String(column.csv(row) ?? '') : textOf(column.cell(row))
+  dispose()
+  return text.replace(/^, /, '').trim()
+}, owner)
+
 function field(value) {
   let text = String(value).replace(/^, /, '').trim()
   // Amounts become plain numbers so a spreadsheet can add them.
