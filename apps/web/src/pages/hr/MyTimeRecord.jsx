@@ -3,6 +3,7 @@ import { createAction, Drawer, formatDate, manila, Message, PageHeader } from '.
 import { api } from '../../lib/api'
 import { clockTime, cutoffOf } from '../../lib/hr'
 import { CutoffPicker, Days, EntryDetail, Totals } from './TimeRecord'
+import Loading from '../../components/Loading'
 
 const WIDTH = 480
 
@@ -91,7 +92,7 @@ export default function MyTimeRecord() {
     <>
       <PageHeader title="My time record" />
       <Show when={!data.error} fallback={<div class="panel p-4"><p class="mb-3 text-danger" role="alert">{data.error.message}</p><button class="btn" onClick={done}>Try again</button></div>}>
-        <Show when={data.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={data.latest} fallback={<Loading />}>
           <Show when={data.latest.now && data.latest.shown} fallback={<p class="panel p-4">HR has not added your employee record yet. Time in and out will open here once they do.</p>}>
             <section class="panel mb-6 flex flex-wrap items-center justify-between gap-3 p-4">
               <div>

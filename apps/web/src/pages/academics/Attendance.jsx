@@ -6,6 +6,7 @@ import { createAction, Drawer, Field, manila, Message, PageHeader } from '../../
 import { api } from '../../lib/api'
 import { ATTENDANCE, parseCsv } from '../../lib/academics'
 import { can } from '../../lib/session'
+import Loading from '../../components/Loading'
 
 const STATUS_KEYS = Object.keys(ATTENDANCE)
 const countRows = (n) => `${n} ${n === 1 ? 'row' : 'rows'}`
@@ -139,7 +140,7 @@ export default function Attendance() {
         <ChevronLeft size={16} /> {can('attendance.view') ? 'Sections' : 'My classes'}
       </A>
       <Show when={!data.error} fallback={<p class="panel p-4 text-danger" role="alert">{data.error.message}</p>}>
-        <Show when={d()} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={d()} fallback={<Loading />}>
           <PageHeader title={`Attendance, ${d().section.grade_level} ${d().section.name}`}>
             <Show when={d().can_edit}>
               <button class="btn" onClick={() => setImporting(true)}><FileUp size={16} /> Import file</button>

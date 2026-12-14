@@ -7,6 +7,7 @@ import { api } from '../../lib/api'
 import { accountPath, METHODS, orNumber, paidFor, soa } from '../../lib/billing'
 import { docRef } from '../../lib/documents'
 import { school } from '../../lib/session'
+import Loading from '../../components/Loading'
 
 /** A printable official receipt. "Save as PDF" in the print dialog makes the PDF copy. */
 export default function Receipt() {
@@ -15,7 +16,7 @@ export default function Receipt() {
   const [r] = createResource(() => api('/billing/payment-details'))
   return (
     <Show when={!p.error} fallback={<p class="panel p-4 text-danger" role="alert">{p.error.message}</p>}>
-      <Show when={p.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+      <Show when={p.latest} fallback={<Loading />}>
         <div class="mb-3 flex items-center justify-between gap-3 print:hidden">
           <A href={accountPath(p.latest)} class="inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0">
             <ChevronLeft size={16} /> {p.latest.document ? 'Document request' : 'Statement of account'}

@@ -47,10 +47,10 @@ export default function MyStudents() {
         <div class="space-y-4">
           <For each={rows()}>
             {(s) => (
-              <section class="panel">
-                <header class="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-4 py-3">
-                  <h2 class="font-semibold">{s.name}</h2>
-                  <Show when={s.student_number}><span class="font-mono text-sm text-muted tabular-nums">{s.student_number}</span></Show>
+              <section class="panel overflow-hidden">
+                <header class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 bg-accent px-4 py-3 text-surface">
+                  <h2 class="text-lg leading-snug font-semibold">{s.name}</h2>
+                  <Show when={s.student_number}><span class="font-mono text-sm tabular-nums">{s.student_number}</span></Show>
                 </header>
                 <ul class="divide-y divide-line text-sm">
                   <For each={s.enrollments}>

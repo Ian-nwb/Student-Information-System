@@ -8,6 +8,7 @@ import { docRef, feeText, nextStep, REQUEST_STATUSES, requestTone } from '../../
 import { can } from '../../lib/session'
 import PayForm from '../billing/PayForm'
 import PaymentReview from '../billing/PaymentReview'
+import Loading from '../../components/Loading'
 
 const ADVANCE = {
   verified: ['processing', 'Start processing'],
@@ -112,7 +113,7 @@ export default function DocumentRequest() {
         <ChevronLeft size={16} /> {staff ? 'Document requests' : 'Documents'}
       </A>
       <Show when={!res.error} fallback={<p class="panel p-4 text-danger" role="alert">{res.error.message}</p>}>
-        <Show when={r()} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={r()} fallback={<Loading />}>
           <PageHeader title={r().document}>
             <Show when={manage && is('requested', 'for_payment', 'verified') && !r().payments.some((p) => p.status !== 'rejected')}>
               <button class="btn btn-danger" onClick={() => setDrawer('reject')}>Reject</button>

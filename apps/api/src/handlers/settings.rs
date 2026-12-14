@@ -1,6 +1,6 @@
 use actix_multipart::Multipart;
 use actix_web::{HttpResponse, web};
-use futures_util::TryStreamExt;
+use futures_util::{TryStreamExt, try_join};
 use serde::Serialize;
 
 use super::check;
@@ -19,12 +19,17 @@ struct PublicSettings {
     settings: Settings,
     /// Whether forgotten passwords can be reset by email.
     can_email: bool,
+    /// Grading periods of the current school year: 4 quarters, 3 terms or 2 semesters.
+    periods: i16,
 }
 
 pub async fn public(app: web::Data<App>) -> Result<HttpResponse> {
+    let (settings, periods) =
+        try_join!(settings::get(&app.db), settings::current_periods(&app.db))?;
     Ok(HttpResponse::Ok().json(PublicSettings {
-        settings: settings::get(&app.db).await?,
+        settings,
         can_email: email::enabled(&app),
+        periods: periods.unwrap_or(4),
     }))
 }
 
@@ -39,8 +44,8 @@ pub async fn branding(
     Ok(HttpResponse::NoContent().finish())
 }
 
-pub async fn logo(auth: Auth, app: web::Data<App>, mut form: Multipart) -> Result<HttpResponse> {
-    auth.require("settings.manage")?;
+/// The one file of an upload form, up to `max` bytes.
+async fn read_image(mut form: Multipart, max: usize) -> Result<Vec<u8>> {
     let unreadable = || AppError::BadRequest("The file could not be read".into());
     let mut field = form
         .try_next()
@@ -49,15 +54,35 @@ pub async fn logo(auth: Auth, app: web::Data<App>, mut form: Multipart) -> Resul
         .ok_or_else(unreadable)?;
     let mut bytes = Vec::new();
     while let Some(chunk) = field.try_next().await.map_err(|_| unreadable())? {
-        if bytes.len() + chunk.len() > service::LOGO_MAX_BYTES {
-            return Err(AppError::BadRequest(
-                "The logo must be 2 MB or smaller".into(),
-            ));
+        if bytes.len() + chunk.len() > max {
+            return Err(AppError::BadRequest(format!(
+                "The image must be {} MB or smaller",
+                max / 1024 / 1024
+            )));
         }
         bytes.extend_from_slice(&chunk);
     }
+    Ok(bytes)
+}
+
+pub async fn logo(auth: Auth, app: web::Data<App>, form: Multipart) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    let bytes = read_image(form, service::LOGO_MAX_BYTES).await?;
     let url = service::upload_logo(&app, &auth.user, bytes).await?;
     Ok(HttpResponse::Ok().json(serde_json::json!({ "logo_url": url })))
+}
+
+pub async fn cover(auth: Auth, app: web::Data<App>, form: Multipart) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    let bytes = read_image(form, service::COVER_MAX_BYTES).await?;
+    let url = service::upload_cover(&app, &auth.user, bytes).await?;
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "cover_url": url })))
+}
+
+pub async fn remove_cover(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    service::remove_cover(&app, &auth.user).await?;
+    Ok(HttpResponse::NoContent().finish())
 }
 
 pub async fn maintenance(

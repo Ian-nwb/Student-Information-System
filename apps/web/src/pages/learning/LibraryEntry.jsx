@@ -6,6 +6,7 @@ import { api } from '../../lib/api'
 import { LIBRARY_STATUSES, libraryTone } from '../../lib/learning'
 import { can, me } from '../../lib/session'
 import EntryForm from './EntryForm'
+import Loading from '../../components/Loading'
 
 export default function LibraryEntry() {
   const params = useParams()
@@ -22,7 +23,7 @@ export default function LibraryEntry() {
     <div class="max-w-3xl">
       <A href="/library" class="mb-2 inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0"><ChevronLeft size={16} /> E-library</A>
       <Show when={!entry.error} fallback={<p class="panel p-4 text-danger" role="alert">{entry.error.message}</p>}>
-        <Show when={e()} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={e()} fallback={<Loading />}>
           <h1 class="text-xl font-semibold">{e().title}</h1>
           <p class="mt-1 text-muted">{e().authors}</p>
           <div class="my-4 flex flex-wrap gap-2">

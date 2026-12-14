@@ -1,10 +1,11 @@
-import { A, useLocation } from '@solidjs/router'
+import { useLocation } from '@solidjs/router'
 import { Check, FileUp } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
-import School from '../components/School'
+import { FormPage } from '../components/Front'
 import { Badge, Message } from '../components/ui'
 import { api } from '../lib/api'
 import { DOCUMENTS, STATUSES } from '../lib/enrollment'
+import Loading from '../components/Loading'
 
 const MAX_BYTES = 10 * 1024 * 1024
 
@@ -45,9 +46,7 @@ export default function ApplyDocuments() {
     d.completed_at ? ['Accepted', 'ok'] : d.uploaded ? ['Uploaded, waiting for review'] : d.bring_onsite ? ['Bringing to the Registrar'] : ['Needed', 'danger']
 
   return (
-    <main class="mx-auto max-w-2xl p-4">
-      <div class="mb-4"><School /></div>
-      <h1 class="mb-3 text-xl font-semibold">Enrollment documents</h1>
+    <FormPage title="Enrollment documents">
       <Show when={location.state?.reference}>
         <Message tone="ok">Application received. Reference number {location.state.reference}. We also sent this page's link to your email.</Message>
       </Show>
@@ -55,7 +54,7 @@ export default function ApplyDocuments() {
         when={!app.error}
         fallback={<p class="panel p-4 text-danger" role="alert">{app.error.message}</p>}
       >
-        <Show when={app.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={app.latest} fallback={<Loading />}>
           <dl class="panel mt-3 mb-4 divide-y divide-line text-sm">
             <div class="grid grid-cols-[7rem_1fr] gap-3 px-4 py-2"><dt class="text-muted">Student</dt><dd>{app.latest.student_name}</dd></div>
             <div class="grid grid-cols-[7rem_1fr] gap-3 px-4 py-2"><dt class="text-muted">Applying for</dt><dd>{app.latest.grade_level}, {app.latest.school_year}</dd></div>
@@ -104,7 +103,6 @@ export default function ApplyDocuments() {
           <p class="mt-4 text-sm text-muted">You can close this page and come back with the link in your email. The link works for 7 days.</p>
         </Show>
       </Show>
-      <A href="/" class="mt-4 inline-block text-sm text-muted underline">Back to the start page</A>
-    </main>
+    </FormPage>
   )
 }

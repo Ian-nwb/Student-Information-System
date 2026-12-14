@@ -8,15 +8,12 @@ use crate::{
 };
 
 pub const LOGO_MAX_BYTES: usize = 2 * 1024 * 1024;
+pub const COVER_MAX_BYTES: usize = 8 * 1024 * 1024;
 
-/// White text sits on the accent color, so require WCAG AA contrast (4.5:1).
-pub fn readable_accent(hex_color: &str) -> bool {
-    let Some(digits) = hex_color.strip_prefix('#').filter(|d| d.len() == 6) else {
-        return false;
-    };
-    let Ok(rgb) = hex::decode(digits) else {
-        return false;
-    };
+/// Relative luminance of a #rrggbb color, from 0 for black to 1 for white.
+fn luminance(hex_color: &str) -> Option<f64> {
+    let digits = hex_color.strip_prefix('#').filter(|d| d.len() == 6)?;
+    let rgb = hex::decode(digits).ok()?;
     let linear = |c: u8| {
         let c = f64::from(c) / 255.0;
         if c <= 0.04045 {
@@ -25,14 +22,29 @@ pub fn readable_accent(hex_color: &str) -> bool {
             ((c + 0.055) / 1.055).powf(2.4)
         }
     };
-    let luminance = 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
-    1.05 / (luminance + 0.05) >= 4.5
+    Some(0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]))
+}
+
+/// White text sits on the accent color, so require WCAG AA contrast (4.5:1).
+pub fn readable_accent(hex_color: &str) -> bool {
+    luminance(hex_color).is_some_and(|l| 1.05 / (l + 0.05) >= 4.5)
+}
+
+/// Near-black text sits on the second color.
+pub fn readable_second(hex_color: &str) -> bool {
+    const INK: f64 = 0.012;
+    luminance(hex_color).is_some_and(|l| (l + 0.05) / (INK + 0.05) >= 4.5)
 }
 
 pub async fn update_branding(app: &App, actor: &User, input: Branding) -> Result<()> {
     if !readable_accent(&input.accent_color) {
         return Err(AppError::BadRequest(
             "Pick a darker accent color so white text stays readable".into(),
+        ));
+    }
+    if !readable_second(&input.second_color) {
+        return Err(AppError::BadRequest(
+            "Pick a lighter second color so dark text stays readable".into(),
         ));
     }
     settings::update_branding(&app.db, &input).await?;
@@ -75,6 +87,27 @@ fn image_extension(bytes: &[u8]) -> Option<&'static str> {
 }
 
 pub async fn upload_logo(app: &App, actor: &User, bytes: Vec<u8>) -> Result<String> {
+    let url = upload_public(app, bytes).await?;
+    settings::set_logo(&app.db, &url).await?;
+    audit::insert(&app.db, actor.id, "settings.logo", &url).await?;
+    Ok(url)
+}
+
+pub async fn upload_cover(app: &App, actor: &User, bytes: Vec<u8>) -> Result<String> {
+    let url = upload_public(app, bytes).await?;
+    settings::set_cover(&app.db, Some(&url)).await?;
+    audit::insert(&app.db, actor.id, "settings.cover", &url).await?;
+    Ok(url)
+}
+
+pub async fn remove_cover(app: &App, actor: &User) -> Result<()> {
+    settings::set_cover(&app.db, None).await?;
+    audit::insert(&app.db, actor.id, "settings.cover", "removed").await?;
+    Ok(())
+}
+
+/// Stores an image anyone may see, and returns its address.
+async fn upload_public(app: &App, bytes: Vec<u8>) -> Result<String> {
     let extension = image_extension(&bytes)
         .ok_or_else(|| AppError::BadRequest("Upload a PNG, JPG or WebP image".into()))?;
     let Some(cloud) = &app.config.cloudinary else {
@@ -94,7 +127,7 @@ pub async fn upload_logo(app: &App, actor: &User, bytes: Vec<u8>) -> Result<Stri
         .text("signature", signature)
         .part(
             "file",
-            reqwest::multipart::Part::bytes(bytes).file_name(format!("logo.{extension}")),
+            reqwest::multipart::Part::bytes(bytes).file_name(format!("image.{extension}")),
         );
 
     let failed = |e: reqwest::Error| {
@@ -118,8 +151,6 @@ pub async fn upload_logo(app: &App, actor: &User, bytes: Vec<u8>) -> Result<Stri
         .as_str()
         .ok_or_else(|| AppError::Internal("Cloudinary reply had no URL".into()))?
         .to_owned();
-    settings::set_logo(&app.db, &url).await?;
-    audit::insert(&app.db, actor.id, "settings.logo", &url).await?;
     Ok(url)
 }
 
@@ -134,6 +165,9 @@ mod tests {
         assert!(!readable_accent("#ffff00"));
         assert!(!readable_accent("1f5c43"));
         assert!(!readable_accent("#12345g"));
+        // Dark text on the second color.
+        assert!(readable_second("#f2b632") && readable_second("#ffffff"));
+        assert!(!readable_second("#1f5c43") && !readable_second("gold"));
     }
 
     #[test]

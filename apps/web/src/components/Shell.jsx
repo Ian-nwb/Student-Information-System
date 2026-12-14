@@ -64,15 +64,15 @@ function Nav(props) {
       <For each={groups()}>
         {(group) => (
           <div class="mb-4">
-            <p class="px-3 pb-1 text-xs font-medium text-muted">{group}</p>
+            <p class="px-3 pb-1 text-xs font-medium text-surface/75">{group}</p>
             <For each={items().filter((i) => i.group === group)}>
               {(item) => (
                 <A
                   href={item.href}
                   end={item.end ?? true}
                   class="flex min-h-11 items-center gap-3 rounded-md px-3 text-sm md:min-h-9"
-                  activeClass="bg-canvas font-medium text-accent"
-                  inactiveClass="hover:bg-canvas"
+                  activeClass="bg-second font-semibold text-ink"
+                  inactiveClass="hover:bg-surface/10"
                   onClick={() => props.onNavigate?.()}
                 >
                   <item.icon size={18} /> {item.label}
@@ -98,20 +98,20 @@ export default function Shell(props) {
 
   return (
     <div class="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr] print:block">
-      <aside class="hidden print:hidden border-r border-line bg-surface p-3 lg:sticky lg:top-0 lg:block lg:h-dvh lg:overflow-y-auto">
+      <aside class="hidden print:hidden on-color bg-deep p-3 text-surface lg:sticky lg:top-0 lg:block lg:h-dvh lg:overflow-y-auto">
         <div class="mb-5 px-1"><School /></div>
         <Nav />
       </aside>
 
       <div class="min-w-0">
-        <header class="sticky top-0 z-10 flex print:hidden min-h-14 items-center gap-2 border-b border-line bg-surface px-3 lg:px-6">
-          <button class="btn border-0 px-3 lg:hidden" aria-label="Open menu" onClick={() => setMenu(true)}>
+        <header class="sticky top-0 z-10 flex print:hidden min-h-14 items-center gap-2 bg-deep px-2 text-surface lg:border-b lg:border-line lg:bg-surface lg:px-6 lg:text-ink">
+          <button class="inline-flex size-11 shrink-0 items-center justify-center rounded-md hover:bg-surface/10 lg:hidden" aria-label="Open menu" onClick={() => setMenu(true)}>
             <Menu size={20} />
           </button>
           <div class="min-w-0 flex-1 lg:hidden"><School /></div>
           <div class="ml-auto flex items-center gap-2">
             <DevSwitcher />
-            <A href="/account" class="hidden text-sm text-muted hover:underline md:block">{me().full_name}</A>
+            <A href="/account" class="hidden text-sm whitespace-nowrap hover:underline md:block lg:text-muted">{me().full_name}</A>
             <button class="btn hidden lg:inline-flex" onClick={signOut}>
               <LogOut size={16} /> Sign out
             </button>
@@ -130,12 +130,12 @@ export default function Shell(props) {
         >
           <For each={items().filter((i) => (typeof i.tab === 'function' ? i.tab() : i.tab))}>
             {(item) => (
-              <A href={item.href} end class="flex min-h-14 flex-col items-center justify-center text-xs" activeClass="text-accent font-medium" inactiveClass="text-muted">
+              <A href={item.href} end class="flex min-h-14 flex-col items-center justify-center gap-0.5 border-t-3 text-xs" activeClass="border-accent font-semibold text-accent" inactiveClass="border-transparent text-muted">
                 <item.icon size={20} /> {item.label}
               </A>
             )}
           </For>
-          <button class="flex min-h-14 flex-col items-center justify-center text-xs text-muted" onClick={() => setMenu(true)}>
+          <button class="flex min-h-14 flex-col items-center justify-center gap-0.5 border-t-3 border-transparent text-xs text-muted" onClick={() => setMenu(true)}>
             <Ellipsis size={20} /> More
           </button>
         </nav>
@@ -143,7 +143,7 @@ export default function Shell(props) {
 
       <Drawer open={menu()} onClose={() => setMenu(false)} title="Menu" left>
         <Nav onNavigate={() => setMenu(false)} />
-        <button class="btn w-full" onClick={signOut}>
+        <button class="btn w-full text-ink" onClick={signOut}>
           <LogOut size={16} /> Sign out
         </button>
       </Drawer>

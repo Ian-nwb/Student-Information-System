@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronsUpDown, ChevronUp, Download, X } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, getOwner, Show } from 'solid-js'
 import { allRows, cellText, download, toCsv } from '../lib/csv'
+import Loading from './Loading'
 
 export const when = (iso) =>
   new Date(iso).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })
@@ -64,7 +65,7 @@ export function Async(props) {
         </div>
       }
     >
-      <Show when={props.resource.latest} fallback={<p class="panel p-4 text-muted" role="status">Loading</p>}>
+      <Show when={props.resource.latest} fallback={<div class="panel"><Loading /></div>}>
         <Show when={rows().length} fallback={<p class="panel p-4 text-muted">{props.empty}</p>}>
           {props.children(rows)}
         </Show>
@@ -154,7 +155,7 @@ export function DataTable(props) {
           )}
         </For>
       </ul>
-      <div class="panel hidden overflow-x-auto md:block print:block print:border-0">
+      <div class="panel relative hidden overflow-x-auto md:block print:block print:border-0">
         <table class="w-full text-left text-sm">
           <thead class="border-b border-line text-muted">
             <tr>
@@ -218,7 +219,7 @@ export function Drawer(props) {
         <div class="flex h-full flex-col">
           <header class="flex items-center justify-between border-b border-line py-1 pr-1 pl-4">
             <h2 class="font-semibold">{props.title}</h2>
-            <button class="btn border-0" aria-label="Close" onClick={() => ref.close()}>
+            <button class="inline-flex size-11 items-center justify-center rounded-md hover:bg-current/10" aria-label="Close" onClick={() => ref.close()}>
               <X size={18} />
             </button>
           </header>

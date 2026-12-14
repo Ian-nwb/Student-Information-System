@@ -6,6 +6,7 @@ import { api } from '../../lib/api'
 import { DEPARTMENTS, PRIORITIES, ticketRef } from '../../lib/tickets'
 import { me } from '../../lib/session'
 import { Priority, Status } from './TicketTable'
+import Loading from '../../components/Loading'
 
 function AssignForm(props) {
   const t = props.view.ticket
@@ -57,7 +58,7 @@ export default function Ticket() {
   return (
     <div class="max-w-3xl">
       <Show when={!data.error} fallback={<p class="panel p-4 text-danger" role="alert">{data.error.message}</p>}>
-        <Show when={v()} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={v()} fallback={<Loading />}>
           <A href={v().handles ? '/tickets' : '/my/tickets'} class="mb-2 inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0"><ChevronLeft size={16} /> {v().handles ? 'Ticket queue' : 'My tickets'}</A>
           <div class="mb-1 flex flex-wrap items-center gap-3"><h1 class="text-xl font-semibold">{t().category}, {t().location}</h1><Status status={t().status} /></div>
           <p class="mb-4 font-mono text-sm text-muted">{ticketRef(t().id)}</p>

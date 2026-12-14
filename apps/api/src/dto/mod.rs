@@ -80,6 +80,12 @@ pub struct Branding {
     #[validate(length(max = 40, message = "Contact number is too long"))]
     pub contact_phone: String,
     pub accent_color: String,
+    #[serde(default = "gold")]
+    pub second_color: String,
+}
+
+fn gold() -> String {
+    "#f2b632".into()
 }
 
 #[derive(Deserialize, Validate)]

@@ -5,6 +5,7 @@ import { api } from '../../lib/api'
 import { period, RUN_STATUSES, runTone } from '../../lib/payroll'
 import { DEPARTMENTS } from '../../lib/tickets'
 import { Figures } from './Report'
+import Loading from '../../components/Loading'
 
 /** Labeled horizontal bars of one measure. Every value is written out, so the bars only help compare. */
 function Bars(props) {
@@ -45,7 +46,7 @@ export default function Dashboard() {
   const share = () => (r().billed_centavos ? `${Math.round((r().collected_centavos / r().billed_centavos) * 100)}% of ${peso(r().billed_centavos)} billed` : 'Nothing billed yet')
   return (
     <Show when={!data.error} fallback={<div class="panel p-4"><p class="mb-3 text-danger" role="alert">{data.error.message}</p><button class="btn" onClick={refetch}>Try again</button></div>}>
-      <Show when={d()} fallback={<p class="text-muted" role="status">Loading</p>}>
+      <Show when={d()} fallback={<Loading />}>
         <Show when={d().school_year} fallback={<p class="panel p-4">Set the current school year to see the dashboard. <A href="/setup/school-years" class="underline">Go to school years</A></p>}>
           <p class="mb-3 text-sm text-muted">School year {d().school_year}</p>
           <Figures items={[

@@ -4,8 +4,9 @@ import { createComputed, createResource, createSignal, For, Show } from 'solid-j
 import { createStore, reconcile } from 'solid-js/store'
 import { CsvButton, Badge, createAction, Drawer, Field, Message, PageHeader, when } from '../../components/ui'
 import { api } from '../../lib/api'
-import { hundredths, initialGrade, SHEET_STATUSES, sheetTone, transmute } from '../../lib/academics'
+import { hundredths, initialGrade, periodName, SHEET_STATUSES, sheetTone, transmute } from '../../lib/academics'
 import { can } from '../../lib/session'
+import Loading from '../../components/Loading'
 
 const COMPONENTS = [
   ['ww', 'Written works'],
@@ -93,7 +94,7 @@ export default function ClassRecord() {
         <ChevronLeft size={16} /> {can('grades.view') ? 'Grades' : 'My classes'}
       </A>
       <Show when={!view.error} fallback={<p class="panel p-4 text-danger" role="alert">{view.error.message}</p>}>
-        <Show when={v()} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={v()} fallback={<Loading />}>
           <PageHeader title={`${v().class.subject_name}, ${v().class.grade_level} ${v().class.section}`}>
             <Show when={v().can_manage && status() === 'submitted'}>
               <button class="btn btn-primary" disabled={busy()} onClick={lock}>Lock</button>
@@ -111,7 +112,7 @@ export default function ClassRecord() {
               <span class="text-muted">Submitted {when(v().sheet.submitted_at)}</span>
             </Show>
           </div>
-          <nav aria-label="Quarter" class="mb-4 flex gap-2">
+          <nav aria-label="Grading period" class="mb-4 flex gap-2">
             <For each={v().quarters}>
               {(q) => (
                 <button
@@ -120,7 +121,7 @@ export default function ClassRecord() {
                   aria-current={q === v().quarter ? 'page' : undefined}
                   onClick={() => (!dirty() || confirm('Leave without saving your changes?')) && navigate(`/class-records/${params.offering}/${q}`)}
                 >
-                  Quarter {q}
+                  {periodName(v().class.periods, q)}
                 </button>
               )}
             </For>
@@ -196,7 +197,7 @@ export default function ClassRecord() {
               </table>
             </div>
             <CsvButton
-              name={`class-record-${v().class.subject_code}-quarter-${v().quarter}`}
+              name={`class-record-${v().class.subject_code}-${periodName(v().class.periods, v().quarter).toLowerCase().replace(' ', '-')}`}
               rows={v().rows}
               columns={[
                 { label: 'Student no.', cell: (r) => r.student_number },
@@ -223,7 +224,7 @@ export default function ClassRecord() {
             <form class="space-y-4" onSubmit={sendBack}>
               <Message tone="danger">{error()}</Message>
               <Show when={status() === 'released'}>
-                <p class="text-sm">These grades are released. Families stop seeing this subject's quarter grade until it is released again.</p>
+                <p class="text-sm">These grades are released. Families stop seeing this subject's grade until it is released again.</p>
               </Show>
               <Field label="What needs to change" hint="The teacher sees this on the class record and gets a notification.">
                 <textarea class="input min-h-24 py-2" name="reason" required minlength="5" maxlength="300" />

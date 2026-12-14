@@ -6,6 +6,7 @@ import { api } from '../../lib/api'
 import { score } from '../../lib/learning'
 import { dates, state } from './Evaluations'
 import FormEditor from './FormEditor'
+import Loading from '../../components/Loading'
 
 /** Admin: one evaluation with the average of each teacher. */
 export default function Evaluation() {
@@ -20,7 +21,7 @@ export default function Evaluation() {
     <>
       <A href="/evaluations" class="mb-2 inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0"><ChevronLeft size={16} /> Faculty evaluation</A>
       <Show when={!data.error} fallback={<p class="panel p-4 text-danger" role="alert">{data.error.message}</p>}>
-        <Show when={data.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={data.latest} fallback={<Loading />}>
           <PageHeader title={f().title}>
             <Show when={!f().responses}><button class="btn btn-danger" disabled={busy()} onClick={remove}>Delete</button></Show>
             <button class="btn" onClick={() => setEditing(true)}>Edit</button>

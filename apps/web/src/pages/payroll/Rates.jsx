@@ -4,6 +4,7 @@ import { createEffect, createResource, createSignal, For, Show } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { createAction, Field, Message, PageHeader, toCentavos } from '../../components/ui'
 import { api } from '../../lib/api'
+import Loading from '../../components/Loading'
 
 // Percentages are plain numbers; amounts are pesos here and centavos in the API.
 const GROUPS = [
@@ -51,7 +52,7 @@ export default function Rates() {
       <PageHeader title="Contribution and tax tables" />
       <p class="mb-4 text-sm text-muted">Set to the rates in effect for 2026. Check them against the latest SSS, PhilHealth, Pag-IBIG and BIR issuances before the first payroll and every January. Changes apply to drafts computed after saving.</p>
       <Show when={!data.error} fallback={<p class="panel p-4 text-danger" role="alert">{data.error.message}</p>}>
-        <Show when={form.rates} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={form.rates} fallback={<Loading />}>
           <form class="space-y-6" onSubmit={submit}>
             <For each={GROUPS}>
               {([title, fields]) => (

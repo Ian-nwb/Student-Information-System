@@ -37,7 +37,10 @@ pub struct Settings {
     pub contact_email: String,
     pub contact_phone: String,
     pub accent_color: String,
+    pub second_color: String,
     pub logo_url: Option<String>,
+    /// A photo of the campus for the public pages.
+    pub cover_url: Option<String>,
     pub maintenance_on: bool,
     pub maintenance_message: String,
 }

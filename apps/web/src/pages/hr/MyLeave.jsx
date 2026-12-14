@@ -4,6 +4,7 @@ import { createAction, Drawer, Field, manila, Message, PageHeader } from '../../
 import { api } from '../../lib/api'
 import { creditsLeft, daysText } from '../../lib/hr'
 import { Credits, LeaveDetail, Requests } from './LeaveParts'
+import Loading from '../../components/Loading'
 
 const PROOF_TYPES = 'image/jpeg,image/png,application/pdf'
 function sendProof(id, file) {
@@ -102,7 +103,7 @@ export default function MyLeave() {
         <Show when={data.latest?.employee}><button class="btn btn-primary" onClick={() => setDrawer('file')}><Plus size={16} /> File leave</button></Show>
       </PageHeader>
       <Show when={!data.error} fallback={<div class="panel p-4"><p class="mb-3 text-danger" role="alert">{data.error.message}</p><button class="btn" onClick={refetch}>Try again</button></div>}>
-        <Show when={data.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={data.latest} fallback={<Loading />}>
           <Show when={data.latest.employee} fallback={<p class="panel p-4">HR has not added your employee record yet. You can file leave here once they do.</p>}>
             <Show when={notice()}><div class="mb-4"><Message tone="danger">{notice()}</Message></div></Show>
             <h2 class="mb-2 font-semibold">Credits for {year}</h2>

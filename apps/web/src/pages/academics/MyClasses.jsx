@@ -3,7 +3,7 @@ import { ClipboardCheck } from 'lucide-solid'
 import { createResource, For, Show } from 'solid-js'
 import { Async, Badge, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
-import { SHEET_STATUSES, sheetTone } from '../../lib/academics'
+import { partName, periodWord, SHEET_STATUSES, sheetTone } from '../../lib/academics'
 
 /** A teacher's classes with the state of each quarter's class record, and advisory sections. */
 export default function MyClasses() {
@@ -40,16 +40,16 @@ export default function MyClasses() {
                   <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
                     <span>
                       <span class="font-medium">{c.subject_name}</span>
-                      <span class="text-sm text-muted"> <span class="font-mono">{c.subject_code}</span>, {c.grade_level} {c.section}{c.semester ? `, semester ${c.semester}` : ''}</span>
+                      <span class="text-sm text-muted"> <span class="font-mono">{c.subject_code}</span>, {c.grade_level} {c.section}{c.semester ? `, ${partName(data.latest.periods, c.semester).toLowerCase()}` : ''}</span>
                     </span>
                     <span class="flex items-center gap-3"><span class="text-sm text-muted tabular-nums">{c.students} learners</span><A href={`/classes/${c.offering_id}`} class="btn">Class page</A></span>
                   </div>
-                  <Show when={c.grade_level_id > 0} fallback={<p class="text-sm text-muted">Kinder progress is not recorded as quarterly grades.</p>}>
+                  <Show when={c.grade_level_id > 0} fallback={<p class="text-sm text-muted">Kinder progress is not recorded as numeric grades.</p>}>
                     <div class="flex flex-wrap gap-2">
                       <For each={c.sheets}>
                         {([q, status]) => (
                           <A href={`/class-records/${c.offering_id}/${q}`} class="btn gap-3">
-                            Q{q} <Badge tone={sheetTone(status)}>{SHEET_STATUSES[status]}</Badge>
+                            {periodWord(data.latest.periods)} {q} <Badge tone={sheetTone(status)}>{SHEET_STATUSES[status]}</Badge>
                           </A>
                         )}
                       </For>

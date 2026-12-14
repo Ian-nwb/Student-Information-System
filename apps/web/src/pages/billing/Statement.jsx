@@ -8,6 +8,7 @@ import { STATUSES, statusTone } from '../../lib/enrollment'
 import { can } from '../../lib/session'
 import PayForm from './PayForm'
 import PaymentReview from './PaymentReview'
+import Loading from '../../components/Loading'
 
 function StatementPayForm(props) {
   const s = props.statement
@@ -168,7 +169,7 @@ export default function Statement(props) {
         </A>
       </Show>
       <Show when={!s.error} fallback={<p class="panel p-4 text-danger" role="alert">{s.error.message}</p>}>
-        <Show when={s.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={s.latest} fallback={<Loading />}>
           <PageHeader title={s.latest.student_name}>
             <Show when={payable() && !staff && s.latest.balance_centavos > 0}>
               <button class="btn btn-primary" onClick={() => setDrawer('pay')}>Pay</button>

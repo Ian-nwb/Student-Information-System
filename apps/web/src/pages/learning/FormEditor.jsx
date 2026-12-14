@@ -1,6 +1,9 @@
-import { createResource, Show } from 'solid-js'
+import { createResource, For, Show } from 'solid-js'
 import { createAction, Field, manila, Message } from '../../components/ui'
+import { partList, partName } from '../../lib/academics'
 import { api } from '../../lib/api'
+import { school } from '../../lib/session'
+import Loading from '../../components/Loading'
 
 const STARTER = ['Explains lessons clearly', 'Comes to class prepared and on time', 'Treats learners with respect', 'Returns work with useful comments', 'Encourages questions and participation']
 
@@ -21,14 +24,13 @@ export default function FormEditor(props) {
   }
   return (
     <Show when={!statements.error} fallback={<p class="text-danger" role="alert">{statements.error.message}</p>}>
-      <Show when={statements()} fallback={<p class="text-muted" role="status">Loading</p>}>
+      <Show when={statements()} fallback={<Loading />}>
         <form class="space-y-4" onSubmit={submit}>
           <Field label="Title"><input class="input" name="title" required minlength="3" maxlength="120" placeholder="Second quarter faculty evaluation" value={f?.title ?? ''} /></Field>
-          <Field label="Subjects covered" hint="Leaves out Senior High teachers of the other semester.">
+          <Field label="Subjects covered" hint="Leaves out Senior High teachers of the other parts of the year.">
             <select class="input" name="semester">
               <option value="" selected={!f?.semester}>Whole year</option>
-              <option value="1" selected={f?.semester === 1}>First semester</option>
-              <option value="2" selected={f?.semester === 2}>Second semester</option>
+              <For each={partList(school().periods)}>{(n) => <option value={n} selected={f?.semester === n}>{partName(school().periods, n)}</option>}</For>
             </select>
           </Field>
           <div class="grid grid-cols-2 gap-3">

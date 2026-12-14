@@ -639,17 +639,20 @@ async fn change_of_section(db: PgPool) {
         .as_i64()
         .unwrap();
 
-    let uri = |id: i64| format!("/api/enrollments/{id}/transfer");
-    let to =
-        |section: i64| Some(json!({ "section_id": section, "reason": "Requested by the parent" }));
-    assert_eq!(call!(srv, POST, &uri(learner), cashier, to(luna)).0, 403);
+    const MOVE: &str = "/api/enrollments/transfer";
+    let to = |ids: &[i64], section: i64| {
+        Some(
+            json!({ "enrollment_ids": ids, "section_id": section, "reason": "Requested by the parent" }),
+        )
+    };
+    assert_eq!(call!(srv, POST, MOVE, cashier, to(&[learner], luna)).0, 403);
     assert_eq!(
-        call!(srv, POST, &uri(learner), registrar, to(rizal)).0,
+        call!(srv, POST, MOVE, registrar, to(&[learner], rizal)).0,
         400,
         "already there"
     );
-    let no_reason = Some(json!({ "section_id": luna, "reason": "" }));
-    assert_eq!(call!(srv, POST, &uri(learner), registrar, no_reason).0, 400);
+    let no_reason = Some(json!({ "enrollment_ids": [learner], "section_id": luna, "reason": "" }));
+    assert_eq!(call!(srv, POST, MOVE, registrar, no_reason).0, 400);
     let grade8: i64 = sqlx::query_scalar(
         "SELECT section_id FROM enrollments e JOIN sections s ON s.id = e.section_id \
          WHERE s.school_year_id = $1 AND s.grade_level_id = 8 LIMIT 1",
@@ -659,7 +662,7 @@ async fn change_of_section(db: PgPool) {
     .await
     .unwrap();
     assert_eq!(
-        call!(srv, POST, &uri(learner), registrar, to(grade8)).0,
+        call!(srv, POST, MOVE, registrar, to(&[learner], grade8)).0,
         400
     );
     let undecided: i64 =
@@ -668,11 +671,11 @@ async fn change_of_section(db: PgPool) {
             .await
             .unwrap();
     assert_eq!(
-        call!(srv, POST, &uri(undecided), registrar, to(luna)).0,
+        call!(srv, POST, MOVE, registrar, to(&[undecided], luna)).0,
         400
     );
     // Grades would be lost in a section without the subject.
-    let (status, reply, _) = call!(srv, POST, &uri(learner), registrar, to(luna));
+    let (status, reply, _) = call!(srv, POST, MOVE, registrar, to(&[learner], luna));
     assert!(
         status == 400 && reply["error"].as_str().unwrap().contains("has no class in"),
         "{reply}"
@@ -739,7 +742,7 @@ async fn change_of_section(db: PgPool) {
     }
     let before = records!();
     assert!(before[0][0][0]["quarters"][0].is_i64(), "{}", before[0]);
-    let (status, reply, _) = call!(srv, POST, &uri(learner), registrar, to(luna));
+    let (status, reply, _) = call!(srv, POST, MOVE, registrar, to(&[learner], luna));
     assert_eq!(status, 204, "{reply}");
     assert_eq!(records!(), before);
     let card = call!(
@@ -805,7 +808,7 @@ async fn change_of_section(db: PgPool) {
     }
 
     // Luna has one place, and it is taken. The family and both advisers were told.
-    let (status, reply, _) = call!(srv, POST, &uri(learners[1].0), registrar, to(luna));
+    let (status, reply, _) = call!(srv, POST, MOVE, registrar, to(&[learners[1].0], luna));
     assert!(
         status == 400 && reply["error"].as_str().unwrap().contains("full"),
         "{reply}"
@@ -817,8 +820,45 @@ async fn change_of_section(db: PgPool) {
             "{notes}"
         );
     }
+    // Two at a time: none move when only one fits, or when one of them cannot.
+    let pair = [learners[1].0, learners[2].0];
+    let in_luna = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM enrollments WHERE section_id = $1 AND status = 'enrolled'",
+        )
+        .bind(luna)
+        .fetch_one(&db)
+    };
+    let room = |places: i32| {
+        sqlx::query("UPDATE sections SET capacity = $2 WHERE id = $1")
+            .bind(luna)
+            .bind(places)
+            .execute(&db)
+    };
+    room(2).await.unwrap();
+    let (status, reply, _) = call!(srv, POST, MOVE, registrar, to(&pair, luna));
+    assert!(
+        status == 400
+            && reply["error"]
+                .as_str()
+                .unwrap()
+                .contains("only 1 free place"),
+        "{reply}"
+    );
+    room(30).await.unwrap();
+    assert_eq!(
+        call!(srv, POST, MOVE, registrar, to(&[pair[0], undecided], luna)).0,
+        400
+    );
+    assert_eq!(call!(srv, POST, MOVE, registrar, to(&[], luna)).0, 400);
+    assert_eq!(in_luna().await.unwrap(), 1);
+    assert_eq!(call!(srv, POST, MOVE, registrar, to(&pair, luna)).0, 204);
+    assert_eq!(in_luna().await.unwrap(), 3);
     // And back again.
-    assert_eq!(call!(srv, POST, &uri(learner), registrar, to(rizal)).0, 204);
+    assert_eq!(
+        call!(srv, POST, MOVE, registrar, to(&[learner], rizal)).0,
+        204
+    );
     assert_eq!(records!(), before);
 }
 

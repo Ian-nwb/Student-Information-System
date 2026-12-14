@@ -26,10 +26,8 @@ fn check_form(f: &mut dto::Form) -> Result<()> {
     if f.closes_on < f.opens_on {
         return Err(bad("The closing date must be on or after the opening date"));
     }
-    if f.semester.is_some_and(|s| ![1, 2].contains(&s)) {
-        return Err(bad(
-            "Choose the first or second semester, or the whole year",
-        ));
+    if f.semester.is_some_and(|s| !(1..=3).contains(&s)) {
+        return Err(bad("Choose a semester or term, or the whole year"));
     }
     for q in &mut f.questions {
         *q = q.trim().to_string();

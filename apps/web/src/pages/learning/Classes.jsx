@@ -1,14 +1,16 @@
 import { useNavigate } from '@solidjs/router'
 import { createResource, createSignal } from 'solid-js'
 import { Async, DataTable, PageHeader, when } from '../../components/ui'
+import { partName } from '../../lib/academics'
 import { api } from '../../lib/api'
+import { school } from '../../lib/session'
 
 /** The classes a student or teacher is in, or every class for Admin. */
 export default function Classes() {
   const navigate = useNavigate()
   const [classes, { refetch }] = createResource(() => api('/lms/classes'))
   const [q, setQ] = createSignal('')
-  const name = (c) => `${c.subject_name}${c.semester ? `, semester ${c.semester}` : ''}`
+  const name = (c) => `${c.subject_name}${c.semester ? `, ${partName(school().periods, c.semester).toLowerCase()}` : ''}`
   const section = (c) => `${c.grade_level} ${c.section}`
   const match = (rows) => rows.filter((c) => `${c.subject_code} ${c.subject_name} ${section(c)} ${c.teacher ?? ''}`.toLowerCase().includes(q().trim().toLowerCase()))
   return (

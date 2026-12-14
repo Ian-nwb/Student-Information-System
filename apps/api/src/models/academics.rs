@@ -7,6 +7,8 @@ pub struct Class {
     pub offering_id: i64,
     pub school_year_id: i64,
     pub school_year: String,
+    /// How many grading periods the school year has.
+    pub periods: i16,
     pub section_id: i64,
     pub section: String,
     pub grade_level_id: i32,
@@ -54,7 +56,7 @@ pub struct SheetRow {
 pub struct SheetView {
     pub class: Class,
     pub quarter: i16,
-    /// The quarters this class is graded in: all four, or two for a semester.
+    /// The grading periods of this class: all of them, or its part of the year.
     pub quarters: Vec<i16>,
     /// Percent weights of Written Works, Performance Tasks and Quarterly Assessment.
     pub weights: [i64; 3],
@@ -179,6 +181,7 @@ pub struct Learner {
     pub adviser_id: Option<i64>,
     pub adviser: Option<String>,
     pub school_year: String,
+    pub periods: i16,
     pub status: String,
 }
 

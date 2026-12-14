@@ -6,6 +6,7 @@ import { createAction, Drawer, Field, Message, peso, toCentavos } from '../../co
 import { api } from '../../lib/api'
 import { period, total } from '../../lib/payroll'
 import { can, school } from '../../lib/session'
+import Loading from '../../components/Loading'
 
 function AdjustForm(props) {
   const { busy, error, run } = createAction()
@@ -66,7 +67,7 @@ export default function Payslip() {
   )
   return (
     <Show when={!slip.error} fallback={<p class="panel p-4 text-danger" role="alert">{slip.error.message}</p>}>
-      <Show when={s()} fallback={<p class="text-muted" role="status">Loading</p>}>
+      <Show when={s()} fallback={<Loading />}>
         <div class="mb-3 flex flex-wrap items-center justify-between gap-3 print:hidden">
           <A href={can('hr.manage') ? `/payroll/${s().run_id}` : '/my/payslips'} class="inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0"><ChevronLeft size={16} /> {can('hr.manage') ? 'Payroll' : 'My payslips'}</A>
           <div class="flex gap-2">

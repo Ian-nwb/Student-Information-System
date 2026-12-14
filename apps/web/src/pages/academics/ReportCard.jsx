@@ -4,8 +4,9 @@ import { createResource, For, Show } from 'solid-js'
 import School from '../../components/School'
 import { formatDate } from '../../components/ui'
 import { api } from '../../lib/api'
-import { descriptor, DESCRIPTORS } from '../../lib/academics'
+import { descriptor, DESCRIPTORS, periodList, periodWord } from '../../lib/academics'
 import { school } from '../../lib/session'
+import Loading from '../../components/Loading'
 
 const MONTH = new Intl.DateTimeFormat('en-PH', { month: 'short' })
 const monthName = (ym) => MONTH.format(new Date(`${ym}-01T00:00:00`))
@@ -22,7 +23,7 @@ function Grades(props) {
       <thead>
         <tr class="border-b border-line text-left text-muted">
           <th class="py-1.5 pr-2 font-medium">Learning area</th>
-          <For each={cols()}>{(q) => <th class="w-12 px-1 py-1.5 text-center font-medium">{q}</th>}</For>
+          <For each={cols()}>{(q) => <th class="w-12 px-1 py-1.5 text-center font-medium" aria-label={`${props.word ?? 'Quarter'} ${q}`}>{q}</th>}</For>
           <th class="w-14 px-1 py-1.5 text-center font-medium">Final</th>
           <th class="w-20 py-1.5 pl-2 font-medium">Remarks</th>
         </tr>
@@ -53,12 +54,13 @@ export default function ReportCard(props) {
   const params = useParams()
   const [card] = createResource(() => props.id ?? params.id, (id) => api(`/report-cards/${id}`))
   const c = () => card.latest
-  const senior = () => c().learner.grade_level_id >= 11
+  // Only quarters split the Senior High year into two halves with their own averages.
+  const senior = () => c().learner.grade_level_id >= 11 && c().learner.periods === 4
   const average = (semester) => c().general_averages.find(([s]) => s === semester)?.[1]
 
   return (
     <Show when={!card.error} fallback={<p class="panel p-4 text-danger" role="alert">{card.error.message}</p>}>
-      <Show when={c()} fallback={<p class="text-muted" role="status">Loading</p>}>
+      <Show when={c()} fallback={<Loading />}>
         <div class="mb-3 flex items-center justify-between gap-3 print:hidden">
           <Show when={!props.id} fallback={<h1 class="text-xl font-semibold">Report card</h1>}>
             <button class="inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0" onClick={() => history.back()}>
@@ -106,12 +108,12 @@ export default function ReportCard(props) {
           </dl>
 
           <section class="mb-6 break-inside-avoid">
-            <h2 class="mb-2 text-sm font-semibold">Report on learning progress and achievement</h2>
+            <h2 class="mb-2 text-sm font-semibold">Report on learning progress and achievement{c().learner.periods === 4 ? '' : `, by ${periodWord(c().learner.periods).toLowerCase()}`}</h2>
             <Show
               when={c().subjects.length}
               fallback={<p class="text-sm text-muted">{c().learner.grade_level_id === 0 ? 'Kindergarten progress is reported on the Kindergarten checklist.' : 'No grades have been released yet.'}</p>}
             >
-              <Show when={senior()} fallback={<Grades subjects={c().subjects} quarters={[1, 2, 3, 4]} average={average(null)} />}>
+              <Show when={senior()} fallback={<Grades subjects={c().subjects} quarters={periodList(c().learner.periods)} word={periodWord(c().learner.periods)} average={average(null)} />}>
                 <For each={[1, 2]}>
                   {(sem) => (
                     <div class="mb-4">

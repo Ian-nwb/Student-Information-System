@@ -6,7 +6,7 @@ const ROLES = ['student', 'parent', 'faculty', 'registrar', 'cashier', 'hr', 'ma
 function Switcher() {
   return (
     <select
-      class="input w-auto"
+      class="input w-auto text-ink"
       aria-label="Development: view as role"
       onChange={async (e) => {
         await loginAs(e.currentTarget.value)

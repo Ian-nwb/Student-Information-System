@@ -430,6 +430,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
         starts_on: date(y - 1, 6, 16),
         ends_on: date(y, 3, 31),
         downpayment_centavos: 500_000,
+        periods: 4,
     };
     setup::create_school_year(app, &admin, previous).await?;
     let starts_on = date(y, 6, 15);
@@ -438,6 +439,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
         starts_on,
         ends_on: date(y + 1, 3, 31),
         downpayment_centavos: 500_000,
+        periods: 4,
     };
     let sy = setup::create_school_year(app, &admin, year).await?;
     setup::set_current_school_year(app, &admin, sy).await?;
@@ -1117,6 +1119,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
                 starts_on: date(y + 1, 6, 14),
                 ends_on: date(y + 2, 3, 31),
                 downpayment_centavos: 500_000,
+                periods: 4,
             },
         )
         .await?;
@@ -2141,7 +2144,7 @@ async fn grades_and_attendance(
         .fetch_all(&app.db)
         .await?;
         let weights = academics::weights(&group).expect("seeded groups are valid");
-        for quarter in academics::quarters(semester) {
+        for quarter in academics::quarters(semester, 4) {
             let ends = quarter_ends[(quarter - 1) as usize];
             let started = quarter == 1 || quarter_ends[(quarter - 2) as usize] < today;
             // Past quarters are released; in the current one some teachers are still entering scores.

@@ -5,6 +5,7 @@ import { Async, Badge, createAction, Drawer, Field, Message, PageHeader, when } 
 import { api } from '../../lib/api'
 import { children, selectedChild } from '../../lib/children'
 import { docRef, nextStep, offerText, REQUEST_STATUSES, requestTone } from '../../lib/documents'
+import Loading from '../../components/Loading'
 
 function RequestForm(props) {
   const navigate = useNavigate()
@@ -21,7 +22,7 @@ function RequestForm(props) {
   }
   return (
     <Show when={!types.error} fallback={<Message tone="danger">{types.error.message}</Message>}>
-      <Show when={types.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+      <Show when={types.latest} fallback={<Loading />}>
         <Show when={types.latest.length} fallback={<p class="text-sm text-muted">The Registrar has not opened online requests yet. Visit the Registrar's office.</p>}>
           <form class="space-y-4" onSubmit={submit}>
             <p class="text-sm text-muted">For {props.student.name}. You pay after the Registrar approves the request.</p>

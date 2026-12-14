@@ -19,6 +19,7 @@ import ClassRecord from './pages/academics/ClassRecord'
 import Grades from './pages/academics/Grades'
 import MyClasses from './pages/academics/MyClasses'
 import ReportCard from './pages/academics/ReportCard'
+import Loading from './components/Loading'
 
 // Staff screens load on demand to keep the phone bundle small.
 const MyGrades = lazy(() => import('./pages/MyRecords').then((m) => ({ default: m.MyGrades })))
@@ -91,7 +92,7 @@ function Layout(props) {
     <Show when={!locked()} fallback={<Maintenance />}>
       <Show when={me() && !open()} fallback={<Suspense>{props.children}</Suspense>}>
         <Shell>
-          <Suspense fallback={<p class="text-muted" role="status">Loading</p>}>{props.children}</Suspense>
+          <Suspense fallback={<Loading />}>{props.children}</Suspense>
         </Shell>
       </Show>
     </Show>
@@ -126,7 +127,7 @@ function App() {
       when={ready() && !bootError()}
       fallback={
         <div class="p-6">
-          <Show when={bootError()} fallback={<p class="text-muted" role="status">Loading</p>}>
+          <Show when={bootError()} fallback={<Loading />}>
             <p class="mb-3 text-danger" role="alert">{bootError()}</p>
             <button class="btn" onClick={refetch}>Try again</button>
           </Show>

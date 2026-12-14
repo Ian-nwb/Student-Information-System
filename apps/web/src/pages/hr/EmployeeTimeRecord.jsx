@@ -5,6 +5,7 @@ import { createAction, Drawer, Field, formatDate, hhmm, manila, Message, PageHea
 import { api } from '../../lib/api'
 import { cutoffOf, duration } from '../../lib/hr'
 import { CutoffPicker, Days, EntryDetail, Totals } from './TimeRecord'
+import Loading from '../../components/Loading'
 
 /** Corrects an entry, or adds one when there is none. The reason is shown to the employee. */
 function EntryForm(props) {
@@ -78,7 +79,7 @@ export default function EmployeeTimeRecord() {
         <ChevronLeft size={16} /> Employee attendance
       </A>
       <Show when={!data.error} fallback={<p class="panel p-4 text-danger" role="alert">{data.error.message}</p>}>
-        <Show when={r()} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={r()} fallback={<Loading />}>
           <PageHeader title={r().full_name} />
           <p class="mb-4 text-sm text-muted"><span class="font-mono">{r().employee_number}</span>, {r().position}, {r().department}</p>
           <Show when={!r().has_schedule}><div class="mb-4"><Message>No work schedule is set, so absences and lates are not counted. Set it in the employee record.</Message></div></Show>

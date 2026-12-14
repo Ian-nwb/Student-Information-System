@@ -1,6 +1,7 @@
 import { createResource, createSignal, Show } from 'solid-js'
 import { createAction, Field, Message, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
+import Loading from '../../components/Loading'
 
 export default function PaymentDetails() {
   const [details, { refetch }] = createResource(() => api('/billing/payment-details'))
@@ -46,7 +47,7 @@ export default function PaymentDetails() {
     <>
       <PageHeader title="Payment, receipts and refunds" />
       <p class="mb-4 max-w-2xl text-sm text-muted">Shown to students and parents when they pay. Double-check the account number: payments sent to a wrong account cannot be recovered by the school.</p>
-      <Show when={details.latest} fallback={<p class="text-muted" role="status">{details.error ? details.error.message : 'Loading'}</p>}>
+      <Show when={details.latest} fallback={details.error ? <p class="text-danger" role="alert">{details.error.message}</p> : <Loading />}>
         <div class="grid gap-4 md:grid-cols-2">
           <form class="panel space-y-4 self-start p-4" onSubmit={save}>
             <h2 class="font-semibold">Bank transfer</h2>

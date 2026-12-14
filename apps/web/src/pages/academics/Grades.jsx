@@ -1,20 +1,25 @@
 import { A } from '@solidjs/router'
 import { createResource, createSignal, For, Show } from 'solid-js'
-import { Async, Badge, createAction, DataTable, Message, PageHeader, when } from '../../components/ui'
+import { Async, Badge, createAction, DataTable, manila, Message, PageHeader, when } from '../../components/ui'
 import { api } from '../../lib/api'
-import { SHEET_STATUSES, sheetTone } from '../../lib/academics'
+import { periodList, periodName, periodOn, SHEET_STATUSES, sheetTone } from '../../lib/academics'
 import { can } from '../../lib/session'
-
-// shortcut: the starting quarter is guessed from the month, not from the school's quarter dates; add those dates to school years when schools need them.
-const QUARTER_BY_MONTH = [3, 4, 4, 4, 4, 1, 1, 1, 2, 2, 3, 3]
 
 /** The Registrar's view of every class record for a quarter: lock, return and release. */
 export default function Grades() {
   const [lookups] = createResource(() => api('/setup/lookups'))
   const [year, setYear] = createSignal(null)
-  const [quarter, setQuarter] = createSignal(QUARTER_BY_MONTH[new Date().getMonth()])
+  const [picked, setPicked] = createSignal(null)
   const [status, setStatus] = createSignal('')
   const yearId = () => year() ?? lookups.latest?.school_years.find((y) => y.is_current)?.id
+  const schoolYear = () => lookups.latest?.school_years.find((y) => y.id === yearId())
+  const periods = () => schoolYear()?.periods ?? 4
+  // Opens on the period in progress, whatever the year.
+  const quarter = () => Math.min(periods(), picked() ?? (schoolYear() ? periodOn(schoolYear(), manila()) : 1))
+  const period = () => periodName(periods(), quarter())
+  const [grade, setGrade] = createSignal('')
+  const [section, setSection] = createSignal('')
+  const [q, setQ] = createSignal('')
   const [sheets, { refetch }] = createResource(
     () => yearId() && [yearId(), quarter()],
     ([y, q]) => api(`/grades/sheets?school_year_id=${y}&quarter=${q}`),
@@ -22,11 +27,22 @@ export default function Grades() {
   const { busy, error, run } = createAction()
   const [notice, setNotice] = createSignal('')
   const statusOf = (s) => s.status ?? 'not_started'
-  const count = (st) => sheets.latest?.filter((s) => statusOf(s) === st).length ?? 0
-  const shown = () => sheets.latest?.filter((s) => !status() || statusOf(s) === status())
+  const all = () => sheets.latest ?? []
+  const unique = (list) => [...new Set(list)]
+  const grades = () => unique(all().map((s) => s.grade_level))
+  const sections = () => unique(all().filter((s) => !grade() || s.grade_level === grade()).map((s) => s.section))
+  const matches = (s) =>
+    (!grade() || s.grade_level === grade()) &&
+    (!section() || s.section === section()) &&
+    `${s.subject_code} ${s.subject_name} ${s.teacher ?? ''}`.toLowerCase().includes(q().trim().toLowerCase())
+  const filtered = () => all().filter(matches)
+  const count = (st) => filtered().filter((s) => statusOf(s) === st).length
+  const shown = () => filtered().filter((s) => !status() || statusOf(s) === status())
+  // Releasing covers the whole school, not only what the filters show.
+  const locked = () => all().filter((s) => statusOf(s) === 'locked').length
 
   async function release() {
-    if (!confirm(`Release ${count('locked')} locked class records for quarter ${quarter()}? Students and parents are notified and can see these grades on the report card.`)) return
+    if (!confirm(`Release all ${locked()} locked class records of ${period().toLowerCase()}, in every section? Students and parents are notified and can see these grades on the report card.`)) return
     setNotice('')
     await run(async () => {
       const r = await api('/grades/release', { method: 'POST', body: { school_year_id: yearId(), quarter: quarter() } })
@@ -39,27 +55,36 @@ export default function Grades() {
     <>
       <PageHeader title="Grades">
         <Show when={can('grades.manage')}>
-          <button class="btn btn-primary" disabled={busy() || count('locked') === 0} onClick={release}>
-            Release quarter {quarter()}
+          <button class="btn btn-primary" disabled={busy() || locked() === 0} onClick={release}>
+            Release {period().toLowerCase()}
           </button>
         </Show>
       </PageHeader>
       <p class="mb-4 max-w-2xl text-sm text-muted">
-        Teachers submit each class record. Check it, then lock it or return it with a reason. Releasing a quarter shows every locked grade to students and parents at once.
+        Teachers submit each class record. Check it, then lock it or return it with a reason. Releasing shows every locked grade of the period to students and parents at once.
       </p>
-      <div class="mb-3 flex flex-wrap gap-2">
-        <select class="input sm:w-48" aria-label="School year" onChange={(e) => setYear(Number(e.currentTarget.value))}>
+      <div class="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-[1fr_1fr_1fr_1fr_1.4fr]">
+        <select class="input" aria-label="School year" onChange={(e) => setYear(Number(e.currentTarget.value))}>
           <For each={lookups.latest?.school_years}>{(y) => <option value={y.id} selected={y.id === yearId()}>{y.name}</option>}</For>
         </select>
-        <select class="input sm:w-40" aria-label="Quarter" onChange={(e) => setQuarter(Number(e.currentTarget.value))}>
-          <For each={[1, 2, 3, 4]}>{(q) => <option value={q} selected={q === quarter()}>Quarter {q}</option>}</For>
+        <select class="input" aria-label="Grading period" onChange={(e) => setPicked(Number(e.currentTarget.value))}>
+          <For each={periodList(periods())}>{(n) => <option value={n} selected={n === quarter()}>{periodName(periods(), n)}</option>}</For>
         </select>
+        <select class="input" aria-label="Grade level" onChange={(e) => { setGrade(e.currentTarget.value); setSection('') }}>
+          <option value="">All grade levels</option>
+          <For each={grades()}>{(g) => <option selected={g === grade()}>{g}</option>}</For>
+        </select>
+        <select class="input" aria-label="Section" onChange={(e) => setSection(e.currentTarget.value)}>
+          <option value="" selected={!section()}>All sections</option>
+          <For each={sections()}>{(n) => <option selected={n === section()}>{n}</option>}</For>
+        </select>
+        <input class="input col-span-2 sm:col-span-2 lg:col-span-1" type="search" placeholder="Subject or teacher" aria-label="Search subject or teacher" onInput={(e) => setQ(e.currentTarget.value)} />
       </div>
       <div class="mb-3 flex flex-wrap gap-2" role="group" aria-label="Status">
         <For each={['', ...Object.keys(SHEET_STATUSES)]}>
           {(st) => (
             <button class="btn" classList={{ 'border-accent text-accent': status() === st }} aria-pressed={status() === st} onClick={() => setStatus(st)}>
-              {st ? SHEET_STATUSES[st] : 'All'} <span class="tabular-nums text-muted">{st ? count(st) : (sheets.latest?.length ?? 0)}</span>
+              {st ? SHEET_STATUSES[st] : 'All'} <span class="tabular-nums text-muted">{st ? count(st) : filtered().length}</span>
             </button>
           )}
         </For>

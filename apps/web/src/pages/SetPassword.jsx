@@ -1,7 +1,7 @@
 import { A } from '@solidjs/router'
 import { createSignal, Show } from 'solid-js'
+import { FrontFrame } from '../components/Front'
 import { NewPasswordFields, newPassword } from '../components/NewPassword'
-import School from '../components/School'
 import { createAction, Message } from '../components/ui'
 import { api } from '../lib/api'
 
@@ -17,24 +17,23 @@ export default function SetPassword() {
   }
 
   return (
-    <main class="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-4 p-4">
-      <School />
+    <FrontFrame>
       <Show
         when={!done()}
         fallback={
-          <div class="panel space-y-3 p-4">
+          <div class="space-y-3">
             <p>Your password is set.</p>
             <A href="/login" class="btn btn-primary w-full">Sign in</A>
           </div>
         }
       >
-        <form class="panel space-y-4 p-4" onSubmit={submit}>
+        <form class="space-y-4" onSubmit={submit}>
           <h1 class="text-lg font-semibold">Set your password</h1>
           <Message tone="danger">{error()}</Message>
           <NewPasswordFields />
           <button class="btn btn-primary w-full" disabled={busy()}>Save password</button>
         </form>
       </Show>
-    </main>
+    </FrontFrame>
   )
 }

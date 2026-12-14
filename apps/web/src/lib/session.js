@@ -13,11 +13,36 @@ export const can = (permission) => !!me()?.permissions.includes(permission)
 export const STAFF = ['faculty', 'registrar', 'cashier', 'hr', 'maintenance', 'it', 'admin', 'owner']
 export const hasRole = (role) => !!me()?.roles.includes(role)
 
-export async function loadSchool() {
-  const settings = await api('/public/settings')
+const REMEMBERED = 'school'
+
+/** Puts the school's name, colors and logo on the page. */
+function show(settings) {
   setSchool(settings)
   document.title = settings.school_name
-  document.documentElement.style.setProperty('--color-accent', settings.accent_color)
+  const root = document.documentElement.style
+  root.setProperty('--color-accent', settings.accent_color)
+  root.setProperty('--color-second', settings.second_color)
+  // The bar of a phone's browser follows the school too.
+  document.querySelector('meta[name=theme-color]').content = settings.accent_color
+  if (settings.logo_url) document.querySelector('link[rel=icon]').href = settings.logo_url
+}
+
+export async function loadSchool() {
+  const settings = await api('/public/settings')
+  show(settings)
+  try {
+    localStorage.setItem(REMEMBERED, JSON.stringify(settings))
+  } catch {
+    // Private windows can refuse storage. The page only loses its early colors.
+  }
+}
+
+// The last known look, so the first screen already has the school's logo and colors.
+try {
+  const remembered = JSON.parse(localStorage.getItem(REMEMBERED))
+  if (remembered?.school_name) show({ ...remembered, maintenance_on: false })
+} catch {
+  // Nothing remembered yet.
 }
 
 /** Resolves to the status that left us signed out: 401 (no session) or 503 (maintenance). */

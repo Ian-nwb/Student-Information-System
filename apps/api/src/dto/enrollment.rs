@@ -98,6 +98,16 @@ pub struct Register {
     pub section_id: i64,
 }
 
+/// Several students of one section, moved together.
+#[derive(Deserialize, Validate)]
+pub struct TransferMany {
+    #[validate(length(min = 1, max = 100, message = "Choose the students to move"))]
+    pub enrollment_ids: Vec<i64>,
+    #[serde(flatten)]
+    #[validate(nested)]
+    pub to: Transfer,
+}
+
 #[derive(Deserialize, Validate)]
 pub struct Transfer {
     pub section_id: i64,

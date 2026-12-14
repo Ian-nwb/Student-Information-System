@@ -20,7 +20,23 @@ export const GRADING_GROUPS = {
 
 export const ATTENDANCE = { present: 'Present', late: 'Late', absent: 'Absent', excused: 'Excused' }
 
-export const quarterName = (q) => `Quarter ${q}`
+/** How a school year is graded, by its number of grading periods. */
+export const PERIODS = { 4: 'Four quarters', 3: 'Three terms', 2: 'Two semesters' }
+const PERIOD = { 4: 'Quarter', 3: 'Term', 2: 'Semester' }
+export const periodWord = (periods) => PERIOD[periods] ?? PERIOD[4]
+export const periodName = (periods, n) => `${periodWord(periods)} ${n}`
+export const periodList = (periods) => Array.from({ length: periods }, (_, i) => i + 1)
+/** The part of the year a Senior High subject runs: a semester, or a term. */
+export const partName = (periods, n) => `${periods === 3 ? 'Term' : 'Semester'} ${n}`
+export const partList = (periods) => (periods === 3 ? [1, 2, 3] : [1, 2])
+
+// shortcut: the periods are taken as equal parts of the school year; add their dates to school years when schools need them.
+/** The grading period a date falls in, or the nearest one outside the school year. */
+export function periodOn(year, today) {
+  const at = (d) => Date.parse(`${d}T00:00:00Z`)
+  const part = (at(today) - at(year.starts_on)) / (at(year.ends_on) - at(year.starts_on))
+  return Math.min(year.periods, Math.max(1, Math.floor(part * year.periods) + 1))
+}
 
 /** The server computes the stored grade; this mirrors it so teachers see results while typing. */
 const divRound = (a, b) => Math.floor((2 * a + b) / (2 * b))

@@ -2,14 +2,14 @@
 
 An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
-> Status: Phases 1 to 10 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, overtime and night differential, 13th month pay and bonuses, tax-free allowances, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Phase 9 covers maintenance and IT tickets with a queue per department, assignment, comments and notifications. Phase 10 covers CSV download on the data tables, the printable class list, enrollment summary, collection report and ticket summary, and the Owner dashboard. Parents with several children switch between them from the top bar. The user guide for every role is in `docs/User-Guide.pdf`. Everything else below is still the plan.
+> Status: Phases 1 to 10 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, overtime and night differential, 13th month pay and bonuses, tax-free allowances, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Phase 9 covers maintenance and IT tickets with a queue per department, assignment, comments and notifications. Phase 10 covers CSV download on the data tables, the printable class list, enrollment summary, collection report and ticket summary, and the Owner dashboard. Parents with several children switch between them from the top bar. Built after those phases: correcting student and guardian details, moving students between sections, the account page with a password change, forgotten passwords by email, correcting the email of an account, sortable tables, the demo reset, and the two school colors with a campus photo. The user guide for every role is in `docs/User-Guide.pdf`. Everything else below is still the plan.
 
 ## Running locally
 
-Needs Rust, Node 22, and PostgreSQL (Docker, or a Neon database).
+Needs Rust, Node 22, and PostgreSQL (Docker, or a hosted database such as Neon or Aiven).
 
 ```sh
-docker compose -f infra/docker/compose.yml up -d   # skip if DATABASE_URL points at Neon
+docker compose -f infra/docker/compose.yml up -d   # skip if DATABASE_URL points at a hosted database
 
 cd apps/api
 cp .env.example .env      # fill in JWT_SECRET and the SEED_SUPERADMIN values
@@ -101,7 +101,8 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 ## Modules
 
 ### Public pages (no login)
-- **Landing page:** school name, logo, and address from branding, with four actions: Sign in, Apply for enrollment, Request a document (graduates), and the school's contact details. No marketing sections.
+- **Landing page:** the campus photo beside the sign-in form, a band while enrollment is open with its closing date, what each service needs, the document fees, and the school's contact details. Everything on it comes from branding and the live settings. No marketing sections.
+  - Until the school uploads them, a seal drawn from its name stands in for the logo, and public-domain photos of a school for the campus (sources in `apps/web/src/assets/CREDITS.md`).
 - **Apply for enrollment:** the application form for new students and transferees.
 - **Graduate document request:** see Document requests.
 - Public forms are rate-limited and validated on the server.
@@ -122,7 +123,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Corrections (Registrar): the student's name, birthdate, sex, LRN, address and email, the previous school, and the guardian's contact can be corrected at any time, with a reason. The audit log keeps the old and new values, and a registered student's family is notified.
   - A new guardian email moves the parent account there: the old password and sessions stop working and a new set-password link is sent. If the new email already has an account, the student is linked to it instead. A staff account is never renamed this way.
   - Before registration, the document upload link is sent again to the new email and the old link stops working.
-- Change of section (Registrar): a registered or enrolled student can move to another section of the same grade level and strand that has a free slot, with a reason. The family and the teachers of both sections are notified.
+- Change of section (Registrar): one or several registered or enrolled students can move together, from the section's class list or the enrollment page, to another section of the same grade level and strand with enough free slots, with a reason. Either all of them move or none. The family and the teachers of both sections are notified.
   - Attendance and the statement belong to the enrollment, so they do not change. Submitted grades stay in the former section's class records and keep counting on the report card, matched by subject; the new teacher sees them as carried over. Scores not submitted yet are entered again.
   - The move is refused when the new section has no class in a subject the student already has a grade in.
 - Withdrawal (Registrar): after registration, the student can be withdrawn with the date of the written request and a reason. The slot is released and charges follow the refund policy (see Billing).
@@ -130,7 +131,11 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Student record keeps the 12-digit LRN (Learner Reference Number) alongside the school's own student number (`2026-00001`). Students sign in with their student number or email.
 
 ### 2. Academics and grades
-- Grade levels: Kinder to Grade 10 (Junior High) and Grades 11–12 (Senior High). School year with four quarters. Senior High runs two semesters of two quarters each, with strands (STEM, ABM, HUMSS, GAS, TVL).
+- Grade levels: Kinder to Grade 10 (Junior High) and Grades 11–12 (Senior High). Senior High has strands (STEM, ABM, HUMSS, GAS, TVL).
+- Each school year is graded in four quarters, three terms (the DepEd calendar from 2026-2027) or two semesters. The class records, the Grades page and the report card follow the choice.
+  - With quarters, Senior High runs two semesters of two quarters each, with an average for each semester. With terms, a Senior High subject runs for one term or the whole year.
+  - The choice is fixed once the year has grades or Senior High subjects.
+  - The component weights and the transmutation table are those of DepEd Order 8, s. 2015. Newer DepEd rules are not in the system yet (see `docs/Roadmap.md`).
 - Admin creates sections with a capacity and adviser, builds the class schedule (subject, teacher, room, day, time), and assigns teaching loads. The system blocks schedule conflicts for the same teacher, room, or section.
 - DepEd K-12 grading: Written Works, Performance Tasks, and Quarterly Assessment, weighted per subject group, converted using the DepEd transmutation table. Passing grade is 75.
 - Grade flow: faculty `Draft` → `Submitted` → Registrar `Locked` → `Released`. Students and parents only see a quarter's grades after release. Changes after locking go through the Registrar and are logged.
@@ -245,7 +250,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Whoever filed a ticket can withdraw it while it is open, and close it or send it back once it is resolved. Closing without work needs a reason.
 
 ### 11. Administration
-- **School setup (Admin):** school years, grade levels, sections, subjects, schedules, teaching loads, fee schedules, payment details (QR image and bank account), branding (school name, logo, address, accent color).
+- **School setup (Admin):** school years, grade levels, sections, subjects, schedules, teaching loads, fee schedules, payment details (QR image and bank account), branding (school name, logo, campus photo, address, and two colors: a dark main one under white text and a light second one under dark text).
 - **Users (Superadmin):** create, deactivate, and reset users; correct a name or email; assign roles; view the audit log. A new email ends the old password and sessions and sends a new link.
 - **Forgotten passwords:** the sign-in page emails a link that works once and expires in an hour, when email is set up. For a student without an email it goes to the guardian. The current password works until the link is used, and the page answers the same whether or not the account exists.
 - **My account (everyone):** see the name, email and roles on the account, and change the password with the current one. Other devices are signed out, and the user is notified.
@@ -260,7 +265,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 
 ### Across all modules
 - **Email:** nothing is sent to addresses reserved for examples, such as `example.com`, so the sample school never sends mail. Links that would have been emailed are shown on screen instead.
-- **Notifications:** in-app notifications plus email for key events: registration approved, payment posted or rejected, due date reminders, grades released, document ready for release, leave decided, payslip released.
+- **Notifications:** in-app notifications plus email for key events: registration approved, payment posted or rejected, due date reminders, document ready for release, leave decided, payslip released. Released grades and tickets are in-app only.
 - **Data privacy:** consent at enrollment, private files served through short-lived links, access checked on every request, and an audit log of changes to grades, payments, payroll, and user accounts.
 - **Demo data:** a sample school year with students, faculty, bills, payroll, and tickets, with a reset before a presentation.
 
@@ -278,12 +283,12 @@ The interface should read like a mature business tool, not a template.
 - **Speed on mobile data:** small bundle, routes loaded on demand, images resized by Cloudinary.
 
 **Desktop and shared rules:**
-- **Layout:** fixed left sidebar grouped by module, top bar with page title, school year switcher, notifications, and user menu.
+- **Layout:** fixed left sidebar in the school's main color, grouped by module, with the open page marked in the second color. The start page of staff lists the work waiting for them.
 - **Type:** IBM Plex Sans, self-hosted, with tabular figures in tables. IBM Plex Mono for IDs, LRNs, and receipt numbers.
-- **Color:** neutral gray base and one accent color taken from the school's branding (default deep green). Status colors are used only for statuses.
+- **Color:** neutral gray base and the school's two colors (default deep green and gold). The main color carries the menu, headers and main buttons; the second marks one thing at a time. Status colors are used only for statuses.
 - **Surfaces:** flat, 1px borders, 6px radius, no gradients. Shadows only on menus and dialogs.
 - **Icons:** Lucide at one stroke width. No emoji anywhere.
-- **Content:** dense tables with sorting, filters, and pagination; labels above inputs; side drawers for create and edit. Every list has empty, loading, and error states.
+- **Content:** dense tables with filters and pagination, sorted by heading when shown whole; labels above inputs; side drawers for create and edit. Every list has empty, loading, and error states.
 - **Motion:** 150ms or less, only for menus, drawers, and state changes.
 
 ---
@@ -294,12 +299,12 @@ The interface should read like a mature business tool, not a template.
 |-------|------------|
 | Frontend | SolidJS (Vite, JavaScript), @solidjs/router, Tailwind CSS with design tokens, Lucide icons |
 | Backend | Rust, Actix Web, SQLx (PostgreSQL driver and migrations), `validator` for request DTOs |
-| Database | PostgreSQL 16 on Neon |
+| Database | PostgreSQL 16 or later: local in Docker, or hosted on Neon or Aiven |
 | Auth | JWT in an HttpOnly cookie, bcrypt password hashing, permission checks in middleware |
 | Email | Gmail SMTP with an app password, sent through `lettre` |
-| Export | CSV via the `csv` crate; PDF rendered server-side from templates |
+| Export | CSV made in the browser from the tables and on the server for payroll files; PDF through the browser's print dialog |
 | File storage | Cloudinary. Uploads pass through the backend for validation (type and 10 MB size limit). Private files (enrollment documents, payment receipts, payslips) are stored as private assets; the backend checks access, fetches them with a signed request, and streams them back without caching. |
-| Hosting | Render: one Docker web service (API plus built frontend). Database on Neon. One deployment per school. |
+| Hosting | Render: one Docker web service (API plus built frontend). Hosted PostgreSQL, best in the same region as the app. One deployment per school. |
 | Local dev | Docker Compose (PostgreSQL), `cargo run`, `npm run dev` |
 
 ### Architecture
@@ -309,7 +314,7 @@ The Actix server serves both the JSON API under `/api` and the built SolidJS app
 ```mermaid
 flowchart LR
   Browser["Browser (SolidJS app)"] -->|HTTPS| Actix["Actix Web server"]
-  Actix --> Handlers --> Services --> Repositories --> DB[("PostgreSQL (Neon)")]
+  Actix --> Handlers --> Services --> Repositories --> DB[("PostgreSQL")]
   Services --> SMTP["Gmail SMTP"]
   Services --> Cloudinary["Cloudinary (files)"]
   Actix -->|static files| Browser
@@ -397,7 +402,7 @@ erDiagram
 ## Deployment
 
 - **App:** Render web service built from `infra/docker/Dockerfile`. Create it as a Blueprint with the Blueprint Path set to `infra/render.yaml`.
-- **Database:** Neon PostgreSQL (connection string with `sslmode=require`).
+- **Database:** hosted PostgreSQL such as Neon or Aiven (connection string with `sslmode=require`).
 - **Files:** Cloudinary.
 - **Email:** Gmail SMTP using an app password.
 - Migrations run on startup, and the first Superadmin is created from the `SEED_SUPERADMIN_*` variables if none exists.
@@ -405,7 +410,7 @@ erDiagram
 
 | Variable | Purpose |
 |----------|---------|
-| `DATABASE_URL` | Neon connection string |
+| `DATABASE_URL` | PostgreSQL connection string |
 | `JWT_SECRET` | Signing key for session tokens |
 | `APP_ENV` | `development` or `production`. Development enables the auth bypass; Render uses `production`. |
 | `APP_URL` | Public URL, used in email links |

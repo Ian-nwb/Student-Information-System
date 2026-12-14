@@ -5,6 +5,7 @@ import { Async, Badge, createAction, DataTable, Drawer, Field, manila, Message, 
 import { api } from '../../lib/api'
 import { cutoffOf, duration } from '../../lib/hr'
 import { CutoffPicker } from './TimeRecord'
+import Loading from '../../components/Loading'
 
 /** How long time record photos are kept. */
 function PhotoForm() {
@@ -18,7 +19,7 @@ function PhotoForm() {
   }
   return (
     <Show when={!data.error} fallback={<Message tone="danger">{data.error.message}</Message>}>
-      <Show when={data.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+      <Show when={data.latest} fallback={<Loading />}>
         <form class="space-y-3" onSubmit={submit}>
           <Message tone="danger">{error()}</Message>
           <Field label="Delete photos after (days)" hint="30 to 365. The times stay; only the photos are deleted. Finish reviewing a cutoff before then.">

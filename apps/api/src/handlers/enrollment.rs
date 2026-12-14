@@ -198,12 +198,13 @@ pub async fn reject(
 pub async fn transfer(
     auth: Auth,
     app: web::Data<App>,
-    id: web::Path<i64>,
-    body: web::Json<dto::Transfer>,
+    body: web::Json<dto::TransferMany>,
 ) -> Result<HttpResponse> {
     auth.require(MANAGE)?;
     check(&body.0)?;
-    service::transfer(&app, &auth.user, *id, body.0).await?;
+    check(&body.to)?;
+    let dto::TransferMany { enrollment_ids, to } = body.0;
+    service::transfer(&app, &auth.user, &enrollment_ids, to).await?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -289,8 +290,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/enrollment/periods", web::get().to(periods))
         .route("/enrollment/periods/{id}", web::put().to(set_period))
         .route("/enrollments", web::get().to(list))
+        .route("/enrollments/transfer", web::post().to(transfer))
         .route("/enrollments/{id}", web::get().to(detail))
-        .route("/enrollments/{id}/transfer", web::post().to(transfer))
         .route("/enrollments/{id}/details", web::put().to(correct))
         .route("/enrollments/{id}/sections", web::get().to(sections))
         .route("/enrollments/{id}/review", web::post().to(review))

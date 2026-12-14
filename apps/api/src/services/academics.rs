@@ -67,13 +67,25 @@ pub fn average(grades: &[i16]) -> i16 {
     div_round(sum, grades.len() as i64) as i16
 }
 
-/// Senior High classes run one semester of two quarters; the rest all four.
-pub fn quarters(semester: Option<i16>) -> Vec<i16> {
+/// The grading periods of a class, in a school year that has `periods` of them:
+/// four quarters, three terms or two semesters. Most classes run all year; a
+/// Senior High subject can run for one semester or term.
+pub fn quarters(semester: Option<i16>, periods: i16) -> Vec<i16> {
     match semester {
-        Some(1) => vec![1, 2],
-        Some(2) => vec![3, 4],
-        _ => vec![1, 2, 3, 4],
+        Some(s) if periods == 4 => vec![s * 2 - 1, s * 2],
+        Some(s) => vec![s],
+        None => (1..=periods).collect(),
     }
+}
+
+/// "quarter 3", "term 3" or "semester 1".
+fn period_name(periods: i16, n: i16) -> String {
+    let word = match periods {
+        4 => "quarter",
+        3 => "term",
+        _ => "semester",
+    };
+    format!("{word} {n}")
 }
 
 // Class records
@@ -96,8 +108,8 @@ fn check_quarter(class: &Class, quarter: i16) -> Result<()> {
             "Kinder progress is reported on the Kindergarten checklist, not in quarterly grades",
         ));
     }
-    if !quarters(class.semester).contains(&quarter) {
-        return Err(bad("This class is not graded in that quarter"));
+    if !quarters(class.semester, class.periods).contains(&quarter) {
+        return Err(bad("This class is not graded in that part of the year"));
     }
     Ok(())
 }
@@ -122,7 +134,7 @@ pub async fn sheet_view(
     let can_edit = teacher && sheet.as_ref().is_none_or(|s| s.status == "draft");
     Ok(SheetView {
         weights: weights(&class.grading_group).unwrap_or([0; 3]),
-        quarters: quarters(class.semester),
+        quarters: quarters(class.semester, class.periods),
         quarter,
         sheet,
         can_edit,
@@ -192,8 +204,11 @@ pub async fn save_sheet(
 
 fn label(class: &Class, quarter: i16) -> String {
     format!(
-        "{} {} {}, quarter {quarter}",
-        class.grade_level, class.section, class.subject_code
+        "{} {} {}, {}",
+        class.grade_level,
+        class.section,
+        class.subject_code,
+        period_name(class.periods, quarter)
     )
 }
 
@@ -306,19 +321,25 @@ pub async fn return_sheet(
 
 /// Releases every locked class record of a quarter to students and parents.
 pub async fn release(app: &App, auth: &Auth, d: dto::Release) -> Result<u64> {
-    if !(1..=4).contains(&d.quarter) {
-        return Err(bad("Choose a quarter from 1 to 4"));
+    let year = setup_repo::school_year(&app.db, d.school_year_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !(1..=year.periods).contains(&d.quarter) {
+        return Err(bad("The school year does not have that grading period"));
     }
+    let period = period_name(year.periods, d.quarter);
     let (count, enrollments) =
         repo::release(&app.db, d.school_year_id, d.quarter, auth.user.id).await?;
     if count == 0 {
-        return Err(bad("There are no locked class records for that quarter"));
+        return Err(bad(format!(
+            "There are no locked class records for {period}"
+        )));
     }
     audit::insert(
         &app.db,
         auth.user.id,
         "grades.release",
-        &format!("Quarter {}: {count} class records", d.quarter),
+        &format!("{} {period}: {count} class records", year.name),
     )
     .await?;
     for enrollment_id in enrollments {
@@ -326,8 +347,8 @@ pub async fn release(app: &App, auth: &Auth, d: dto::Release) -> Result<u64> {
             continue;
         };
         let text = format!(
-            "Quarter {} grades of {} are on the report card.",
-            d.quarter, learner.name
+            "The {period} grades of {} are on the report card.",
+            learner.name
         );
         for user in billing_repo::family_user_ids(&app.db, enrollment_id).await? {
             notifications::insert(&app.db, user, "Grades released", &text).await?;
@@ -357,7 +378,7 @@ pub async fn my_classes(app: &App, user: &User) -> Result<serde_json::Value> {
         .map(|r| {
             let started: HashMap<i16, String> = r.quarters.into_iter().zip(r.statuses).collect();
             MyClass {
-                sheets: quarters(r.semester)
+                sheets: quarters(r.semester, year.periods)
                     .into_iter()
                     .map(|q| {
                         (
@@ -382,7 +403,9 @@ pub async fn my_classes(app: &App, user: &User) -> Result<serde_json::Value> {
         })
         .collect();
     let advisory = repo::advisory(&app.db, user.id, year.id).await?;
-    Ok(json!({ "school_year": year.name, "classes": classes, "advisory": advisory }))
+    Ok(
+        json!({ "school_year": year.name, "periods": year.periods, "classes": classes, "advisory": advisory }),
+    )
 }
 
 // Attendance
@@ -600,7 +623,7 @@ pub async fn report_card(app: &App, auth: &Auth, enrollment_id: i64) -> Result<R
     }
     let mut subjects: Vec<SubjectGrades> = subjects.into_iter().map(|(_, s)| s).collect();
     for s in &mut subjects {
-        let graded: Option<Vec<i16>> = quarters(s.semester)
+        let graded: Option<Vec<i16>> = quarters(s.semester, learner.periods)
             .iter()
             .map(|q| s.quarters[(q - 1) as usize])
             .collect();
@@ -617,7 +640,7 @@ pub async fn report_card(app: &App, auth: &Auth, enrollment_id: i64) -> Result<R
             finals.filter(|f| !f.is_empty()).map(|f| average(&f)),
         )
     };
-    let general_averages = if learner.grade_level_id >= 11 {
+    let general_averages = if learner.grade_level_id >= 11 && learner.periods == 4 {
         vec![general(Some(1)), general(Some(2))]
     } else {
         vec![general(None)]
@@ -634,6 +657,19 @@ pub async fn report_card(app: &App, auth: &Auth, enrollment_id: i64) -> Result<R
 #[cfg(test)]
 mod unit {
     use super::*;
+
+    #[test]
+    fn grading_periods() {
+        assert_eq!(quarters(None, 4), [1, 2, 3, 4]);
+        assert_eq!(quarters(None, 3), [1, 2, 3]);
+        assert_eq!(quarters(None, 2), [1, 2]);
+        // A semester is two quarters; a term or a graded semester is one period.
+        assert_eq!(quarters(Some(1), 4), [1, 2]);
+        assert_eq!(quarters(Some(2), 4), [3, 4]);
+        assert_eq!(quarters(Some(3), 3), [3]);
+        assert_eq!(quarters(Some(2), 2), [2]);
+        assert_eq!(period_name(3, 2), "term 2");
+    }
 
     #[test]
     fn transmutation_table() {

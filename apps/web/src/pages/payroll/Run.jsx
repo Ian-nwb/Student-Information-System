@@ -5,6 +5,7 @@ import School from '../../components/School'
 import { Badge, createAction, DataTable, Drawer, Field, Message, peso, toCentavos, when } from '../../components/ui'
 import { api } from '../../lib/api'
 import { isOwner, period, RUN_STATUSES, runTone, total } from '../../lib/payroll'
+import Loading from '../../components/Loading'
 
 /** The payroll register on paper, one row per employee. */
 function Register(props) {
@@ -99,7 +100,7 @@ export default function Run() {
   const remark = (s) => <>{s.problem && <span class="block text-danger">{s.problem}</span>}{s.note && <span class="block text-muted">{s.note}</span>}</>
   return (
     <Show when={!data.error} fallback={<p class="panel p-4 text-danger" role="alert">{data.error.message}</p>}>
-      <Show when={data.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+      <Show when={data.latest} fallback={<Loading />}>
         <div class="print:hidden">
           <A href="/payroll" class="mb-2 inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0"><ChevronLeft size={16} /> Payroll</A>
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">

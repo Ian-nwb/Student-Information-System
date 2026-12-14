@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{Datelike, Duration, NaiveDate, Utc};
 use futures_util::try_join;
 use serde::Serialize;
@@ -618,59 +620,95 @@ pub async fn register(app: &App, actor: &User, id: i64, section_id: i64) -> Resu
     })
 }
 
-/// Moves a placed student to another section of the same grade level. Submitted
-/// grades stay in the former section's class records and still count; attendance
-/// and the statement belong to the enrollment, so nothing about them changes.
-pub async fn transfer(app: &App, actor: &User, id: i64, t: dto::Transfer) -> Result<()> {
+/// Moves placed students to another section of the same grade level, all or none.
+/// Submitted grades stay in the former section's class records and still count;
+/// attendance and the statement belong to the enrollment, so nothing about them changes.
+pub async fn transfer(app: &App, actor: &User, ids: &[i64], t: dto::Transfer) -> Result<()> {
+    let mut ids = ids.to_vec();
+    // Always locked in the same order, so two moves at once cannot block each other.
+    ids.sort_unstable();
+    ids.dedup();
     let mut tx = app.db.begin().await?;
-    let a = repo::lock_application(&mut tx, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let Some(from_id) = a
-        .section_id
-        .filter(|_| ["registered", "enrolled"].contains(&a.status.as_str()))
-    else {
-        return Err(bad("Only a registered or enrolled student can be moved"));
-    };
-    if from_id == t.section_id {
-        return Err(bad("The student is already in that section"));
+    let mut students = Vec::new();
+    for id in &ids {
+        let a = repo::lock_application(&mut tx, *id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let placed = ["registered", "enrolled"].contains(&a.status.as_str());
+        let Some(from) = a.section_id.filter(|_| placed) else {
+            return Err(AppError::BadRequest(format!(
+                "{} is not registered or enrolled in a section",
+                a.student_name
+            )));
+        };
+        if from == t.section_id {
+            return Err(AppError::BadRequest(format!(
+                "{} is already in that section",
+                a.student_name
+            )));
+        }
+        students.push((*id, from, a));
     }
     let section = repo::lock_section(&mut tx, t.section_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    check_section(&a, &section)?;
-    if let Some(subject) = repo::graded_subject_missing(&mut tx, id, t.section_id).await? {
+    for (id, _, a) in &students {
+        check_section(a, &section)?;
+        if let Some(subject) = repo::graded_subject_missing(&mut tx, *id, t.section_id).await? {
+            return Err(AppError::BadRequest(format!(
+                "{} has no class in {subject}, where {} already has a grade. Add the subject to the section first.",
+                section.name, a.student_name
+            )));
+        }
+    }
+    let free = i64::from(section.capacity) - section.filled;
+    if free < students.len() as i64 {
         return Err(AppError::BadRequest(format!(
-            "{} has no class in {subject}, where the student already has a grade. Add the subject to the section first.",
-            section.name
+            "{} has only {free} free {}",
+            section.name,
+            if free == 1 { "place" } else { "places" }
         )));
     }
-    let from: String = sqlx::query_scalar("SELECT name FROM sections WHERE id = $1")
-        .bind(from_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    repo::move_to(&mut tx, id, t.section_id).await?;
+    let mut from_names = HashMap::new();
+    for (id, from, _) in &students {
+        if !from_names.contains_key(from) {
+            let name: String = sqlx::query_scalar("SELECT name FROM sections WHERE id = $1")
+                .bind(from)
+                .fetch_one(&mut *tx)
+                .await?;
+            from_names.insert(*from, name);
+        }
+        repo::move_to(&mut tx, *id, t.section_id).await?;
+    }
     tx.commit().await?;
 
-    let moved = format!(
-        "{} moved from {} {from} to {}",
-        a.student_name, a.grade_level, section.name
-    );
-    audit::insert(
-        &app.db,
-        actor.id,
-        "enrollment.transfer",
-        &format!("{} {moved}. {}", reference(id), t.reason.trim()),
-    )
-    .await?;
-    let mut tell = repo::guardian_ids(&app.db, a.student_id).await?;
-    tell.extend(a.student_user_id);
-    tell.extend(repo::section_staff(&app.db, &[from_id, t.section_id]).await?);
-    // A teacher can also be the parent.
-    tell.sort();
-    tell.dedup();
-    for user in tell {
-        notifications::insert(&app.db, user, "Section changed", &format!("{moved}.")).await?;
+    const TITLE: &str = "Section changed";
+    let mut moved = Vec::new();
+    for (id, from, a) in &students {
+        let text = format!(
+            "{} moved from {} {} to {}",
+            a.student_name, a.grade_level, from_names[from], section.name
+        );
+        audit::insert(
+            &app.db,
+            actor.id,
+            "enrollment.transfer",
+            &format!("{} {text}. {}", reference(*id), t.reason.trim()),
+        )
+        .await?;
+        let mut family = repo::guardian_ids(&app.db, a.student_id).await?;
+        family.extend(a.student_user_id);
+        for user in family {
+            notifications::insert(&app.db, user, TITLE, &format!("{text}.")).await?;
+        }
+        moved.push(text);
+    }
+    // One notice for each teacher, however many students moved.
+    let mut sections: Vec<i64> = from_names.into_keys().collect();
+    sections.push(t.section_id);
+    let text = format!("{}.", moved.join(". "));
+    for user in repo::section_staff(&app.db, &sections).await? {
+        notifications::insert(&app.db, user, TITLE, &text).await?;
     }
     Ok(())
 }

@@ -2,7 +2,8 @@ import { useNavigate } from '@solidjs/router'
 import { createResource, createSignal } from 'solid-js'
 import { Async, Badge, DataTable, Drawer, formatDate, manila, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
-import { SEMESTERS } from '../../lib/learning'
+import { partName } from '../../lib/academics'
+import { school } from '../../lib/session'
 import FormEditor from './FormEditor'
 
 export const dates = (f) => `${formatDate(f.opens_on)} to ${formatDate(f.closes_on)}`
@@ -25,7 +26,7 @@ export default function Evaluations() {
             selectLabel="Open"
             columns={[
               { label: 'Evaluation', cell: (f) => <span class="font-medium">{f.title}</span> },
-              { label: 'Covers', cell: (f) => `${f.school_year}, ${f.semester ? SEMESTERS[f.semester].toLowerCase() : 'whole year'}` },
+              { label: 'Covers', cell: (f) => `${f.school_year}, ${f.semester ? partName(school().periods, f.semester).toLowerCase() : 'whole year'}` },
               { label: 'Dates', cell: dates },
               { label: 'Answers', cell: (f) => f.responses },
               { label: 'Status', cell: state },

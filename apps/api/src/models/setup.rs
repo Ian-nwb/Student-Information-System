@@ -9,6 +9,8 @@ pub struct SchoolYear {
     pub ends_on: NaiveDate,
     pub is_current: bool,
     pub downpayment_centavos: i64,
+    /// Graded in four quarters, three terms or two semesters.
+    pub periods: i16,
 }
 
 #[derive(sqlx::FromRow, Serialize)]

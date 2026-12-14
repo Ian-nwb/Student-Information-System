@@ -11,8 +11,7 @@ use crate::{
 
 // School years
 
-const SCHOOL_YEAR: &str =
-    "SELECT id, name, starts_on, ends_on, is_current, downpayment_centavos FROM school_years";
+const SCHOOL_YEAR: &str = "SELECT id, name, starts_on, ends_on, is_current, downpayment_centavos, periods FROM school_years";
 
 pub async fn school_years(db: &PgPool) -> sqlx::Result<Vec<SchoolYear>> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -32,29 +31,50 @@ pub async fn current_school_year(db: &PgPool) -> sqlx::Result<Option<SchoolYear>
 
 pub async fn insert_school_year(db: &PgPool, y: &dto::SchoolYear) -> sqlx::Result<i64> {
     sqlx::query_scalar(
-        "INSERT INTO school_years (name, starts_on, ends_on, downpayment_centavos, is_current) \
-         VALUES ($1, $2, $3, $4, NOT EXISTS (SELECT 1 FROM school_years WHERE is_current)) RETURNING id",
+        "INSERT INTO school_years (name, starts_on, ends_on, downpayment_centavos, periods, is_current) \
+         VALUES ($1, $2, $3, $4, $5, NOT EXISTS (SELECT 1 FROM school_years WHERE is_current)) RETURNING id",
     )
     .bind(y.name.trim())
     .bind(y.starts_on)
     .bind(y.ends_on)
     .bind(y.downpayment_centavos)
+    .bind(y.periods)
     .fetch_one(db)
     .await
 }
 
 pub async fn update_school_year(db: &PgPool, id: i64, y: &dto::SchoolYear) -> sqlx::Result<u64> {
     let done = sqlx::query(
-        "UPDATE school_years SET name = $2, starts_on = $3, ends_on = $4, downpayment_centavos = $5 WHERE id = $1",
+        "UPDATE school_years SET name = $2, starts_on = $3, ends_on = $4, downpayment_centavos = $5, periods = $6 WHERE id = $1",
     )
     .bind(id)
     .bind(y.name.trim())
     .bind(y.starts_on)
     .bind(y.ends_on)
     .bind(y.downpayment_centavos)
+    .bind(y.periods)
     .execute(db)
     .await?;
     Ok(done.rows_affected())
+}
+
+/// Whether the school year already has grades, or subjects set to a part of the
+/// year, that another number of grading periods would leave behind.
+pub async fn periods_in_use(db: &PgPool, id: i64) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM class_offerings o JOIN sections s ON s.id = o.section_id WHERE s.school_year_id = $1 \
+         AND (o.semester IS NOT NULL OR EXISTS (SELECT 1 FROM grade_sheets g WHERE g.offering_id = o.id)))",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await
+}
+
+pub async fn school_year(db: &PgPool, id: i64) -> sqlx::Result<Option<SchoolYear>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{SCHOOL_YEAR} WHERE id = $1")))
+        .bind(id)
+        .fetch_optional(db)
+        .await
 }
 
 pub async fn set_current_school_year(tx: &mut PgConnection, id: i64) -> sqlx::Result<u64> {

@@ -1,11 +1,10 @@
-import { A } from '@solidjs/router'
-import { ChevronLeft } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
-import School from '../../components/School'
+import { FormPage } from '../../components/Front'
 import { createAction, Field, Message } from '../../components/ui'
 import { api } from '../../lib/api'
 import { offerText } from '../../lib/documents'
 import { school } from '../../lib/session'
+import Loading from '../../components/Loading'
 
 /** Public request form for graduates, who have no account. */
 export default function RequestDocument() {
@@ -21,15 +20,12 @@ export default function RequestDocument() {
   }
 
   return (
-    <main class="mx-auto max-w-2xl p-4">
-      <A href="/" class="mb-3 inline-flex min-h-11 items-center gap-1 text-sm text-muted"><ChevronLeft size={16} /> Back</A>
-      <div class="mb-4"><School /></div>
-      <h1 class="mb-1 text-xl font-semibold">Request a document</h1>
+    <FormPage title="Request a document">
       <p class="mb-4 text-sm text-muted">
         For graduates. Current students and parents request documents from their account instead.
       </p>
       <Show when={types.error}><Message tone="danger">{types.error.message}</Message></Show>
-      <Show when={!types.error && !types.latest}><p class="text-muted" role="status">Loading</p></Show>
+      <Show when={!types.error && !types.latest}><Loading /></Show>
       <Show when={!types.error && types.latest}>
         <Show
           when={types.latest.length}
@@ -93,6 +89,6 @@ export default function RequestDocument() {
           </Show>
         </Show>
       </Show>
-    </main>
+    </FormPage>
   )
 }

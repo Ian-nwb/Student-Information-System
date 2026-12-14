@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, on, Show } from 'solid-js'
 import { children, refetchChildren, selectedChild } from '../lib/children'
 import ReportCard from './academics/ReportCard'
 import Statement from './billing/Statement'
+import Loading from '../components/Loading'
 
 /** The report card or statement of the student, or of the child a parent picked, for the year in progress. */
 function MyRecord(props) {
@@ -19,7 +20,7 @@ function MyRecord(props) {
         </div>
       }
     >
-      <Show when={children.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+      <Show when={children.latest} fallback={<Loading />}>
         <Show when={shown()} fallback={<p class="panel p-4 text-muted">{props.empty}</p>}>
           <Show when={years().length > 1}>
             <select class="input mb-3 max-w-xs print:hidden" aria-label="School year" onChange={(e) => setPicked(Number(e.currentTarget.value))}>

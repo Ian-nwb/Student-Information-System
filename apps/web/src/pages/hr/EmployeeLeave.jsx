@@ -6,6 +6,7 @@ import { api } from '../../lib/api'
 import { me } from '../../lib/session'
 import Decide from './Decide'
 import { Credits, Requests } from './LeaveParts'
+import Loading from '../../components/Loading'
 
 function CreditForm(props) {
   const c = props.credit
@@ -41,7 +42,7 @@ export default function EmployeeLeave() {
     <>
       <A href="/hr/leave" class="mb-2 inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0"><ChevronLeft size={16} /> Leave</A>
       <Show when={!data.error} fallback={<p class="panel p-4 text-danger" role="alert">{data.error.message}</p>}>
-        <Show when={data.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={data.latest} fallback={<Loading />}>
           <PageHeader title={data.latest.full_name} />
           <p class="mb-4 text-sm text-muted"><span class="font-mono">{data.latest.employee_number}</span>, {data.latest.position}, {data.latest.department}</p>
           <div class="mb-2 flex items-center justify-between gap-3">

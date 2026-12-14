@@ -1,6 +1,8 @@
 import { createResource, Show } from 'solid-js'
 import { Async, PageHeader, Timetable } from '../components/ui'
+import { partName } from '../lib/academics'
 import { api } from '../lib/api'
+import { school } from '../lib/session'
 
 export default function MySchedule() {
   const [data, { refetch }] = createResource(() => api('/my/schedule'))
@@ -17,7 +19,7 @@ export default function MySchedule() {
               <>
                 <span class="block font-medium">{r.subject}</span>
                 <span class="block text-muted">
-                  {r.grade_level} {r.section}{r.room ? `, ${r.room}` : ''}{r.semester ? `, semester ${r.semester}` : ''}
+                  {r.grade_level} {r.section}{r.room ? `, ${r.room}` : ''}{r.semester ? `, ${partName(school().periods, r.semester).toLowerCase()}` : ''}
                 </span>
               </>
             )}

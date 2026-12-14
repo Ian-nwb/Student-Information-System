@@ -5,6 +5,7 @@ import { PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
 import { score, SCORES } from '../../lib/learning'
 import { can } from '../../lib/session'
+import Loading from '../../components/Loading'
 
 /** One teacher's results, for Admin, the Owner and the teacher. */
 export default function EvaluationResult() {
@@ -16,7 +17,7 @@ export default function EvaluationResult() {
     <div class="max-w-3xl">
       <A href={back} class="mb-2 inline-flex min-h-11 items-center gap-1 text-sm text-muted md:min-h-0"><ChevronLeft size={16} /> Results</A>
       <Show when={!data.error} fallback={<p class="panel p-4 text-danger" role="alert">{data.error.message}</p>}>
-        <Show when={data.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+        <Show when={data.latest} fallback={<Loading />}>
           <PageHeader title={data.latest.summary.teacher} />
           <p class="mb-4 text-sm text-muted">{data.latest.form.title}. {data.latest.summary.responses} of {data.latest.summary.students} students answered. Average {score(data.latest.summary.average)} out of 5.</p>
           <div class="panel mb-6 overflow-x-auto">

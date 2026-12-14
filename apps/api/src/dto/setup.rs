@@ -13,6 +13,13 @@ pub struct SchoolYear {
     pub ends_on: NaiveDate,
     #[validate(range(min = 0, max = MAX_CENTAVOS, message = "Enter a valid downpayment"))]
     pub downpayment_centavos: i64,
+    #[serde(default = "quarters")]
+    #[validate(range(min = 2, max = 4, message = "Choose quarters, terms or semesters"))]
+    pub periods: i16,
+}
+
+fn quarters() -> i16 {
+    4
 }
 
 #[derive(Deserialize, Validate)]

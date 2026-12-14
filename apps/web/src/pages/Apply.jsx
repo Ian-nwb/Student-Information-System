@@ -1,12 +1,12 @@
-import { A, useNavigate } from '@solidjs/router'
-import { ChevronLeft } from 'lucide-solid'
+import { useNavigate } from '@solidjs/router'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { GuardianFields, StudentFields } from '../components/PersonFields'
-import School from '../components/School'
+import { FormPage } from '../components/Front'
 import { createAction, Field, formatDate, Message } from '../components/ui'
 import { api } from '../lib/api'
 import { DOCUMENTS, STRANDS } from '../lib/enrollment'
 import { school } from '../lib/session'
+import Loading from '../components/Loading'
 
 function Section(props) {
   return (
@@ -47,11 +47,8 @@ export default function Apply() {
   }
 
   return (
-    <main class="mx-auto max-w-2xl p-4">
-      <A href="/" class="mb-3 inline-flex min-h-11 items-center gap-1 text-sm text-muted"><ChevronLeft size={16} /> Back</A>
-      <div class="mb-4"><School /></div>
-      <h1 class="mb-1 text-xl font-semibold">Enrollment application</h1>
-      <Show when={status.latest} fallback={<p class="text-muted" role="status">{status.error ? status.error.message : 'Loading'}</p>}>
+    <FormPage title="Enrollment application">
+      <Show when={status.latest} fallback={status.error ? <p class="text-danger" role="alert">{status.error.message}</p> : <Loading />}>
         <Show
           when={status.latest.open}
           fallback={<p class="panel p-4">Enrollment is closed right now. Contact the school for the next enrollment period.</p>}
@@ -124,6 +121,6 @@ export default function Apply() {
           </Show>
         </Show>
       </Show>
-    </main>
+    </FormPage>
   )
 }

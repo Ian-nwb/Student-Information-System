@@ -1,6 +1,7 @@
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { createAction, Field, formatDate, Message, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
+import Loading from '../../components/Loading'
 
 /** School-wide installment due dates. Every statement for the year follows them. */
 export default function DueDates() {
@@ -32,7 +33,7 @@ export default function DueDates() {
       <Message tone="danger">{error()}</Message>
       <Show when={year()}>
         <div class="grid gap-4 md:grid-cols-[1fr_18rem]">
-          <Show when={dates.latest} fallback={<p class="panel p-4 text-muted" role="status">Loading</p>}>
+          <Show when={dates.latest} fallback={<div class="panel"><Loading /></div>}>
             <Show when={dates.latest.length} fallback={<p class="panel p-4 text-sm text-muted">No due dates yet. The whole balance after the downpayment shows as one amount with no due date.</p>}>
               <ol class="panel divide-y divide-line self-start text-sm">
                 <For each={dates.latest}>

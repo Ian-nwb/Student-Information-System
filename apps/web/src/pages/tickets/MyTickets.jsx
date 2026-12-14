@@ -4,6 +4,7 @@ import { Async, createAction, Drawer, Field, Message, PageHeader } from '../../c
 import { api } from '../../lib/api'
 import { DEPARTMENTS, PRIORITIES } from '../../lib/tickets'
 import TicketTable from './TicketTable'
+import Loading from '../../components/Loading'
 
 function TicketForm() {
   const navigate = useNavigate()
@@ -19,7 +20,7 @@ function TicketForm() {
   }
   return (
     <Show when={!options.error} fallback={<p class="text-danger" role="alert">{options.error.message}</p>}>
-      <Show when={options.latest} fallback={<p class="text-muted" role="status">Loading</p>}>
+      <Show when={options.latest} fallback={<Loading />}>
         <form class="space-y-4" onSubmit={submit}>
           <Field label="Department" hint="Maintenance for rooms and facilities. IT for computers, internet and accounts.">
             <select class="input" name="department" required onChange={(e) => setDepartment(e.currentTarget.value)}>

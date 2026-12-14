@@ -1,7 +1,8 @@
 import { Plus } from 'lucide-solid'
-import { createResource, createSignal, Show } from 'solid-js'
+import { createResource, createSignal, For, Show } from 'solid-js'
 import { Async, Badge, createAction, DataTable, Drawer, Field, formatDate, Message, PageHeader, peso, toCentavos } from '../../components/ui'
 import { api } from '../../lib/api'
+import { PERIODS } from '../../lib/academics'
 import { can } from '../../lib/session'
 
 function YearForm(props) {
@@ -13,7 +14,7 @@ function YearForm(props) {
     const form = Object.fromEntries(new FormData(e.currentTarget))
     const downpayment = toCentavos(form.downpayment)
     if (Number.isNaN(downpayment)) return run(() => Promise.reject(new Error('Enter the downpayment as an amount, for example 5000')))
-    const body = { name: form.name, starts_on: form.starts_on, ends_on: form.ends_on, downpayment_centavos: downpayment }
+    const body = { name: form.name, starts_on: form.starts_on, ends_on: form.ends_on, downpayment_centavos: downpayment, periods: Number(form.periods) }
     run(() => (year ? api(`/setup/school-years/${year.id}`, { method: 'PUT', body }) : api('/setup/school-years', { method: 'POST', body }))).then(
       (ok) => ok && props.onSaved(),
     )
@@ -36,6 +37,11 @@ function YearForm(props) {
           <input class="input" name="ends_on" type="date" value={year?.ends_on ?? ''} required />
         </Field>
       </div>
+      <Field label="Grading periods" hint="How many times a year grades are given. DepEd schools moved to three terms in 2026-2027; a private school can keep its own. It can no longer change once there are grades or Senior High subjects.">
+        <select class="input" name="periods">
+          <For each={[4, 3, 2]}>{(n) => <option value={n} selected={n === (year?.periods ?? 4)}>{PERIODS[n]}</option>}</For>
+        </select>
+      </Field>
       <Field label="Required downpayment (PHP)" hint="Students stay Registered until this is paid.">
         <input class="input" name="downpayment" inputmode="decimal" value={year ? year.downpayment_centavos / 100 : 5000} required />
       </Field>
@@ -72,6 +78,7 @@ export default function SchoolYears() {
             columns={[
               { label: 'Name', cell: (y) => <span class="font-medium">{y.name}</span> },
               { label: 'Dates', cell: dates },
+              { label: 'Grading', cell: (y) => PERIODS[y.periods] },
               { label: 'Downpayment', cell: (y) => peso(y.downpayment_centavos) },
               { label: 'Status', cell: status },
             ]}

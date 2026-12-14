@@ -1,13 +1,13 @@
 import { A, useNavigate, useParams } from '@solidjs/router'
-import { ChevronLeft, Pencil, Plus } from 'lucide-solid'
+import { ArrowRightLeft, ChevronLeft, Pencil, Plus } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
+import MoveSection from '../../components/MoveSection'
 import { Async, Badge, createAction, DAYS, Drawer, Field, hhmm, Message, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
+import { partList, partName } from '../../lib/academics'
 import { STATUSES, statusTone } from '../../lib/enrollment'
 import { can } from '../../lib/session'
 import SectionForm from './SectionForm'
-
-const SEMESTERS = { 1: '1st semester', 2: '2nd semester' }
 
 function OfferingForm(props) {
   const offering = props.offering
@@ -20,7 +20,7 @@ function OfferingForm(props) {
     const form = Object.fromEntries(new FormData(e.currentTarget))
     const details = {
       teacher_id: form.teacher_id ? Number(form.teacher_id) : null,
-      semester: shs ? Number(form.semester) : null,
+      semester: shs && form.semester ? Number(form.semester) : null,
     }
     run(() =>
       offering
@@ -50,9 +50,10 @@ function OfferingForm(props) {
         </select>
       </Field>
       <Show when={shs}>
-        <Field label="Semester">
-          <select class="input" name="semester" required>
-            <For each={[1, 2]}>{(n) => <option value={n} selected={n === offering?.semester}>{SEMESTERS[n]}</option>}</For>
+        <Field label={props.periods === 3 ? 'Runs in' : 'Semester'}>
+          <select class="input" name="semester">
+            <Show when={props.periods === 3}><option value="">The whole year</option></Show>
+            <For each={partList(props.periods)}>{(n) => <option value={n} selected={n === offering?.semester}>{partName(props.periods, n)}</option>}</For>
           </select>
         </Field>
       </Show>
@@ -114,6 +115,12 @@ export default function SectionSchedule() {
   const [drawer, setDrawer] = createSignal(null) // { kind: 'section' | 'offering' | 'slot', offering? }
   const { error, run } = createAction()
   const close = () => setDrawer(null)
+  const periods = () => lookups.latest?.school_years.find((y) => y.id === section.latest?.school_year_id)?.periods ?? 4
+  const mover = can('enrollment.manage')
+  const [picked, setPicked] = createSignal([]) // enrollment ids
+  const pick = (id, on) => setPicked((ids) => (on ? [...ids, id] : ids.filter((i) => i !== id)))
+  const pickedStudents = () => (students.latest ?? []).filter((s) => picked().includes(s.enrollment_id))
+  const moved = () => { setPicked([]); refetchStudents(); close() }
   const saved = () => { refetch(); refetchSection(); close() }
 
   const removeSlot = (slot) =>
@@ -158,7 +165,7 @@ export default function SectionSchedule() {
                       <p class="text-sm text-muted">{o.teacher ?? 'No teacher assigned'}</p>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
-                      <Show when={o.semester}><Badge>{SEMESTERS[o.semester]}</Badge></Show>
+                      <Show when={o.semester}><Badge>{partName(periods(), o.semester)}</Badge></Show>
                       <Show when={manage}>
                         <button class="btn" onClick={() => setDrawer({ kind: 'offering', offering: o })}>Edit</button>
                         <button class="btn" onClick={() => setDrawer({ kind: 'slot', offering: o })}><Plus size={16} /> Time</button>
@@ -192,24 +199,43 @@ export default function SectionSchedule() {
         )}
       </Async>
 
-      <h2 class="mt-6 mb-2 font-semibold">
-        Class list
-        <Show when={students.latest && section.latest}>
-          <span class="ml-2 text-sm font-normal text-muted tabular-nums">{students.latest.length} of {section.latest.capacity}</span>
+      <div class="mt-6 mb-2 flex flex-wrap items-center justify-between gap-3">
+        <h2 class="font-semibold">
+          Class list
+          <Show when={students.latest && section.latest}>
+            <span class="ml-2 text-sm font-normal text-muted tabular-nums">{students.latest.length} of {section.latest.capacity}</span>
+          </Show>
+        </h2>
+        <Show when={mover && students.latest?.length}>
+          <div class="flex flex-wrap items-center gap-2">
+            <button class="btn" onClick={() => setPicked(picked().length === students.latest.length ? [] : students.latest.map((s) => s.enrollment_id))}>
+              {picked().length === students.latest.length ? 'Clear' : 'Select all'}
+            </button>
+            <button class="btn btn-primary" disabled={!picked().length} onClick={() => setDrawer({ kind: 'move' })}>
+              <ArrowRightLeft size={16} /> Move section{picked().length ? ` (${picked().length})` : ''}
+            </button>
+          </div>
         </Show>
-      </h2>
+      </div>
       <Async resource={students} refetch={refetchStudents} empty="No students registered in this section yet.">
         {(rows) => (
           <ol class="panel divide-y divide-line text-sm">
             <For each={rows()}>
               {(s, i) => (
-                <li class="grid grid-cols-[2rem_1fr_auto] items-center gap-3 px-4 py-2">
-                  <span class="text-muted tabular-nums">{i() + 1}</span>
-                  <span>
-                    <span class="block">{s.name}</span>
-                    <span class="font-mono text-xs text-muted tabular-nums">{s.student_number}{s.lrn ? `, LRN ${s.lrn}` : ''}</span>
-                  </span>
-                  <Badge tone={statusTone(s.status)}>{STATUSES[s.status]}</Badge>
+                <li>
+                  <label class="grid min-h-11 grid-cols-[auto_1fr_auto] items-center gap-3 px-4 py-2">
+                    <span class="flex items-center gap-3">
+                      <Show when={mover}>
+                        <input type="checkbox" class="size-4 accent-[var(--color-accent)]" aria-label={`Select ${s.name}`} checked={picked().includes(s.enrollment_id)} onChange={(e) => pick(s.enrollment_id, e.currentTarget.checked)} />
+                      </Show>
+                      <span class="w-5 text-muted tabular-nums">{i() + 1}</span>
+                    </span>
+                    <span>
+                      <span class="block">{s.name}</span>
+                      <span class="font-mono text-xs text-muted tabular-nums">{s.student_number}{s.lrn ? `, LRN ${s.lrn}` : ''}</span>
+                    </span>
+                    <Badge tone={statusTone(s.status)}>{STATUSES[s.status]}</Badge>
+                  </label>
                 </li>
               )}
             </For>
@@ -220,8 +246,11 @@ export default function SectionSchedule() {
       <Drawer
         open={!!drawer()}
         onClose={close}
-        title={{ section: 'Edit section', offering: drawer()?.offering ? 'Edit subject' : 'Add subject', slot: 'Add class time' }[drawer()?.kind]}
+        title={{ section: 'Edit section', offering: drawer()?.offering ? 'Edit subject' : 'Add subject', slot: 'Add class time', move: 'Move section' }[drawer()?.kind]}
       >
+        <Show when={drawer().kind === 'move'}>
+          <MoveSection students={pickedStudents()} section={section.latest} onDone={moved} />
+        </Show>
         <Show when={drawer().kind === 'section'}>
           <SectionForm
             section={section.latest}
@@ -234,6 +263,7 @@ export default function SectionSchedule() {
         <Show when={drawer().kind === 'offering'}>
           <OfferingForm
             section={section.latest}
+            periods={periods()}
             offering={drawer().offering}
             subjects={subjects.latest ?? []}
             faculty={lookups.latest?.faculty ?? []}

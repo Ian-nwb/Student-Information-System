@@ -6,7 +6,7 @@ use crate::models::academics::*;
 const NAME: &str = "s.last_name || ', ' || s.first_name || CASE WHEN s.middle_name = '' THEN '' ELSE ' ' || s.middle_name END \
      || CASE WHEN s.suffix = '' THEN '' ELSE ' ' || s.suffix END";
 
-const CLASS: &str = "SELECT o.id AS offering_id, sec.school_year_id, y.name AS school_year, sec.id AS section_id, \
+const CLASS: &str = "SELECT o.id AS offering_id, sec.school_year_id, y.name AS school_year, y.periods, sec.id AS section_id, \
      sec.name AS section, sec.grade_level_id, g.name AS grade_level, sub.code AS subject_code, sub.name AS subject_name, \
      sub.grading_group, o.semester, o.teacher_id, t.full_name AS teacher, sec.adviser_id \
      FROM class_offerings o JOIN sections sec ON sec.id = o.section_id JOIN school_years y ON y.id = sec.school_year_id \
@@ -174,11 +174,11 @@ pub async fn sheets(
           SELECT 1 FROM grade_entries ge JOIN grade_sheets x ON x.id = ge.sheet_id JOIN class_offerings xo ON xo.id = x.offering_id \
           WHERE ge.enrollment_id = e.id AND ge.grade IS NOT NULL AND x.quarter = $2 AND (x.id = gs.id OR (x.status <> 'draft' \
           AND xo.subject_id = o.subject_id AND xo.semester IS NOT DISTINCT FROM o.semester)))) AS graded \
-         FROM class_offerings o JOIN sections sec ON sec.id = o.section_id JOIN grade_levels g ON g.id = sec.grade_level_id \
-         JOIN subjects sub ON sub.id = o.subject_id LEFT JOIN users t ON t.id = o.teacher_id \
+         FROM class_offerings o JOIN sections sec ON sec.id = o.section_id JOIN school_years y ON y.id = sec.school_year_id \
+         JOIN grade_levels g ON g.id = sec.grade_level_id JOIN subjects sub ON sub.id = o.subject_id LEFT JOIN users t ON t.id = o.teacher_id \
          LEFT JOIN grade_sheets gs ON gs.offering_id = o.id AND gs.quarter = $2 \
          WHERE sec.school_year_id = $1 AND sec.grade_level_id > 0 \
-         AND (o.semester IS NULL OR o.semester = CASE WHEN $2 <= 2 THEN 1 ELSE 2 END) \
+         AND (o.semester IS NULL OR o.semester = CASE WHEN y.periods = 4 THEN ($2 + 1) / 2 ELSE $2 END) \
          AND ($3 = '' OR coalesce(gs.status, 'not_started') = $3) \
          ORDER BY sec.grade_level_id, sec.name, sub.code",
     )
@@ -339,7 +339,7 @@ pub async fn learner(db: &PgPool, enrollment_id: i64) -> sqlx::Result<Option<Lea
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT e.id AS enrollment_id, {NAME} AS name, s.lrn, s.student_number, s.sex, s.birthdate, \
          e.grade_level_id, g.name AS grade_level, e.strand, sec.id AS section_id, sec.name AS section, \
-         sec.adviser_id, u.full_name AS adviser, y.name AS school_year, e.status \
+         sec.adviser_id, u.full_name AS adviser, y.name AS school_year, y.periods, e.status \
          FROM enrollments e JOIN students s ON s.id = e.student_id JOIN grade_levels g ON g.id = e.grade_level_id \
          JOIN school_years y ON y.id = e.school_year_id LEFT JOIN sections sec ON sec.id = e.section_id \
          LEFT JOIN users u ON u.id = sec.adviser_id WHERE e.id = $1"

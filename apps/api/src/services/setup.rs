@@ -67,6 +67,14 @@ pub async fn update_school_year(
     y: dto::SchoolYear,
 ) -> Result<()> {
     check_dates(&y)?;
+    let before = repo::school_year(&app.db, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if before.periods != y.periods && repo::periods_in_use(&app.db, id).await? {
+        return Err(bad(
+            "This school year already has grades or Senior High subjects, so its grading periods can no longer change",
+        ));
+    }
     found(repo::update_school_year(&app.db, id, &y).await?)?;
     audit::insert(&app.db, actor.id, "setup.school_year.update", y.name.trim()).await?;
     Ok(())
@@ -206,11 +214,28 @@ pub async fn update_section(
 
 // Offerings (teaching loads) and the weekly schedule
 
-async fn check_offering(app: &App, grade_level_id: i32, d: &dto::OfferingDetails) -> Result<()> {
+async fn check_offering(
+    app: &App,
+    school_year_id: i64,
+    grade_level_id: i32,
+    d: &dto::OfferingDetails,
+) -> Result<()> {
+    let periods = repo::school_year(&app.db, school_year_id)
+        .await?
+        .ok_or(AppError::NotFound)?
+        .periods;
+    let parts = if periods == 3 { 3 } else { 2 };
     match (d.semester, is_senior_high(grade_level_id)) {
-        (None, true) => return Err(bad("Choose the semester for a Senior High subject")),
-        (Some(_), false) => return Err(bad("Only Senior High subjects run by semester")),
-        (Some(s), true) if !(1..=2).contains(&s) => return Err(bad("The semester must be 1 or 2")),
+        // With terms, Senior High subjects can also run the whole year.
+        (None, true) if periods != 3 => {
+            return Err(bad("Choose the semester for a Senior High subject"));
+        }
+        (Some(_), false) => {
+            return Err(bad("Only Senior High subjects run for a part of the year"));
+        }
+        (Some(s), true) if !(1..=parts).contains(&s) => {
+            return Err(bad("The school year does not have that semester or term"));
+        }
         _ => {}
     }
     if let Some(teacher) = d.teacher_id
@@ -231,11 +256,19 @@ pub async fn create_offering(app: &App, actor: &User, o: dto::NewOffering) -> Re
     if subject.grade_level_id != section.grade_level_id {
         return Err(bad("That subject belongs to a different grade level"));
     }
-    check_offering(app, section.grade_level_id, &o.details).await?;
+    check_offering(
+        app,
+        section.school_year_id,
+        section.grade_level_id,
+        &o.details,
+    )
+    .await?;
     let id = repo::insert_offering(&app.db, &o)
         .await
         .map_err(|e| match AppError::from(e) {
-            AppError::Conflict(_) => bad("This section already has that subject for that semester"),
+            AppError::Conflict(_) => {
+                bad("This section already has that subject for that part of the year")
+            }
             other => other,
         })?;
     audit::insert(
@@ -262,7 +295,7 @@ pub async fn update_offering(
     let section = repo::section(&app.db, offering.section_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    check_offering(app, section.grade_level_id, &d).await?;
+    check_offering(app, section.school_year_id, section.grade_level_id, &d).await?;
 
     let mut tx = app.db.begin().await?;
     repo::lock_schedule(&mut tx, section.school_year_id).await?;
