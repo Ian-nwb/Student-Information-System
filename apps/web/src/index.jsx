@@ -27,6 +27,7 @@ const MyBills = lazy(() => import('./pages/MyRecords').then((m) => ({ default: m
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'))
 const Account = lazy(() => import('./pages/Account'))
 const AuditLog = lazy(() => import('./pages/AuditLog'))
+const SchoolSettings = lazy(() => import('./pages/SchoolSettings'))
 const Branding = lazy(() => import('./pages/Branding'))
 const MaintenanceMode = lazy(() => import('./pages/MaintenanceMode'))
 const Notifications = lazy(() => import('./pages/Notifications'))
@@ -187,6 +188,7 @@ function App() {
         <Route path="/account" component={guard(Account)} />
         <Route path="/notifications" component={guard(Notifications)} />
         <Route path="/users" component={guard(Users, 'users.manage')} />
+        <Route path="/school-settings" component={guard(SchoolSettings, 'settings.manage')} />
         <Route path="/branding" component={guard(Branding, 'settings.manage')} />
         <Route path="/audit-log" component={guard(AuditLog, 'audit.view')} />
         <Route path="/maintenance" component={guard(MaintenanceMode, 'maintenance.manage')} />

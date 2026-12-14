@@ -21,6 +21,7 @@ Status of the build plan in the README, the order of the remaining work, and the
 | Grading periods | Four quarters, three terms or two semesters, chosen for each school year; Grades page filtered by grade level, section, subject or teacher |
 | Grading rules | Component weights and transmutation chosen per school year; the 2015 order built in, the 2026 order provisional until confirmed |
 | Printed records | Form 137 (SF10), certified copy of SF9 and the certificates of enrollment, good moral character, grades and graduation, filled in from the records; signatories and DepEd details under School branding |
+| School settings | One page that lists what the school still has to fill in, with a link to each page that sets it |
 | Audit log | Tickets and sign-ins added, with filters by area, person and date |
 | Look and phones | Front page with sign-in, live enrollment dates and document fees; campus photo, seal and two school colors; staff start page with the work waiting; Grades and Bills in the phone bar; sortable tables; every page checked at 360px |
 

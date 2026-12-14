@@ -12,7 +12,7 @@ Order and size are in `docs/Roadmap.md`.
 
 - [ ] **Confirm DepEd's 2026 grading rules.** The numbers entered for DepEd Order 15, s. 2026 come from news and teacher sites, which disagree on some subject groups, so they are marked provisional and no school year uses them yet. Compare them with the official text under School setup, Grading rules, then choose them for the school year before classes start.
 - [ ] **A trial deployment on Render**, with the database in the same region as the app.
-- [ ] **Each school's own settings:** name, logo, campus photo, colors and contact details under School branding; payment details and receipt wording; `SMTP_FROM`, SMTP and Cloudinary keys; contribution and tax tables confirmed by an accountant.
+- [ ] **Each school's own settings.** Administration, School settings lists what is still missing and links to each page: name, logo, campus photo, colors and contact details under School branding; payment details and receipt wording; `SMTP_FROM`, SMTP and Cloudinary keys; contribution and tax tables confirmed by an accountant.
 
 **After launch**
 

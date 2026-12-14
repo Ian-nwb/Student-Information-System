@@ -8,7 +8,7 @@ use crate::{
     App, dto,
     error::{AppError, Result},
     middleware::Auth,
-    models::Settings,
+    models::{Settings, SetupStatus},
     repositories::settings,
     services::{email, settings as service},
 };
@@ -30,6 +30,24 @@ pub async fn public(app: web::Data<App>) -> Result<HttpResponse> {
         settings,
         can_email: email::enabled(&app),
         periods: periods.unwrap_or(4),
+    }))
+}
+
+#[derive(Serialize)]
+struct Status {
+    #[serde(flatten)]
+    setup: SetupStatus,
+    email: bool,
+    file_storage: bool,
+}
+
+/// What is still missing before the school can use the system.
+pub async fn status(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    Ok(HttpResponse::Ok().json(Status {
+        setup: settings::status(&app.db).await?,
+        email: email::enabled(&app),
+        file_storage: app.config.cloudinary.is_some(),
     }))
 }
 

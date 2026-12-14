@@ -2,7 +2,7 @@ use sqlx::PgPool;
 
 use crate::{
     dto::{Branding, Records},
-    models::{RecordSettings, Settings},
+    models::{RecordSettings, Settings, SetupStatus},
 };
 
 pub async fn get(db: &PgPool) -> sqlx::Result<Settings> {
@@ -19,6 +19,30 @@ pub async fn current_periods(db: &PgPool) -> sqlx::Result<Option<i16>> {
     sqlx::query_scalar("SELECT periods FROM school_years WHERE is_current")
         .fetch_optional(db)
         .await
+}
+
+pub async fn status(db: &PgPool) -> sqlx::Result<SetupStatus> {
+    sqlx::query_as(
+        "SELECT s.school_name NOT IN ('', 'Your School Name') AS school_name, s.address <> '' AS address, \
+         s.contact_email <> '' AND s.contact_phone <> '' AS contact, s.logo_url IS NOT NULL AS logo, \
+         s.cover_url IS NOT NULL AS cover, s.head_name <> '' AND s.registrar_name <> '' AS signatories, \
+         s.deped_school_id <> '' AS deped_school_id, \
+         s.bank_account_number <> '' OR s.payment_qr_file_id IS NOT NULL AS payment_channel, \
+         s.receipt_tin <> '' AND s.receipt_header <> '' AS receipt, y.name AS school_year, \
+         EXISTS (SELECT 1 FROM sections WHERE school_year_id = y.id) AS sections, \
+         ARRAY(SELECT g.name FROM grade_levels g \
+               WHERE EXISTS (SELECT 1 FROM sections c WHERE c.school_year_id = y.id AND c.grade_level_id = g.id) \
+                 AND NOT EXISTS (SELECT 1 FROM fee_items f WHERE f.school_year_id = y.id AND f.grade_level_id = g.id) \
+               ORDER BY g.id) AS grades_without_fees, \
+         EXISTS (SELECT 1 FROM due_dates WHERE school_year_id = y.id) AS due_dates, \
+         y.enrollment_closes_on IS NOT NULL AS enrollment_period, \
+         EXISTS (SELECT 1 FROM holidays WHERE day BETWEEN y.starts_on AND y.ends_on) AS holidays, \
+         COALESCE((SELECT NOT provisional FROM grading_rules WHERE id = y.grading_rules_id), false) AS grading_rules, \
+         (SELECT max(created_at) FROM audit_logs WHERE action = 'payroll.rates') AS tax_tables_saved_at \
+         FROM settings s LEFT JOIN school_years y ON y.is_current",
+    )
+    .fetch_one(db)
+    .await
 }
 
 pub async fn records(db: &PgPool) -> sqlx::Result<RecordSettings> {

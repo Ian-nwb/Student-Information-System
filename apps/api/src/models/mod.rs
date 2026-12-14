@@ -57,6 +57,32 @@ pub struct RecordSettings {
     pub registrar_name: String,
 }
 
+/// What a school has filled in so far. Nothing here is the value itself.
+#[derive(sqlx::FromRow, Serialize)]
+pub struct SetupStatus {
+    pub school_name: bool,
+    pub address: bool,
+    pub contact: bool,
+    pub logo: bool,
+    pub cover: bool,
+    pub signatories: bool,
+    pub deped_school_id: bool,
+    pub payment_channel: bool,
+    pub receipt: bool,
+    /// The current school year, which the rest of the list is about.
+    pub school_year: Option<String>,
+    pub sections: bool,
+    /// Grade levels that have a section but no fees, in order.
+    pub grades_without_fees: Vec<String>,
+    pub due_dates: bool,
+    pub enrollment_period: bool,
+    pub holidays: bool,
+    /// False while the year follows rules nobody compared with the official text.
+    pub grading_rules: bool,
+    /// When someone last saved the contribution and tax tables.
+    pub tax_tables_saved_at: Option<DateTime<Utc>>,
+}
+
 #[derive(sqlx::FromRow, Serialize)]
 pub struct AuditLog {
     pub id: i64,

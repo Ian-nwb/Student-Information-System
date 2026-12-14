@@ -5468,6 +5468,48 @@ async fn reports_add_up(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn school_settings_list_what_is_missing(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    let path = "/api/settings/status";
+    // A new installation has a name to change and no school year.
+    let new = crate::repositories::settings::status(&db).await.unwrap();
+    assert!(!new.school_name && !new.payment_channel && !new.sections && !new.grading_rules);
+    assert!(new.school_year.is_none() && new.tax_tables_saved_at.is_none());
+
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let admin = sign_in!(srv, "ramon.bautista@example.com", PASSWORD);
+    let registrar = sign_in!(srv, "liza.mendoza@example.com", PASSWORD);
+    assert_eq!(call!(srv, GET, path, NONE, None::<Value>).0, 401);
+    assert_eq!(call!(srv, GET, path, registrar, None::<Value>).0, 403);
+    let (status, s, _) = call!(srv, GET, path, admin, None::<Value>);
+    assert_eq!(status, 200, "{s}");
+    for key in [
+        "sections",
+        "due_dates",
+        "enrollment_period",
+        "holidays",
+        "grading_rules",
+    ] {
+        assert_eq!(s[key], true, "{key}: {s}");
+    }
+    assert_eq!(s["grades_without_fees"], json!([]));
+
+    // Fees and rules are those of the current school year.
+    sqlx::raw_sql(
+        "DELETE FROM fee_items WHERE grade_level_id = (SELECT id FROM grade_levels WHERE name = 'Grade 7') \
+           AND school_year_id = (SELECT id FROM school_years WHERE is_current); \
+         UPDATE school_years SET grading_rules_id = 2 WHERE is_current",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let (_, s, _) = call!(srv, GET, path, admin, None::<Value>);
+    assert_eq!(s["grades_without_fees"], json!(["Grade 7"]));
+    assert_eq!(s["grading_rules"], false);
+}
+
+#[sqlx::test]
 async fn printed_records_and_grading_rules(db: PgPool) {
     let app = start(db.clone(), true).await;
     crate::seed::run(&app, PASSWORD.into()).await.unwrap();

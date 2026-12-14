@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, Percent, BookOpenText, CircleUserRound, ChartNoAxesColumn, HandCoins, ListChecks, Inbox, Library, LifeBuoy, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Users, Wrench } from 'lucide-solid'
+import { Banknote, Percent, BookOpenText, CircleUserRound, ChartNoAxesColumn, HandCoins, ListChecks, Inbox, Library, LifeBuoy, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Settings, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut, STAFF } from '../lib/session'
 import ChildSwitcher from './ChildSwitcher'
@@ -47,6 +47,7 @@ const NAV = [
   { group: 'School setup', href: '/setup/rooms', label: 'Rooms', icon: DoorOpen, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/fees', label: 'Fees', icon: Banknote, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/holidays', label: 'Holidays', icon: CalendarFold, permission: 'holidays.manage' },
+  { group: 'Administration', href: '/school-settings', label: 'School settings', icon: Settings, permission: 'settings.manage' },
   { group: 'Administration', href: '/classes', label: 'Class pages', icon: BookOpenText, permission: 'lms.manage', end: false },
   { group: 'Administration', href: '/evaluations', label: 'Faculty evaluation', icon: MessageSquareText, permission: 'evaluation.manage', end: false },
   { group: 'Administration', href: '/users', label: 'Users', icon: Users, permission: 'users.manage' },

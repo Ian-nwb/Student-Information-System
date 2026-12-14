@@ -81,6 +81,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
         )
         .route("/audit-logs", web::get().to(users::audit_log))
         .route("/settings/branding", web::put().to(settings::branding))
+        .route("/settings/status", web::get().to(settings::status))
         .route("/settings/logo", web::post().to(settings::logo))
         .route("/settings/records", web::get().to(settings::records))
         .route("/settings/records", web::put().to(settings::set_records))
