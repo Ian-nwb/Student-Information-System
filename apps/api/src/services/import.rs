@@ -38,11 +38,17 @@ pub struct Checked {
     pub problems: Vec<Problem>,
 }
 
-/// "Grade 7", "g7" and "7" are 7; "Kinder" and "K" are 0.
+/// "Grade 7", "g7" and "7" are 7. Nursery is -2, Kinder 1 is -1, and Kinder 2, also
+/// written Kinder, K or Prep, is 0.
 fn parse_grade(text: &str) -> Option<i32> {
     let text = text.trim().to_lowercase();
-    if ["k", "kinder", "kindergarten"].contains(&text.as_str()) {
-        return Some(0);
+    let plain: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
+    match plain.as_str() {
+        "nursery" | "n" => return Some(-2),
+        "kinder1" | "kindergarten1" | "k1" => return Some(-1),
+        "k" | "kinder" | "kindergarten" | "kinder2" | "kindergarten2" | "k2" | "prep"
+        | "preparatory" | "kinder2prep" | "kinder2preparatory" => return Some(0),
+        _ => {}
     }
     let number = text.trim_start_matches("grade").trim_start_matches('g');
     number.trim().parse().ok().filter(|n| (1..=12).contains(n))
@@ -371,6 +377,10 @@ mod tests {
         assert_eq!(parse_grade("Grade 7"), Some(7));
         assert_eq!(parse_grade(" g10 "), Some(10));
         assert_eq!(parse_grade("Kinder"), Some(0));
+        assert_eq!(parse_grade("Kinder 2 (Prep)"), Some(0));
+        assert_eq!(parse_grade("Kinder 2/Preparatory"), Some(0));
+        assert_eq!(parse_grade("kinder 1"), Some(-1));
+        assert_eq!(parse_grade("Nursery"), Some(-2));
         assert_eq!(parse_grade("13"), None);
         assert_eq!(parse_amount("₱12,500.5"), Some(1250050));
         assert_eq!(parse_amount("0"), Some(0));

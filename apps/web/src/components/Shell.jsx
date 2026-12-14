@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, Percent, BookOpenText, CircleUserRound, ChartNoAxesColumn, HandCoins, ListChecks, Inbox, Library, LifeBuoy, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, LayoutGrid, LogOut, Menu, Palette, ScrollText, Settings, Users, Wrench } from 'lucide-solid'
+import { Banknote, Percent, BookOpenText, CircleUserRound, ChartNoAxesColumn, HandCoins, ListChecks, Inbox, Library, LifeBuoy, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, Layers, LayoutGrid, LogOut, Menu, Palette, ScrollText, Settings, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut, STAFF } from '../lib/session'
 import ChildSwitcher from './ChildSwitcher'
@@ -41,6 +41,7 @@ const NAV = [
   { group: 'Reports', href: '/reports/collections', label: 'Collection report', icon: HandCoins, permission: 'billing.view' },
   { group: 'Reports', href: '/reports/tickets', label: 'Ticket summary', icon: ListChecks, permission: ['tickets.maintenance', 'tickets.it'] },
   { group: 'School setup', href: '/setup/school-years', label: 'School years', icon: CalendarRange, permission: 'setup.view' },
+  { group: 'School setup', href: '/setup/grade-levels', label: 'Grade levels', icon: Layers, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/sections', label: 'Sections and schedules', icon: LayoutGrid, permission: 'setup.view', end: false },
   { group: 'School setup', href: '/setup/subjects', label: 'Subjects', icon: BookOpen, permission: 'setup.view' },
   { group: 'School setup', href: '/setup/grading-rules', label: 'Grading rules', icon: Percent, permission: 'setup.view' },

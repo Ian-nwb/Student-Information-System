@@ -44,7 +44,7 @@ export default function MyClasses() {
                     </span>
                     <span class="flex items-center gap-3"><span class="text-sm text-muted tabular-nums">{c.students} learners</span><A href={`/classes/${c.offering_id}`} class="btn">Class page</A></span>
                   </div>
-                  <Show when={c.grade_level_id > 0} fallback={<p class="text-sm text-muted">Kinder progress is not recorded as numeric grades.</p>}>
+                  <Show when={c.grade_level_id > 0} fallback={<p class="text-sm text-muted">Nursery and Kinder progress is not recorded as numeric grades.</p>}>
                     <div class="flex flex-wrap gap-2">
                       <For each={c.sheets}>
                         {([q, status]) => (

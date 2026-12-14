@@ -41,6 +41,7 @@ const Rooms = lazy(() => import('./pages/setup/Rooms'))
 const Fees = lazy(() => import('./pages/setup/Fees'))
 const Enrollments = lazy(() => import('./pages/enrollment/Enrollments'))
 const PrintRecord = lazy(() => import('./pages/records/PrintRecord'))
+const GradeLevels = lazy(() => import('./pages/setup/GradeLevels'))
 const GradingRules = lazy(() => import('./pages/setup/GradingRules'))
 const ImportStudents = lazy(() => import('./pages/enrollment/ImportStudents'))
 const EnrollmentDetail = lazy(() => import('./pages/enrollment/EnrollmentDetail'))
@@ -199,6 +200,7 @@ function App() {
         <Route path="/grades" component={guard(Grades, 'grades.view')} />
         <Route path="/report-cards/:id" component={guard(ReportCard)} />
         <Route path="/setup/school-years" component={guard(SchoolYears, 'setup.view')} />
+        <Route path="/setup/grade-levels" component={guard(GradeLevels, 'setup.view')} />
         <Route path="/setup/sections" component={guard(Sections, 'setup.view')} />
         <Route path="/setup/sections/:id" component={guard(SectionSchedule, 'setup.view')} />
         <Route path="/setup/subjects" component={guard(Subjects, 'setup.view')} />

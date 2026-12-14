@@ -4,7 +4,10 @@ use crate::{
     App,
     dto::setup as dto,
     error::{AppError, Result},
-    models::{User, setup::SchoolYear},
+    models::{
+        User,
+        setup::{GradeLevel, SchoolYear},
+    },
     repositories::{
         audit,
         setup::{self as repo, Booking, Clash, Table},
@@ -233,7 +236,38 @@ async fn check_section(app: &App, grade_level_id: i32, d: &dto::SectionDetails) 
     Ok(())
 }
 
+/// Turning a level off hides it from new applications, re-enrollment and new
+/// sections. Its records stay, and so do the students already in it.
+pub async fn set_grade_levels(app: &App, actor: &User, ids: &[i32]) -> Result<()> {
+    let names: Vec<_> = repo::grade_levels(&app.db)
+        .await?
+        .into_iter()
+        .filter(|g| ids.contains(&g.id))
+        .map(|g| g.name)
+        .collect();
+    if names.is_empty() {
+        return Err(bad("Choose at least one grade level"));
+    }
+    repo::set_offered(&app.db, ids).await?;
+    audit::insert(
+        &app.db,
+        actor.id,
+        "setup.grade_levels",
+        &format!("Offered: {}", names.join(", ")),
+    )
+    .await?;
+    Ok(())
+}
+
+/// The grade level, if the school offers it.
+pub async fn offered(app: &App, grade_level_id: i32) -> Result<GradeLevel> {
+    repo::offered_grade_level(&app.db, grade_level_id)
+        .await?
+        .ok_or_else(|| bad("The school does not offer this grade level"))
+}
+
 pub async fn create_section(app: &App, actor: &User, s: dto::NewSection) -> Result<i64> {
+    offered(app, s.grade_level_id).await?;
     check_section(app, s.grade_level_id, &s.details).await?;
     let id = repo::insert_section(&app.db, &s).await?;
     audit::insert(

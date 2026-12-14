@@ -16,9 +16,6 @@ export const docRef = (id) => `DOC-${String(id).padStart(6, '0')}`
 
 export const feeText = (centavos) => (centavos ? peso(centavos) : 'Free')
 
-export const offerText = (t) =>
-  `${t.name}, ${feeText(t.fee_centavos).toLowerCase()}, ${t.processing_days} school ${t.processing_days === 1 ? 'day' : 'days'}`
-
 /** What happens next, in the requester's terms. */
 export function nextStep(r) {
   const by = r.ready_on ? ` Expected on ${formatDate(r.ready_on)}.` : ''

@@ -1977,17 +1977,17 @@ async fn document_requests(app: &App, registrar: &User, cashier: &User) -> Resul
     .await?;
     let ask = |child: usize, kind: usize, purpose: &str| {
         let request = dto::documents::NewRequest {
-            document_type_id: types[kind],
+            document_type_ids: vec![types[kind]],
             purpose: purpose.into(),
         };
         documents::request(app, &parent, children[child], request)
     };
-    let released = ask(0, 2, "Barangay scholarship application").await?;
+    let released = ask(0, 2, "Barangay scholarship application").await?[0];
     documents::approve(app, registrar, released, None).await?;
     documents::record_cash(app, cashier, released, "").await?;
     documents::advance(app, registrar, released, "ready").await?;
     documents::advance(app, registrar, released, "released").await?;
-    let to_verify = ask(1, 3, "Math contest requirement").await?;
+    let to_verify = ask(1, 3, "Math contest requirement").await?[0];
     documents::approve(app, registrar, to_verify, None).await?;
     let proof = billing::Upload {
         method: "qr".into(),
@@ -2010,7 +2010,7 @@ async fn document_requests(app: &App, registrar: &User, cashier: &User) -> Resul
         documents::request_as_graduate(
             app,
             dto::documents::GraduateRequest {
-                document_type_id: types[if n == 0 { 0 } else { 5 }],
+                document_type_ids: vec![types[if n == 0 { 0 } else { 5 }]],
                 purpose: "College admission".into(),
                 email: email_of(&full_name),
                 full_name,

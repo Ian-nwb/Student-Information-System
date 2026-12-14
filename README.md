@@ -1,6 +1,6 @@
 # Student Information System
 
-An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
+An all-in-one school management system for a small private school, from Nursery to Grade 12 or any part of it (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
 > Status: Phases 1 to 10 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, overtime and night differential, 13th month pay and bonuses, tax-free allowances, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Phase 9 covers maintenance and IT tickets with a queue per department, assignment, comments and notifications. Phase 10 covers CSV download on the data tables, the printable class list, enrollment summary, collection report and ticket summary, and the Owner dashboard. Parents with several children switch between them from the top bar. Built after those phases: correcting student and guardian details, moving students between sections, importing the students a school already has, the account page with a password change, forgotten passwords by email, correcting the email of an account, sortable tables, the demo reset, and the two school colors with a campus photo. The user guide for every role is in `docs/User-Guide.pdf`. What is left is listed next.
 
@@ -25,7 +25,7 @@ Order and size are in `docs/Roadmap.md`.
 - [ ] Email to families when grades are released. It is an in-app notification today.
 - [ ] Dates for each quarter, term or semester. The current one is found by dividing the school year into equal parts.
 - [ ] Sorting by heading in lists that are split into pages.
-- [ ] Kindergarten checklist report in place of numeric grades.
+- [ ] Nursery and Kinder checklist report in place of numeric grades.
 - [ ] MAPEH graded by component (Music, Arts, PE, Health) on the SF9.
 - [ ] Class record with one column per activity, next to the summary of totals.
 - [ ] Excel (.xlsx) upload for the attendance import. It takes CSV today.
@@ -137,7 +137,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 ## Modules
 
 ### Public pages (no login)
-- **Landing page:** the campus photo beside the sign-in form, a band while enrollment is open with its closing date, what each service needs, the document fees, and the school's contact details. Everything on it comes from branding and the live settings. No marketing sections.
+- **Landing page:** the campus photo beside the sign-in form, a band while enrollment is open with its closing date, what each service needs, and the school's contact details. Everything on it comes from branding and the live settings. No marketing sections.
   - Until the school uploads them, a seal drawn from its name stands in for the logo, and public-domain photos of a school for the campus (sources in `apps/web/src/assets/CREDITS.md`).
 - **Apply for enrollment:** the application form for new students and transferees.
 - **Graduate document request:** see Document requests.
@@ -145,7 +145,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 
 ### 1. Enrollment
 - Online application for new students and transferees (from the landing page) and returning students (from their portal), with a data privacy consent (RA 10173) the guardian must accept.
-- Requirements: PSA birth certificate, previous report card (SF9), good moral certificate, 2x2 photo. Kinder applicants submit only the birth certificate and photo.
+- Requirements: PSA birth certificate, previous report card (SF9), good moral certificate, 2x2 photo. Nursery and Kinder applicants submit only the birth certificate and photo.
 - The Registrar picks how requirements are submitted for the enrollment period:
   - **Onsite only:** applicants see the list of documents to bring; the Registrar ticks each one as received.
   - **Online only:** applicants upload each document; the Registrar verifies each upload.
@@ -176,7 +176,8 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Student record keeps the 12-digit LRN (Learner Reference Number) alongside the school's own student number (`2026-00001`). Students sign in with their student number or email.
 
 ### 2. Academics and grades
-- Grade levels: Kinder to Grade 10 (Junior High) and Grades 11–12 (Senior High). Senior High has strands (STEM, ABM, HUMSS, GAS, TVL).
+- Grade levels: Nursery, Kinder 1, Kinder 2 (Prep), Grades 1–6, Grades 7–10 (Junior High) and Grades 11–12 (Senior High). Senior High has strands (STEM, ABM, HUMSS, GAS, TVL).
+  - Each school ticks the levels it offers under School setup, Grade levels. The others do not show on the application form, in re-enrollment or in new sections; a school with Junior High only turns the rest off. Records already in a level stay.
 - Each school year is graded in four quarters, three terms (the DepEd calendar from 2026-2027) or two semesters. The class records, the Grades page and the report card follow the choice.
   - With quarters, Senior High runs two semesters of two quarters each, with an average for each semester. With terms, a Senior High subject runs for one term or the whole year.
   - The choice is fixed once the year has grades or Senior High subjects.
@@ -185,7 +186,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Admin creates sections with a capacity and adviser, builds the class schedule (subject, teacher, room, day, time), and assigns teaching loads. The system blocks schedule conflicts for the same teacher, room, or section.
 - DepEd K-12 grading: Written Works, Performance Tasks, and Quarterly Assessment, weighted per subject group, converted using the DepEd transmutation table. Passing grade is 75.
 - Grade flow: faculty `Draft` → `Submitted` → Registrar `Locked` → `Released`. Students and parents only see a quarter's grades after release. Changes after locking go through the Registrar and are logged.
-- Each subject has a grading group, which the rules of the school year give its weights. Kindergarten is not given numeric grades.
+- Each subject has a grading group, which the rules of the school year give its weights. Nursery and Kinder are not given numeric grades.
 - Report card (SF9) printed or saved as PDF from the browser; families see released quarters only, staff also see locked ones.
 - Shortcut: the class record is the DepEd summary (raw totals per component against the highest possible score), not one column per activity. Add per-activity columns if teachers ask to keep every quiz in the system.
 - Shortcut: MAPEH is graded as one subject, not as four components. Split it if a school needs the component grades on the SF9.
@@ -226,6 +227,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 ### 5. Document requests
 - Documents: Form 137 (SF10), certified true copy of SF9, certificate of enrollment, certificate of good moral character, certificate of grades, certificate of graduation.
 - Registrar sets the fee and processing days per document type. A document is offered once its fee is set; 0 means free, and blank stops offering it. A request keeps the fee it was sent with.
+- Several documents can be ticked in one form. Each becomes its own request with its own reference number, since fees, release dates and receipts differ.
 - **Current students and parents** request from the portal. Flow: `Requested` → `For Payment` → `Processing` → `Ready for Release` → `Released`. Payment uses the same three methods as billing and is verified by the Cashier.
 - **Graduates** have no account. They use the public request form on the landing page: old student number, full name, birthdate, email, contact number, document, and purpose.
   - The Registrar matches the request to the student record. Requests that do not match are rejected with an email.

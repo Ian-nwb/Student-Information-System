@@ -106,10 +106,10 @@ async fn class_for(app: &App, auth: &Auth, offering_id: i64) -> Result<(Class, b
 }
 
 fn check_quarter(class: &Class, quarter: i16) -> Result<()> {
-    if class.grade_level_id == 0 {
-        // shortcut: Kinder has no numeric grades; its checklist report is not built yet.
+    if class.grade_level_id <= 0 {
+        // shortcut: Nursery and Kinder have no numeric grades; their checklist report is not built yet.
         return Err(bad(
-            "Kinder progress is reported on the Kindergarten checklist, not in quarterly grades",
+            "Nursery and Kinder progress is reported on a checklist, not in quarterly grades",
         ));
     }
     if !quarters(class.semester, class.periods).contains(&quarter) {

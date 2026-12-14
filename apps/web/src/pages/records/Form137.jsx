@@ -37,7 +37,7 @@ function Year(props) {
         <Line label="School year" value={l().school_year} />
         <Line label="Adviser" value={l().adviser} />
       </div>
-      <Show when={l().grade_level_id > 0} fallback={<p class="px-2 py-2">Kindergarten. Progress is reported on the Kindergarten checklist, without numeric grades.</p>}>
+      <Show when={l().grade_level_id > 0} fallback={<p class="px-2 py-2">Progress is reported on a checklist, without numeric grades.</p>}>
         <div class="overflow-x-auto">
           <table class="w-full">
             <thead>

@@ -30,11 +30,27 @@ pub async fn lookups(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
     auth.require(VIEW)?;
     Ok(HttpResponse::Ok().json(json!({
         "school_years": repo::school_years(&app.db).await?,
-        "grade_levels": repo::grade_levels(&app.db).await?,
+        "grade_levels": repo::known_grade_levels(&app.db).await?,
         "rooms": repo::rooms(&app.db).await?,
         "faculty": repo::faculty(&app.db).await?,
         "grading_rules": repo::grading_rules(&app.db).await?,
     })))
+}
+
+pub async fn grade_levels(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
+    auth.require(VIEW)?;
+    Ok(HttpResponse::Ok().json(repo::grade_level_use(&app.db).await?))
+}
+
+pub async fn set_grade_levels(
+    auth: Auth,
+    app: web::Data<App>,
+    body: web::Json<dto::Offered>,
+) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    check(&body.0)?;
+    service::set_grade_levels(&app, &auth.user, &body.offered).await?;
+    Ok(HttpResponse::NoContent().finish())
 }
 
 pub async fn set_grading_rules(
@@ -292,6 +308,8 @@ pub async fn my_schedule(auth: Auth, app: web::Data<App>) -> Result<HttpResponse
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/setup/lookups", web::get().to(lookups))
+        .route("/setup/grade-levels", web::get().to(grade_levels))
+        .route("/setup/grade-levels", web::put().to(set_grade_levels))
         .route(
             "/setup/grading-rules/{id}",
             web::put().to(set_grading_rules),

@@ -35,8 +35,8 @@ pub async fn graduate_request(
     app.limiter
         .check("document", limiter::client(&req), 5, HOUR)?;
     check(&body.0)?;
-    let reference = service::request_as_graduate(&app, body.0).await?;
-    Ok(HttpResponse::Created().json(json!({ "reference": reference })))
+    let references = service::request_as_graduate(&app, body.0).await?;
+    Ok(HttpResponse::Created().json(json!({ "references": references })))
 }
 
 // Families
@@ -58,8 +58,8 @@ pub async fn request(
     app.limiter
         .check("my-document", auth.user.id.to_string(), 20, HOUR)?;
     check(&body.0)?;
-    let request = service::request(&app, &auth.user, *id, body.0).await?;
-    Ok(HttpResponse::Created().json(json!({ "id": request })))
+    let ids = service::request(&app, &auth.user, *id, body.0).await?;
+    Ok(HttpResponse::Created().json(json!({ "ids": ids })))
 }
 
 pub async fn submit_payment(

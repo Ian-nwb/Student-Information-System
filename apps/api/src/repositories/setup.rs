@@ -4,8 +4,8 @@ use sqlx::{PgConnection, PgPool};
 use crate::{
     dto::setup as dto,
     models::setup::{
-        FeeItem, GradeLevel, GradingRules, GradingWeight, Offering, Person, Room, SchoolYear,
-        Section, Slot, Subject, TimetableRow,
+        FeeItem, GradeLevel, GradeLevelUse, GradingRules, GradingWeight, Offering, Person, Room,
+        SchoolYear, Section, Slot, Subject, TimetableRow,
     },
 };
 
@@ -150,9 +150,47 @@ pub async fn set_current_school_year(tx: &mut PgConnection, id: i64) -> sqlx::Re
 // Grade levels, subjects, rooms, faculty
 
 pub async fn grade_levels(db: &PgPool) -> sqlx::Result<Vec<GradeLevel>> {
-    sqlx::query_as("SELECT id, name, stage FROM grade_levels ORDER BY id")
+    sqlx::query_as("SELECT id, name, stage, offered FROM grade_levels ORDER BY id")
         .fetch_all(db)
         .await
+}
+
+/// The levels staff pick from: those offered, and any that still has records.
+pub async fn known_grade_levels(db: &PgPool) -> sqlx::Result<Vec<GradeLevel>> {
+    sqlx::query_as(
+        "SELECT id, name, stage, offered FROM grade_levels g WHERE offered \
+         OR EXISTS (SELECT 1 FROM sections WHERE grade_level_id = g.id) \
+         OR EXISTS (SELECT 1 FROM enrollments WHERE grade_level_id = g.id) ORDER BY id",
+    )
+    .fetch_all(db)
+    .await
+}
+
+pub async fn grade_level_use(db: &PgPool) -> sqlx::Result<Vec<GradeLevelUse>> {
+    sqlx::query_as(
+        "SELECT g.id, g.name, g.stage, g.offered, \
+         (SELECT count(*) FROM sections s WHERE s.grade_level_id = g.id AND s.school_year_id = y.id) AS sections, \
+         (SELECT count(*) FROM enrollments e WHERE e.grade_level_id = g.id AND e.school_year_id = y.id \
+          AND e.status IN ('registered', 'enrolled')) AS students \
+         FROM grade_levels g LEFT JOIN school_years y ON y.is_current ORDER BY g.id",
+    )
+    .fetch_all(db)
+    .await
+}
+
+pub async fn offered_grade_level(db: &PgPool, id: i32) -> sqlx::Result<Option<GradeLevel>> {
+    sqlx::query_as("SELECT id, name, stage, offered FROM grade_levels WHERE id = $1 AND offered")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+pub async fn set_offered(db: &PgPool, ids: &[i32]) -> sqlx::Result<()> {
+    sqlx::query("UPDATE grade_levels SET offered = id = ANY($1)")
+        .bind(ids)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 pub async fn subjects(db: &PgPool, grade_level_id: Option<i32>) -> sqlx::Result<Vec<Subject>> {

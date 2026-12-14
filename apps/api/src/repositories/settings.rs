@@ -30,6 +30,9 @@ pub async fn status(db: &PgPool) -> sqlx::Result<SetupStatus> {
          s.bank_account_number <> '' OR s.payment_qr_file_id IS NOT NULL AS payment_channel, \
          s.receipt_tin <> '' AND s.receipt_header <> '' AS receipt, y.name AS school_year, \
          EXISTS (SELECT 1 FROM sections WHERE school_year_id = y.id) AS sections, \
+         ARRAY(SELECT g.name FROM grade_levels g WHERE g.offered \
+                 AND NOT EXISTS (SELECT 1 FROM sections c WHERE c.school_year_id = y.id AND c.grade_level_id = g.id) \
+               ORDER BY g.id) AS grades_without_sections, \
          ARRAY(SELECT g.name FROM grade_levels g \
                WHERE EXISTS (SELECT 1 FROM sections c WHERE c.school_year_id = y.id AND c.grade_level_id = g.id) \
                  AND NOT EXISTS (SELECT 1 FROM fee_items f WHERE f.school_year_id = y.id AND f.grade_level_id = g.id) \

@@ -336,7 +336,7 @@ async fn school_setup_rules(db: PgPool) {
         lookups["school_years"][0]["is_current"], true,
         "the first school year becomes current"
     );
-    assert_eq!(lookups["grade_levels"].as_array().unwrap().len(), 13);
+    assert_eq!(lookups["grade_levels"].as_array().unwrap().len(), 15);
     let faculty: Vec<i64> = lookups["faculty"]
         .as_array()
         .unwrap()
@@ -3449,12 +3449,14 @@ async fn document_request_flow(db: PgPool) {
         .as_i64()
         .unwrap();
     let mine = format!("/api/my/students/{child}/document-requests");
-    let ask = |i: usize| json!({ "document_type_id": kind(i), "purpose": "Visa application" });
+    let ask = |i: usize| json!({ "document_type_ids": [kind(i)], "purpose": "Visa application" });
     assert_eq!(post!(other, mine, ask(0)).0, 404);
     assert_eq!(post!(parent, mine, ask(4)).0, 400, "not offered");
+    let none = json!({ "document_type_ids": [], "purpose": "Visa application" });
+    assert_eq!(post!(parent, mine, none).0, 400);
     let (status, body) = post!(parent, mine, ask(0));
     assert_eq!(status, 201, "{body}");
-    let id = body["id"].as_i64().unwrap();
+    let id = body["ids"][0].as_i64().unwrap();
     let path = format!("/api/document-requests/{id}");
     assert_eq!(call!(srv, GET, &path, parent, None::<Value>).0, 200);
     assert_eq!(call!(srv, GET, &path, other, None::<Value>).0, 404);
@@ -3576,20 +3578,20 @@ async fn document_request_flow(db: PgPool) {
     assert!(request!(id)["released_at"].is_string());
 
     // A free document skips payment.
-    let free = post!(parent, mine, ask(1)).1["id"].as_i64().unwrap();
+    let free = post!(parent, mine, ask(1)).1["ids"][0].as_i64().unwrap();
     let approve = format!("/api/document-requests/{free}/approve");
     assert_eq!(post!(registrar, approve, json!({})).0, 204);
     assert_eq!(request!(free)["status"], "processing");
 
     // A graduate, from the public form.
     let (student, number, born): (i64, String, chrono::NaiveDate) = sqlx::query_as(
-        "SELECT id, student_number, birthdate FROM students WHERE student_number IS NOT NULL ORDER BY id DESC LIMIT 1",
+        "SELECT id, student_number, birthdate FROM students WHERE student_number IS NOT NULL ORDER BY birthdate, id LIMIT 1",
     )
     .fetch_one(&db)
     .await
     .unwrap();
     let form = |consent: bool| {
-        json!({ "document_type_id": kind(5), "purpose": "Employment", "full_name": "Paolo Villanueva",
+        json!({ "document_type_ids": [kind(5), kind(0), kind(5)], "purpose": "Employment", "full_name": "Paolo Villanueva",
             "student_number": number, "birthdate": born, "email": "paolo@example.com",
             "phone": "0917 555 0199", "consent": consent })
     };
@@ -3597,7 +3599,10 @@ async fn document_request_flow(db: PgPool) {
     assert_eq!(post!(NONE, public, form(false)).0, 400);
     let (status, body) = post!(NONE, public, form(true));
     assert_eq!(status, 201, "{body}");
-    let reference = body["reference"].as_str().unwrap().to_owned();
+    // One request for each document, and the one asked for twice counts once.
+    let references = body["references"].as_array().unwrap();
+    assert_eq!(references.len(), 2, "{body}");
+    let reference = references[1].as_str().unwrap().to_owned();
     let found = call!(
         srv,
         GET,
@@ -5507,6 +5512,125 @@ async fn school_settings_list_what_is_missing(db: PgPool) {
     let (_, s, _) = call!(srv, GET, path, admin, None::<Value>);
     assert_eq!(s["grades_without_fees"], json!(["Grade 7"]));
     assert_eq!(s["grading_rules"], false);
+}
+
+#[sqlx::test]
+async fn schools_choose_their_grade_levels(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    // Levels that are off and were never used are not offered to staff either.
+    use crate::repositories::setup;
+    setup::set_offered(&db, &[7]).await.unwrap();
+    assert_eq!(setup::known_grade_levels(&db).await.unwrap().len(), 1);
+    setup::set_offered(&db, &(-2..=12).collect::<Vec<_>>())
+        .await
+        .unwrap();
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let admin = sign_in!(srv, "ramon.bautista@example.com", PASSWORD);
+    let registrar = sign_in!(srv, "liza.mendoza@example.com", PASSWORD);
+    let path = "/api/setup/grade-levels";
+    let offer = |ids: Vec<i32>| Some(json!({ "offered": ids }));
+
+    let (status, levels, _) = call!(srv, GET, path, registrar, None::<Value>);
+    assert_eq!(status, 200);
+    let names: Vec<_> = levels
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names[..4],
+        ["Nursery", "Kinder 1", "Kinder 2 (Prep)", "Grade 1"]
+    );
+    assert!(levels[2]["students"].as_i64().unwrap() > 0);
+    assert_eq!(call!(srv, PUT, path, registrar, offer(vec![7])).0, 403);
+    assert_eq!(call!(srv, PUT, path, admin, offer(vec![])).0, 400);
+    assert_eq!(call!(srv, PUT, path, admin, offer(vec![99])).0, 400);
+
+    // A Junior High School only.
+    assert_eq!(
+        call!(srv, PUT, path, admin, offer((7..=10).collect())).0,
+        204
+    );
+    let public = call!(srv, GET, "/api/public/enrollment", NONE, None::<Value>).1;
+    assert_eq!(public["grade_levels"].as_array().unwrap().len(), 4);
+    let apply = |grade: i32| {
+        json!({
+            "last_name": "Reyes", "first_name": "Ana", "middle_name": "", "suffix": "", "sex": "female",
+            "birthdate": "2013-05-05", "lrn": "", "student_email": null, "address": "12 Mabini St., Marikina City",
+            "grade_level_id": grade, "strand": null, "kind": "new", "previous_school": "",
+            "guardian_name": "Lorna Reyes", "guardian_relationship": "Mother", "guardian_email": "lorna.reyes@example.com",
+            "guardian_phone": "0917 123 4567", "consent": true
+        })
+    };
+    let (status, body, _) = call!(srv, POST, "/api/public/applications", NONE, Some(apply(0)));
+    assert_eq!(status, 400);
+    assert_eq!(body["error"], "The school does not offer this grade level");
+    assert_eq!(
+        call!(srv, POST, "/api/public/applications", NONE, Some(apply(8))).0,
+        201
+    );
+
+    let year: i64 = sqlx::query_scalar("SELECT id FROM school_years WHERE is_current")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let section = |grade: i32| {
+        Some(
+            json!({ "school_year_id": year, "grade_level_id": grade, "name": format!("New {grade}"),
+        "strand": null, "capacity": 30, "adviser_id": null }),
+        )
+    };
+    assert_eq!(
+        call!(srv, POST, "/api/setup/sections", admin, section(1)).0,
+        400
+    );
+    assert_eq!(
+        call!(srv, POST, "/api/setup/sections", admin, section(7)).0,
+        201
+    );
+
+    // Staff still find the levels that have records.
+    let lookups = call!(srv, GET, "/api/setup/lookups", registrar, None::<Value>).1;
+    let ids: Vec<_> = lookups["grade_levels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, (-2..=12).collect::<Vec<i64>>());
+
+    // Nobody in Grade 10 is asked to re-enroll into a Grade 11 the school does not have.
+    let parents: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT u.email, e.grade_level_id::bigint FROM enrollments e JOIN student_guardians g ON g.student_id = e.student_id \
+         JOIN users u ON u.id = g.user_id WHERE e.status = 'enrolled' AND e.school_year_id = $1 AND e.grade_level_id = 10 LIMIT 1",
+    )
+    .bind(year)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let parent = sign_in!(srv, &parents[0].0, PASSWORD);
+    let mine = call!(srv, GET, "/api/my/students", parent, None::<Value>).1;
+    assert!(
+        mine.as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["can_enroll"]["grade_level"] != "Grade 11"),
+        "{mine}"
+    );
+
+    // The sample school has a full class in each preschool level, and they can be turned on again.
+    assert_eq!(
+        call!(srv, PUT, path, admin, offer((-2..=12).collect())).0,
+        204
+    );
+    let levels = call!(srv, GET, path, admin, None::<Value>).1;
+    for n in [0, 1] {
+        assert_eq!(levels[n]["sections"], 1, "{levels}");
+        assert_eq!(levels[n]["students"], 18, "{levels}");
+        assert_eq!(levels[n]["offered"], true);
+    }
 }
 
 #[sqlx::test]

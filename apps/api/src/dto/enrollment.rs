@@ -21,7 +21,7 @@ pub struct Apply {
     pub address: String,
     #[validate(email(message = "Enter a valid student email, or leave it blank"))]
     pub student_email: Option<String>,
-    #[validate(range(min = 0, max = 12, message = "Choose a grade level"))]
+    #[validate(range(min = -2, max = 12, message = "Choose a grade level"))]
     pub grade_level_id: i32,
     pub strand: Option<String>,
     pub kind: String,

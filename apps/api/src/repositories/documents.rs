@@ -111,7 +111,7 @@ pub async fn requests(
 }
 
 pub async fn insert_portal(
-    db: &PgPool,
+    tx: &mut PgConnection,
     t: &DocumentType,
     fee_centavos: i64,
     purpose: &str,
@@ -128,7 +128,7 @@ pub async fn insert_portal(
     .bind(purpose)
     .bind(student_id)
     .bind(requested_by)
-    .fetch_one(db)
+    .fetch_one(tx)
     .await
 }
 
@@ -141,7 +141,7 @@ pub struct Graduate<'a> {
 }
 
 pub async fn insert_graduate(
-    db: &PgPool,
+    tx: &mut PgConnection,
     t: &DocumentType,
     fee_centavos: i64,
     purpose: &str,
@@ -161,7 +161,7 @@ pub async fn insert_graduate(
     .bind(g.birthdate)
     .bind(g.email)
     .bind(g.phone)
-    .fetch_one(db)
+    .fetch_one(tx)
     .await
 }
 

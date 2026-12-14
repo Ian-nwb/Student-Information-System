@@ -43,6 +43,17 @@ pub struct GradeLevel {
     pub id: i32,
     pub name: String,
     pub stage: String,
+    pub offered: bool,
+}
+
+/// A grade level with what it has in the current school year.
+#[derive(sqlx::FromRow, Serialize)]
+pub struct GradeLevelUse {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub level: GradeLevel,
+    pub sections: i64,
+    pub students: i64,
 }
 
 #[derive(sqlx::FromRow, Serialize)]

@@ -72,14 +72,18 @@ pub async fn set_type(app: &App, actor: &User, id: i64, t: dto::DocumentType) ->
     Ok(())
 }
 
-/// The document type and its fee, if the school offers it.
-async fn offered(app: &App, id: i64) -> Result<(DocumentType, i64)> {
-    repo::types(&app.db)
+/// The document types with their fees, each one once, if the school offers them all.
+async fn offered(app: &App, ids: &[i64]) -> Result<Vec<(DocumentType, i64)>> {
+    let chosen: Vec<_> = repo::types(&app.db)
         .await?
         .into_iter()
-        .find(|t| t.id == id)
-        .and_then(|t| t.fee_centavos.map(|fee| (t, fee)))
-        .ok_or_else(|| bad("Choose a document from the list"))
+        .filter(|t| ids.contains(&t.id))
+        .filter_map(|t| t.fee_centavos.map(|fee| (t, fee)))
+        .collect();
+    if chosen.is_empty() || !ids.iter().all(|id| chosen.iter().any(|(t, _)| t.id == *id)) {
+        return Err(bad("Choose documents from the list"));
+    }
+    Ok(chosen)
 }
 
 // Requesting
@@ -98,7 +102,13 @@ pub async fn my_requests(app: &App, user: &User, student_id: i64) -> Result<Vec<
     Ok(repo::student_requests(&app.db, student_id).await?)
 }
 
-pub async fn request(app: &App, user: &User, student_id: i64, r: dto::NewRequest) -> Result<i64> {
+/// One request per document, since each has its own fee, release date and receipt.
+pub async fn request(
+    app: &App,
+    user: &User,
+    student_id: i64,
+    r: dto::NewRequest,
+) -> Result<Vec<i64>> {
     if my_student(app, user, student_id)
         .await?
         .student_number
@@ -108,12 +118,20 @@ pub async fn request(app: &App, user: &User, student_id: i64, r: dto::NewRequest
             "Documents can be requested once the student is registered",
         ));
     }
-    let (kind, fee) = offered(app, r.document_type_id).await?;
-    Ok(repo::insert_portal(&app.db, &kind, fee, r.purpose.trim(), student_id, user.id).await?)
+    let chosen = offered(app, &r.document_type_ids).await?;
+    let mut tx = app.db.begin().await?;
+    let mut ids = Vec::new();
+    for (kind, fee) in &chosen {
+        ids.push(
+            repo::insert_portal(&mut tx, kind, *fee, r.purpose.trim(), student_id, user.id).await?,
+        );
+    }
+    tx.commit().await?;
+    Ok(ids)
 }
 
-/// The public form. Returns the reference number.
-pub async fn request_as_graduate(app: &App, r: dto::GraduateRequest) -> Result<String> {
+/// The public form. Returns the reference number of each document.
+pub async fn request_as_graduate(app: &App, r: dto::GraduateRequest) -> Result<Vec<String>> {
     if !r.consent {
         return Err(bad("Agree to the data privacy notice to send the request"));
     }
@@ -122,7 +140,7 @@ pub async fn request_as_graduate(app: &App, r: dto::GraduateRequest) -> Result<S
     }
     let phone = normalize_phone(&r.phone)
         .ok_or_else(|| bad("Enter a mobile number such as 0917 123 4567"))?;
-    let (kind, fee) = offered(app, r.document_type_id).await?;
+    let chosen = offered(app, &r.document_type_ids).await?;
     let graduate = repo::Graduate {
         name: r.full_name.trim(),
         student_number: r.student_number.trim(),
@@ -130,8 +148,14 @@ pub async fn request_as_graduate(app: &App, r: dto::GraduateRequest) -> Result<S
         email: &r.email.trim().to_lowercase(),
         phone: &phone,
     };
-    let id = repo::insert_graduate(&app.db, &kind, fee, r.purpose.trim(), &graduate).await?;
-    Ok(reference(id))
+    let mut tx = app.db.begin().await?;
+    let mut references = Vec::new();
+    for (kind, fee) in &chosen {
+        let id = repo::insert_graduate(&mut tx, kind, *fee, r.purpose.trim(), &graduate).await?;
+        references.push(reference(id));
+    }
+    tx.commit().await?;
+    Ok(references)
 }
 
 // Viewing

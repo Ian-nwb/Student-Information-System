@@ -15,9 +15,13 @@ use crate::{
     repositories::{
         audit, billing,
         enrollment::{self as repo, NewEnrollment, NewStudent},
-        notifications, users,
+        notifications, setup as levels_repo, users,
     },
-    services::{auth, billing as bills, email, setup::STRANDS, storage, users as accounts},
+    services::{
+        auth, billing as bills, email,
+        setup::{self, STRANDS},
+        storage, users as accounts,
+    },
 };
 
 pub const DOCUMENTS: [&str; 4] = ["birth_certificate", "report_card", "good_moral", "photo"];
@@ -36,7 +40,7 @@ fn document_label(kind: &str) -> &'static str {
     }
 }
 
-/// Documents asked of a new applicant. Kinder has no previous school records.
+/// Documents asked of a new applicant. Nursery and Kinder have no previous school records.
 fn documents_for(grade_level_id: i32) -> Vec<&'static str> {
     DOCUMENTS
         .into_iter()
@@ -178,6 +182,7 @@ pub async fn apply(app: &App, a: dto::Apply) -> Result<Applied> {
     check_student(&a.sex, lrn, a.birthdate, Utc::now().date_naive())?;
     let strand = blank_to_none(&a.strand);
     check_strand(a.grade_level_id, strand)?;
+    let grade = setup::offered(app, a.grade_level_id).await?;
     let phone = normalize_phone(&a.guardian_phone)
         .ok_or_else(|| bad("Enter a mobile number such as 0917 123 4567"))?;
     let guardian_email = a.guardian_email.trim().to_lowercase();
@@ -252,7 +257,7 @@ pub async fn apply(app: &App, a: dto::Apply) -> Result<Applied> {
         a.first_name.trim(),
         a.last_name.trim(),
         period.name,
-        grade_name(a.grade_level_id),
+        grade.name,
     );
     email::send(
         app,
@@ -266,14 +271,6 @@ pub async fn apply(app: &App, a: dto::Apply) -> Result<Applied> {
         document_mode: period.document_mode,
         upload_token: token,
     })
-}
-
-fn grade_name(id: i32) -> String {
-    if id == 0 {
-        "Kinder".into()
-    } else {
-        format!("Grade {id}")
-    }
 }
 
 pub async fn applicant_view(app: &App, token: &str) -> Result<ApplicantView> {
@@ -994,9 +991,10 @@ pub async fn drop_overdue(app: &App) -> Result<usize> {
 // Student and parent portal
 
 pub async fn my_students(app: &App, user: &User) -> Result<Vec<MyStudent>> {
-    let (period, students) = try_join!(
+    let (period, students, levels) = try_join!(
         repo::open_period(&app.db),
-        repo::my_students(&app.db, user.id)
+        repo::my_students(&app.db, user.id),
+        levels_repo::grade_levels(&app.db)
     )?;
     let ids: Vec<i64> = students.iter().map(|s| s.id).collect();
     let (mut all, balances) = try_join!(
@@ -1023,11 +1021,14 @@ pub async fn my_students(app: &App, user: &User) -> Result<Vec<MyStudent>> {
                     && !["rejected", "dropped", "withdrawn"].contains(&e.status.as_str())
             });
             let last = enrollments.iter().find(|e| e.status == "enrolled")?;
-            (!active && last.grade_level_id < 12).then(|| NextEnrollment {
+            let next = levels
+                .iter()
+                .find(|g| g.offered && g.id == last.grade_level_id + 1)?;
+            (!active).then(|| NextEnrollment {
                 school_year: p.name.clone(),
-                grade_level_id: last.grade_level_id + 1,
-                grade_level: grade_name(last.grade_level_id + 1),
-                needs_strand: last.grade_level_id + 1 == 11,
+                grade_level_id: next.id,
+                grade_level: next.name.clone(),
+                needs_strand: next.id == 11,
             })
         });
         out.push(MyStudent {
@@ -1061,6 +1062,7 @@ pub async fn reenroll(app: &App, user: &User, student_id: i64, r: dto::Reenroll)
     if grade > 12 {
         return Err(bad("This student has finished Grade 12"));
     }
+    setup::offered(app, grade).await?;
     let strand = if grade == 12 {
         last.strand.clone()
     } else {
@@ -1122,6 +1124,7 @@ mod tests {
     #[test]
     fn kinder_skips_school_records() {
         assert_eq!(documents_for(0), ["birth_certificate", "photo"]);
+        assert_eq!(documents_for(-2).len(), 2);
         assert_eq!(documents_for(7).len(), 4);
     }
 }

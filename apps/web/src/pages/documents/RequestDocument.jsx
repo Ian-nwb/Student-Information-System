@@ -1,22 +1,25 @@
-import { createResource, createSignal, For, Show } from 'solid-js'
+import { createResource, createSignal, Show } from 'solid-js'
 import { FormPage } from '../../components/Front'
 import { createAction, Field, Message } from '../../components/ui'
 import { api } from '../../lib/api'
-import { offerText } from '../../lib/documents'
+import DocumentChoices, { chosenDocuments } from '../../components/DocumentChoices'
 import { school } from '../../lib/session'
 import Loading from '../../components/Loading'
 
 /** Public request form for graduates, who have no account. */
 export default function RequestDocument() {
   const [types] = createResource(() => api('/public/documents'))
-  const [done, setDone] = createSignal('')
+  const [done, setDone] = createSignal(null)
   const { busy, error, run } = createAction()
 
   function submit(e) {
     e.preventDefault()
-    const f = Object.fromEntries(new FormData(e.currentTarget))
-    const body = { ...f, document_type_id: Number(f.document_type_id), consent: f.consent === 'on' }
-    run(async () => setDone((await api('/public/document-requests', { method: 'POST', body })).reference))
+    const data = new FormData(e.currentTarget)
+    const f = Object.fromEntries(data)
+    run(async () => {
+      const body = { ...f, document_type_ids: chosenDocuments(data), consent: f.consent === 'on' }
+      setDone((await api('/public/document-requests', { method: 'POST', body })).references)
+    })
   }
 
   return (
@@ -35,24 +38,21 @@ export default function RequestDocument() {
             when={!done()}
             fallback={
               <div class="panel space-y-2 p-4">
-                <p class="font-medium">Request received. Reference number <span class="font-mono">{done()}</span>.</p>
+                <p class="font-medium">
+                  Request received. Reference {done().length === 1 ? 'number' : 'numbers'} <span class="font-mono">{done().join(', ')}</span>.
+                </p>
                 <p class="text-sm">
-                  The Registrar checks it against the school's records, then emails you the fee and release date. Keep the
-                  reference number. You pay at the Cashier when you claim the document.
+                  The Registrar checks {done().length === 1 ? 'it' : 'each one'} against the school's records, then emails you the fee and
+                  release date. Keep the reference {done().length === 1 ? 'number' : 'numbers'}. You pay at the Cashier when you claim
+                  the {done().length === 1 ? 'document' : 'documents'}.
                 </p>
               </div>
             }
           >
             <form class="space-y-4" onSubmit={submit}>
               <fieldset class="panel space-y-4 p-4">
-                <legend class="sr-only">Document</legend>
-                <h2 class="font-semibold" aria-hidden="true">Document</h2>
-                <Field label="Document">
-                  <select class="input" name="document_type_id" required>
-                    <option value="">Choose</option>
-                    <For each={types.latest}>{(t) => <option value={t.id}>{offerText(t)}</option>}</For>
-                  </select>
-                </Field>
+                <legend class="sr-only">Documents</legend>
+                <DocumentChoices types={types.latest} />
                 <Field label="Purpose" hint="For example college admission or employment.">
                   <input class="input" name="purpose" required minlength="3" maxlength="200" />
                 </Field>

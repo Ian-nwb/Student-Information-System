@@ -15,14 +15,16 @@ pub struct DocumentType {
 
 #[derive(Deserialize, Validate)]
 pub struct NewRequest {
-    pub document_type_id: i64,
+    #[validate(length(min = 1, max = 20, message = "Choose at least one document"))]
+    pub document_type_ids: Vec<i64>,
     #[validate(length(min = 3, max = 200, message = "Say what the document is for"))]
     pub purpose: String,
 }
 
 #[derive(Deserialize, Validate)]
 pub struct GraduateRequest {
-    pub document_type_id: i64,
+    #[validate(length(min = 1, max = 20, message = "Choose at least one document"))]
+    pub document_type_ids: Vec<i64>,
     #[validate(length(min = 3, max = 200, message = "Say what the document is for"))]
     pub purpose: String,
     #[validate(length(min = 2, max = 120, message = "Enter your full name"))]

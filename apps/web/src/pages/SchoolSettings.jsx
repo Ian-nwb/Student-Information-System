@@ -27,8 +27,11 @@ const groups = (s) => [
     ['Bank account or QR code', done(s.payment_channel), 'Where families send online payments.', '/billing/payment-details'],
     ['Receipt TIN and header', done(s.receipt), 'Match them with the BIR registration of the school.', '/billing/payment-details'],
   ]],
+  ['Grade levels', [
+    ['Levels the school offers', DONE, 'Turn off the ones the school does not have, such as Nursery or Senior High.', '/setup/grade-levels'],
+  ]],
   [s.school_year ? `School year ${s.school_year}` : 'School year', s.school_year ? [
-    ['Sections', done(s.sections), 'Students are registered into a section.', '/setup/sections'],
+    ['Sections', done(s.sections && !s.grades_without_sections.length), s.sections && s.grades_without_sections.length ? `No section yet for ${s.grades_without_sections.join(', ')}.` : 'Students are registered into a section.', '/setup/sections'],
     ['Fees', s.sections ? done(!s.grades_without_fees.length) : MISSING, s.grades_without_fees.length ? `No fees yet for ${s.grades_without_fees.join(', ')}.` : 'Copied to the statement when a student is registered.', '/setup/fees'],
     ['Payment due dates', done(s.due_dates), 'The balance is split across these dates.', '/billing/due-dates', 'billing.schedule', 'Set by the Registrar.'],
     ['Enrollment period', done(s.enrollment_period), 'Families can apply online between these dates.', '/enrollment', 'enrollment.manage', 'Set by the Registrar.'],

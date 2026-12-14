@@ -46,10 +46,11 @@ function FeeForm(props) {
 
 export default function Fees() {
   const [lookups] = createResource(() => api('/setup/lookups'))
-  const [picked, setPicked] = createSignal({ year: null, grade: 0 })
+  const [picked, setPicked] = createSignal({ year: null, grade: null })
   const year = () => lookups.latest?.school_years.find((y) => (picked().year ? y.id === picked().year : y.is_current))
+  const grade = () => picked().grade ?? lookups.latest?.grade_levels[0]?.id
   const [fees, { refetch }] = createResource(
-    () => year() && { year: year().id, grade: picked().grade },
+    () => year() && { year: year().id, grade: grade() },
     (f) => api(`/setup/fees?school_year_id=${f.year}&grade_level_id=${f.grade}`),
   )
   const [editing, setEditing] = createSignal(null)
@@ -72,7 +73,7 @@ export default function Fees() {
             <For each={lookups.latest?.school_years}>{(y) => <option value={y.id} selected={y.id === year()?.id}>{y.name}{y.is_current ? ' (current)' : ''}</option>}</For>
           </select>
           <select class="input" aria-label="Grade level" onChange={(e) => setPicked({ ...picked(), grade: Number(e.currentTarget.value) })}>
-            <For each={lookups.latest?.grade_levels}>{(g) => <option value={g.id} selected={g.id === picked().grade}>{g.name}</option>}</For>
+            <For each={lookups.latest?.grade_levels}>{(g) => <option value={g.id} selected={g.id === grade()}>{g.name}</option>}</For>
           </select>
         </div>
         <Async resource={fees} refetch={refetch} empty="No fees for this grade level yet.">
@@ -99,7 +100,7 @@ export default function Fees() {
         </Async>
       </Show>
       <Drawer open={!!editing()} onClose={() => setEditing(null)} title={editing()?.fee ? 'Edit fee' : 'New fee'}>
-        <FeeForm fee={editing().fee} schoolYearId={year()?.id} gradeLevelId={picked().grade} onSaved={() => { refetch(); setEditing(null) }} />
+        <FeeForm fee={editing().fee} schoolYearId={year()?.id} gradeLevelId={grade()} onSaved={() => { refetch(); setEditing(null) }} />
       </Drawer>
     </>
   )

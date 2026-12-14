@@ -1,11 +1,11 @@
 import { A } from '@solidjs/router'
 import { Mail, MapPin, Phone } from 'lucide-solid'
-import { createResource, For, Show } from 'solid-js'
+import { createResource, Show } from 'solid-js'
 import { Cover, FrontBar } from '../components/Front'
 import SignInForm from '../components/SignInForm'
 import { formatDate } from '../components/ui'
 import { api } from '../lib/api'
-import { feeText } from '../lib/documents'
+import { levelRange } from '../lib/enrollment'
 import { school } from '../lib/session'
 
 /* Drawn for these three services, in the school's two colors. */
@@ -41,10 +41,12 @@ function Service(props) {
   return (
     <section class="flex gap-4 py-6 sm:gap-5">
       {props.icon}
-      <div class="min-w-0 flex-1">
-        <h2 class="text-lg leading-snug font-semibold">{props.title}</h2>
-        <p class="text-sm text-muted">{props.who}</p>
-        <div class="mt-2 max-w-prose">{props.children}</div>
+      <div class="min-w-0 flex-1 lg:grid lg:grid-cols-[22rem_1fr] lg:gap-10">
+        <div>
+          <h2 class="text-lg leading-snug font-semibold">{props.title}</h2>
+          <p class="text-sm text-muted">{props.who}</p>
+        </div>
+        <div class="mt-2 max-w-prose lg:mt-0">{props.children}</div>
       </div>
     </section>
   )
@@ -52,7 +54,7 @@ function Service(props) {
 
 export default function Landing() {
   const [enrollment] = createResource(() => api('/public/enrollment').catch(() => null))
-  const [documents] = createResource(() => api('/public/documents').catch(() => []))
+  const levels = () => enrollment()?.grade_levels ?? []
   const period = () => enrollment()?.open && enrollment().period
   return (
     <>
@@ -82,46 +84,22 @@ export default function Landing() {
           </div>
         </Show>
 
-        <div class="mx-auto grid max-w-6xl gap-x-12 px-4 pt-4 pb-12 lg:grid-cols-[1fr_23rem]">
-          <div class="divide-y divide-line">
-            <Service icon={<EnrollIcon />} title="Enroll a new student" who="New students and transferees, Kinder to Grade 12">
-              <p>Prepare a PSA birth certificate and a 2x2 photo. From Grade 1, also bring the last report card (SF9) and a certificate of good moral character.</p>
-              <Show when={enrollment.state === 'ready' && !period()}>
-                <p class="mt-2 font-medium">Enrollment is closed right now. Contact the school for the next dates.</p>
-              </Show>
-              <p class="mt-2 text-sm text-muted">Already studying here? Sign in and re-enroll from your account.</p>
-            </Service>
-            <Service icon={<AccountIcon />} title="See grades and pay school fees" who="Students and parents with an account">
-              <p>Report cards, attendance, the statement of account and official receipts are in your account. Pay by GCash, Maya, bank transfer, or cash at the Cashier.</p>
-              <p class="mt-2 text-sm text-muted">The school sends the link for your first sign-in once the student is registered.</p>
-            </Service>
-            <Service icon={<RecordsIcon />} title="Request school records" who="Graduates, no account needed">
-              <p>Ask for Form 137, certificates and other records online, then pay and claim them at the school.</p>
-              <A href="/request-document" class="btn mt-3">Request a document</A>
-            </Service>
-          </div>
-
-          <Show when={documents()?.length}>
-            <aside class="pt-6">
-              <h2 class="mb-2 font-semibold">Document fees</h2>
-              <table class="w-full text-sm">
-                <thead class="sr-only"><tr><th>Document</th><th>Fee</th></tr></thead>
-                <tbody class="divide-y divide-line border-y border-line">
-                  <For each={documents()}>
-                    {(d) => (
-                      <tr>
-                        <td class="py-2.5 pr-3">
-                          {d.name}
-                          <span class="block text-muted">{d.processing_days} school {d.processing_days === 1 ? 'day' : 'days'}</span>
-                        </td>
-                        <td class="py-2.5 text-right align-top font-medium">{feeText(d.fee_centavos)}</td>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
-            </aside>
-          </Show>
+        <div class="mx-auto max-w-6xl divide-y divide-line px-4 pt-4 pb-12">
+          <Service icon={<EnrollIcon />} title="Enroll a new student" who={`New students and transferees${levels().length ? `, ${levelRange(levels())}` : ''}`}>
+            <p>Prepare a PSA birth certificate and a 2x2 photo. From Grade 1, also bring the last report card (SF9) and a certificate of good moral character.</p>
+            <Show when={enrollment.state === 'ready' && !period()}>
+              <p class="mt-2 font-medium">Enrollment is closed right now. Contact the school for the next dates.</p>
+            </Show>
+            <p class="mt-2 text-sm text-muted">Already studying here? Sign in and re-enroll from your account.</p>
+          </Service>
+          <Service icon={<AccountIcon />} title="See grades and pay school fees" who="Students and parents with an account">
+            <p>Report cards, attendance, the statement of account and official receipts are in your account. Pay by GCash, Maya, bank transfer, or cash at the Cashier.</p>
+            <p class="mt-2 text-sm text-muted">The school sends the link for your first sign-in once the student is registered.</p>
+          </Service>
+          <Service icon={<RecordsIcon />} title="Request school records" who="Graduates, no account needed">
+            <p>Ask for Form 137, certificates and other records online, then pay and claim them at the school.</p>
+            <A href="/request-document" class="btn mt-3">Request a document</A>
+          </Service>
         </div>
       </main>
 

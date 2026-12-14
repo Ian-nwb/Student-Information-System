@@ -111,7 +111,7 @@ export default function ReportCard(props) {
             <h2 class="mb-2 text-sm font-semibold">Report on learning progress and achievement{c().learner.periods === 4 ? '' : `, by ${periodWord(c().learner.periods).toLowerCase()}`}</h2>
             <Show
               when={c().subjects.length}
-              fallback={<p class="text-sm text-muted">{c().learner.grade_level_id === 0 ? 'Kindergarten progress is reported on the Kindergarten checklist.' : 'No grades have been released yet.'}</p>}
+              fallback={<p class="text-sm text-muted">{c().learner.grade_level_id <= 0 ? 'Nursery and Kinder progress is reported on a checklist.' : 'No grades have been released yet.'}</p>}
             >
               <Show when={senior()} fallback={<Grades subjects={c().subjects} quarters={periodList(c().learner.periods)} word={periodWord(c().learner.periods)} average={average(null)} />}>
                 <For each={[1, 2]}>

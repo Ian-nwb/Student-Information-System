@@ -24,7 +24,7 @@ function SubjectForm(props) {
       <Message tone="danger">{error()}</Message>
       <Field label="Grade level">
         <select class="input" name="grade_level_id" required>
-          <For each={props.gradeLevels}>
+          <For each={props.gradeLevels.filter((g) => g.offered || g.id === subject?.grade_level_id)}>
             {(g) => <option value={g.id} selected={g.id === (subject?.grade_level_id ?? props.defaultGrade)}>{g.name}</option>}
           </For>
         </select>

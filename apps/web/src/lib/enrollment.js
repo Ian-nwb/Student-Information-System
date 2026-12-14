@@ -21,6 +21,17 @@ export const KINDS = { new: 'New student', transferee: 'Transferee', returning: 
 
 export const STRANDS = ['STEM', 'ABM', 'HUMSS', 'GAS', 'TVL']
 
+/** "Nursery to Grade 6, Grade 11 to Grade 12" for the levels a school offers. */
+export function levelRange(levels) {
+  const runs = []
+  for (const g of levels) {
+    const run = runs.at(-1)
+    if (run && run.at(-1).id === g.id - 1) run.push(g)
+    else runs.push([g])
+  }
+  return runs.map((r) => (r.length > 1 ? `${r[0].name} to ${r.at(-1).name}` : r[0].name)).join(', ')
+}
+
 export const DOCUMENT_MODES = {
   online: 'Upload online only',
   onsite: 'Submit at the Registrar only',

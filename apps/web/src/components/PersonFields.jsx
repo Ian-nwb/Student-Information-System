@@ -18,7 +18,7 @@ export function StudentFields(props) {
           </select>
         </Field>
         <Field label="Birthdate"><input class="input" name="birthdate" type="date" required value={v('birthdate')} /></Field>
-        <Field label="LRN" hint="12-digit Learner Reference Number. Leave blank for Kinder.">
+        <Field label="LRN" hint="12-digit Learner Reference Number. Leave blank for Nursery and Kinder.">
           <input class="input font-mono" name="lrn" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" value={v('lrn')} />
         </Field>
         <Field label="Student email" hint="Optional. Used for the student account.">

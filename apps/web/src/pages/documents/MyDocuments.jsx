@@ -4,7 +4,8 @@ import { createResource, createSignal, For, Show } from 'solid-js'
 import { Async, Badge, createAction, Drawer, Field, Message, PageHeader, when } from '../../components/ui'
 import { api } from '../../lib/api'
 import { children, selectedChild } from '../../lib/children'
-import { docRef, nextStep, offerText, REQUEST_STATUSES, requestTone } from '../../lib/documents'
+import DocumentChoices, { chosenDocuments } from '../../components/DocumentChoices'
+import { docRef, nextStep, REQUEST_STATUSES, requestTone } from '../../lib/documents'
 import Loading from '../../components/Loading'
 
 function RequestForm(props) {
@@ -13,11 +14,12 @@ function RequestForm(props) {
   const { busy, error, run } = createAction()
   function submit(e) {
     e.preventDefault()
-    const f = Object.fromEntries(new FormData(e.currentTarget))
-    const body = { document_type_id: Number(f.document_type_id), purpose: f.purpose }
+    const data = new FormData(e.currentTarget)
     run(async () => {
-      const { id } = await api(`/my/students/${props.student.id}/document-requests`, { method: 'POST', body })
-      navigate(`/document-requests/${id}`)
+      const body = { document_type_ids: chosenDocuments(data), purpose: data.get('purpose') }
+      const { ids } = await api(`/my/students/${props.student.id}/document-requests`, { method: 'POST', body })
+      if (ids.length === 1) navigate(`/document-requests/${ids[0]}`)
+      else props.onSent()
     })
   }
   return (
@@ -25,14 +27,9 @@ function RequestForm(props) {
       <Show when={types.latest} fallback={<Loading />}>
         <Show when={types.latest.length} fallback={<p class="text-sm text-muted">The Registrar has not opened online requests yet. Visit the Registrar's office.</p>}>
           <form class="space-y-4" onSubmit={submit}>
-            <p class="text-sm text-muted">For {props.student.name}. You pay after the Registrar approves the request.</p>
+            <p class="text-sm text-muted">For {props.student.name}. You pay for each document after the Registrar approves it.</p>
             <Message tone="danger">{error()}</Message>
-            <Field label="Document">
-              <select class="input" name="document_type_id" required>
-                <option value="">Choose</option>
-                <For each={types.latest}>{(t) => <option value={t.id}>{offerText(t)}</option>}</For>
-              </select>
-            </Field>
+            <DocumentChoices types={types.latest} />
             <Field label="Purpose" hint="For example transfer to another school or scholarship.">
               <input class="input" name="purpose" required minlength="3" maxlength="200" />
             </Field>
@@ -82,7 +79,7 @@ export default function MyDocuments() {
         </Async>
       </Show>
       <Drawer open={asking()} onClose={() => setAsking(false)} title="Request a document">
-        <RequestForm student={student()} />
+        <RequestForm student={student()} onSent={() => { refetch(); setAsking(false) }} />
       </Drawer>
     </>
   )

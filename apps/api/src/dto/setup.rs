@@ -51,7 +51,7 @@ pub struct GradingRules {
 
 #[derive(Deserialize, Validate)]
 pub struct Subject {
-    #[validate(range(min = 0, max = 12, message = "Choose a grade level"))]
+    #[validate(range(min = -2, max = 12, message = "Choose a grade level"))]
     pub grade_level_id: i32,
     #[validate(length(min = 1, max = 30, message = "Enter a subject code"))]
     pub code: String,
@@ -63,6 +63,13 @@ pub struct Subject {
     pub grading_group: String,
 }
 
+/// The ids of every grade level the school offers.
+#[derive(Deserialize, Validate)]
+pub struct Offered {
+    #[validate(length(min = 1, message = "Choose at least one grade level"))]
+    pub offered: Vec<i32>,
+}
+
 #[derive(Deserialize, Validate)]
 pub struct Room {
     #[validate(length(min = 1, max = 60, message = "Enter the room name"))]
@@ -72,7 +79,7 @@ pub struct Room {
 #[derive(Deserialize, Validate)]
 pub struct NewSection {
     pub school_year_id: i64,
-    #[validate(range(min = 0, max = 12, message = "Choose a grade level"))]
+    #[validate(range(min = -2, max = 12, message = "Choose a grade level"))]
     pub grade_level_id: i32,
     #[validate(nested)]
     #[serde(flatten)]
@@ -118,7 +125,7 @@ pub struct Slot {
 #[derive(Deserialize, Validate)]
 pub struct NewFee {
     pub school_year_id: i64,
-    #[validate(range(min = 0, max = 12, message = "Choose a grade level"))]
+    #[validate(range(min = -2, max = 12, message = "Choose a grade level"))]
     pub grade_level_id: i32,
     #[validate(nested)]
     #[serde(flatten)]

@@ -7,7 +7,9 @@ const STRANDS = ['STEM', 'ABM', 'HUMSS', 'GAS', 'TVL']
 /** Create or edit a section. School year and grade level are fixed once created. */
 export default function SectionForm(props) {
   const section = props.section
-  const [grade, setGrade] = createSignal(section?.grade_level_id ?? props.defaultGrade ?? 0)
+  // An existing section keeps its level, even one the school no longer offers.
+  const levels = section ? props.gradeLevels : props.gradeLevels.filter((g) => g.offered)
+  const [grade, setGrade] = createSignal(section?.grade_level_id ?? (levels.find((g) => g.id === props.defaultGrade) ?? levels[0])?.id)
   const { busy, error, run } = createAction()
   const done = (ok) => ok && props.onSaved()
 
@@ -36,7 +38,7 @@ export default function SectionForm(props) {
       <Message tone="danger">{error()}</Message>
       <Field label="Grade level">
         <select class="input" disabled={!!section} onChange={(e) => setGrade(Number(e.currentTarget.value))}>
-          <For each={props.gradeLevels}>{(g) => <option value={g.id} selected={g.id === grade()}>{g.name}</option>}</For>
+          <For each={levels}>{(g) => <option value={g.id} selected={g.id === grade()}>{g.name}</option>}</For>
         </select>
       </Field>
       <Field label="Section name">

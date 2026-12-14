@@ -43,7 +43,7 @@ pub async fn public_status(app: web::Data<App>) -> Result<HttpResponse> {
     Ok(HttpResponse::Ok().json(json!({
         "open": period.is_some(),
         "period": period,
-        "grade_levels": setup::grade_levels(&app.db).await?,
+        "grade_levels": setup::grade_levels(&app.db).await?.into_iter().filter(|g| g.offered).collect::<Vec<_>>(),
     })))
 }
 

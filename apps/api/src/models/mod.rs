@@ -72,6 +72,8 @@ pub struct SetupStatus {
     /// The current school year, which the rest of the list is about.
     pub school_year: Option<String>,
     pub sections: bool,
+    /// Grade levels the school offers but has no section for, in order.
+    pub grades_without_sections: Vec<String>,
     /// Grade levels that have a section but no fees, in order.
     pub grades_without_fees: Vec<String>,
     pub due_dates: bool,

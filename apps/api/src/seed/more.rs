@@ -53,6 +53,7 @@ pub async fn add(app: &App) -> Result<()> {
         "tickets",
         "documents",
         "leave",
+        "preschool",
     ] {
         let done: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM audit_logs WHERE action = 'sample.added' AND detail = $1)",
@@ -67,11 +68,12 @@ pub async fn add(app: &App) -> Result<()> {
         log::info!("adding {part}");
         match part {
             "school" => school(app, &s).await?,
-            "students" => students(app, &s).await?,
+            "students" => students(app, &s, 0..=12, 0).await?,
             "history" => history(app, &s).await?,
             "tickets" => tickets(app, &s).await?,
             "documents" => documents(app, &s).await?,
-            _ => leaves(app, &s).await?,
+            "leave" => leaves(app, &s).await?,
+            _ => preschool(app, &s).await?,
         }
         crate::repositories::audit::insert(&app.db, s.admin.id, "sample.added", part).await?;
     }
@@ -496,21 +498,98 @@ async fn school(app: &App, s: &School) -> Result<()> {
     Ok(())
 }
 
+/// A Nursery and a Kinder 1 class, with the subjects, fees and timetable of Kinder 2.
+async fn preschool(app: &App, s: &School) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    for (grade, code, section, teacher) in [
+        (-2, "N", "Santan", "Rosario Abad"),
+        (-1, "K1", "Adelfa", "Luzviminda Marquez"),
+    ] {
+        sqlx::query("UPDATE grade_levels SET offered = true WHERE id = $1")
+            .bind(grade)
+            .execute(&mut *tx)
+            .await?;
+        let adviser: i64 = sqlx::query_scalar(
+            "WITH u AS (INSERT INTO users (email, full_name, password_hash) \
+             SELECT $1, $2, password_hash FROM users WHERE id = $3 RETURNING id), \
+             r AS (INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM u, roles r WHERE r.key = 'faculty') \
+             SELECT id FROM u",
+        )
+        .bind(email_of(&teacher.replace(' ', ".")))
+        .bind(teacher)
+        .bind(s.owner.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        // The subject codes of Kinder 2 start with K.
+        sqlx::query(
+            "INSERT INTO subjects (grade_level_id, code, name, grading_group) \
+             SELECT $1, $2 || substr(code, 2), name, grading_group FROM subjects WHERE grade_level_id = 0",
+        )
+        .bind(grade)
+        .bind(code)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO fee_items (school_year_id, grade_level_id, name, amount_centavos) \
+             SELECT school_year_id, $1, name, amount_centavos FROM fee_items WHERE grade_level_id = 0 ORDER BY id",
+        )
+        .bind(grade)
+        .execute(&mut *tx)
+        .await?;
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO sections (school_year_id, grade_level_id, name, capacity, adviser_id) VALUES ($1, $2, $3, 20, $4) RETURNING id",
+        )
+        .bind(s.sy)
+        .bind(grade)
+        .bind(section)
+        .bind(adviser)
+        .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query(
+            "WITH room AS (INSERT INTO rooms (name) VALUES ($1) RETURNING id), \
+             o AS (INSERT INTO class_offerings (section_id, subject_id, teacher_id) \
+             SELECT $2, id, $3 FROM subjects WHERE grade_level_id = $4 RETURNING id, subject_id) \
+             INSERT INTO schedule_slots (offering_id, day, starts_at, ends_at, room_id) \
+             SELECT o.id, l.day, l.starts_at, l.ends_at, room.id FROM room, o JOIN subjects n ON n.id = o.subject_id \
+             JOIN subjects k ON k.grade_level_id = 0 AND k.name = n.name \
+             JOIN class_offerings c ON c.subject_id = k.id JOIN sections t ON t.id = c.section_id AND t.school_year_id = $5 \
+             JOIN schedule_slots l ON l.offering_id = c.id",
+        )
+        .bind(format!("{} Room", if grade == -2 { "Nursery" } else { "Kinder 1" }))
+        .bind(id)
+        .bind(adviser)
+        .bind(grade)
+        .bind(s.sy)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    students(app, s, -2..=-1, 500).await
+}
+
 /// Students brought in from the school's old list, so the classes are fuller.
-async fn students(app: &App, s: &School) -> Result<()> {
+/// `first` keeps their contact details apart from those of an earlier run.
+async fn students(
+    app: &App,
+    s: &School,
+    grades: std::ops::RangeInclusive<i32>,
+    first: usize,
+) -> Result<()> {
     let sections: Vec<(String, i32, String, i64)> = sqlx::query_as(
         "SELECT s.name, s.grade_level_id, g.name, 18 - (SELECT count(*) FROM enrollments e WHERE e.section_id = s.id \
          AND e.status IN ('registered', 'enrolled')) FROM sections s JOIN grade_levels g ON g.id = s.grade_level_id \
-         WHERE s.school_year_id = $1 ORDER BY s.id",
+         WHERE s.school_year_id = $1 AND s.grade_level_id BETWEEN $2 AND $3 ORDER BY s.id",
     )
     .bind(s.sy)
+    .bind(grades.start())
+    .bind(grades.end())
     .fetch_all(&app.db)
     .await?;
-    let mut dice = Dice(0x11_2026_0704);
+    let mut dice = Dice(0x11_2026_0704 + first as u64);
     let mut rows = Vec::new();
     for (section, grade, grade_level, missing) in sections {
         for _ in 0..missing.max(0) {
-            let n = rows.len();
+            let n = first + rows.len();
             let surname = dice.pick(&SURNAMES);
             let girl = dice.chance(50);
             let father = dice.chance(35);
@@ -523,7 +602,7 @@ async fn students(app: &App, s: &School) -> Result<()> {
                 }
             );
             rows.push(dto::import::Row {
-                line: n as i32 + 2,
+                line: rows.len() as i32 + 2,
                 student_number: String::new(),
                 lrn: if grade > 0 {
                     format!("136541{:06}", n + 1)
@@ -1134,7 +1213,7 @@ async fn documents(app: &App, s: &School) -> Result<()> {
             .fetch_one(&app.db)
             .await?;
             let request = dto::documents::GraduateRequest {
-                document_type_id: *kind,
+                document_type_ids: vec![*kind],
                 purpose: purpose.into(),
                 full_name,
                 student_number,
@@ -1151,10 +1230,10 @@ async fn documents(app: &App, s: &School) -> Result<()> {
             continue;
         }
         let request = dto::documents::NewRequest {
-            document_type_id: *kind,
+            document_type_ids: vec![*kind],
             purpose: purpose.into(),
         };
-        let id = super::documents::request(app, &parent, *student, request).await?;
+        let id = super::documents::request(app, &parent, *student, request).await?[0];
         if reach == "rejected" {
             let reason = if purpose == "College application" {
                 "The learner has not finished Grade 12 yet. Please ask again after the end of classes."

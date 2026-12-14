@@ -18,12 +18,14 @@ Status of the build plan in the README, the order of the remaining work, and the
 | 10. Reports | CSV download on the data tables with their current filters; class list, enrollment summary, collection report and ticket summary to print or save as PDF; Owner dashboard with enrollment per grade level, collections, balances, payroll and open tickets |
 | Extras | Child switcher for parents, sample school seeder and demo reset, user guide (`docs/User-Guide.pdf`) |
 | Records and accounts | Correcting student and guardian details with a reason; moving one or several students to another section with their grades; importing the students a school already has, with what they have paid; account page with a password change; forgotten passwords by email; correcting the email of an account |
+| Grade levels | Nursery, Kinder 1 and Kinder 2 (Prep) before Grade 1; each school ticks the levels it offers, and the rest leave the forms |
+| Document requests | Several documents in one form, each tracked as its own request with its fee and release date |
 | Grading periods | Four quarters, three terms or two semesters, chosen for each school year; Grades page filtered by grade level, section, subject or teacher |
 | Grading rules | Component weights and transmutation chosen per school year; the 2015 order built in, the 2026 order provisional until confirmed |
 | Printed records | Form 137 (SF10), certified copy of SF9 and the certificates of enrollment, good moral character, grades and graduation, filled in from the records; signatories and DepEd details under School branding |
 | School settings | One page that lists what the school still has to fill in, with a link to each page that sets it |
 | Audit log | Tickets and sign-ins added, with filters by area, person and date |
-| Look and phones | Front page with sign-in, live enrollment dates and document fees; campus photo, seal and two school colors; staff start page with the work waiting; Grades and Bills in the phone bar; sortable tables; every page checked at 360px |
+| Look and phones | Front page with sign-in, live enrollment dates; document fees in the request form; campus photo, seal and two school colors; staff start page with the work waiting; Grades and Bills in the phone bar; sortable tables; every page checked at 360px |
 
 ## Remaining, in order
 
