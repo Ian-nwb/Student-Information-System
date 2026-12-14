@@ -29,7 +29,7 @@ Status of the build plan in the README, the order of the remaining work, and the
 | # | Phase | Size | Scope | Depends on |
 |---|-------|------|-------|------------|
 | 11 | Confirm the 2026 grading rules | S | Compare the provisional weights and transmutation with the official text of the order, then choose them for a school year | The official text |
-| 13 | Hardening | S | Tests for the screens, user guide screenshots of the new look, Render deploy check with real keys | All modules |
+| 13 | Hardening | S | Tests for the screens, Render deploy check with real keys | All modules |
 
 Remaining effort is about one phase.
 

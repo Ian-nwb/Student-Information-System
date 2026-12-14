@@ -18,7 +18,6 @@ Order and size are in `docs/Roadmap.md`.
 
 - [ ] **Records from before this system.** Form 137 lists only the school years kept here. Earlier years are attached on paper.
 - [ ] **Tests for the screens.** The automated tests cover the API only.
-- [ ] **User guide:** screenshots of the current design, and steps for importing students, moving several at once and choosing the grading periods.
 
 **Smaller items**
 
@@ -494,6 +493,6 @@ Status, order and size of the remaining work are in `docs/Roadmap.md`.
 | 10. Reports | CSV export on all tables, PDF documents, Owner dashboard |
 | 11. Grading rules | Component weights and transmutation per school year, with the 2026 order marked provisional |
 | 12. Printed records | Form 137 (SF10) and certificates filled in from the records |
-| 13. Hardening | Audit log review, screen tests, user guide screenshots, Render deploy check |
+| 13. Hardening | Audit log review, screen tests, Render deploy check |
 
 What is left, with the smaller items, is under [What is still missing](#what-is-still-missing).
