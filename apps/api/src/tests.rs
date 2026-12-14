@@ -2545,6 +2545,22 @@ async fn balance_is_paid_once(db: PgPool) {
         .await
         .unwrap()
         .unwrap();
+    // The balances on the family home page are loaded together, and have to match each statement.
+    let students: Vec<i64> = sqlx::query_scalar("SELECT id FROM students")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    let balances = services::billing::balances(&app, &students).await.unwrap();
+    assert!(balances.len() > 100, "{}", balances.len());
+    for (id, (balance, past_due)) in balances {
+        let s = services::billing::statement(&app, id).await.unwrap();
+        assert_eq!(
+            (balance, past_due),
+            (s.balance_centavos, s.past_due_centavos),
+            "enrollment {id}"
+        );
+    }
+
     let ids: Vec<i64> =
         sqlx::query_scalar("SELECT id FROM enrollments WHERE status = 'enrolled' ORDER BY id")
             .fetch_all(&db)

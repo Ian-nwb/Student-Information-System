@@ -1,4 +1,5 @@
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc};
+use futures_util::try_join;
 
 use crate::{
     App,
@@ -257,31 +258,34 @@ pub async fn time_records(
     if to < from || (to - from).num_days() > 62 {
         return Err(bad("Choose a range of up to two months"));
     }
-    let holidays = repo::holidays(&app.db, from, to).await?;
-    let approved = payroll::overtime(&app.db, employee_id, from, to).await?;
+    let (holidays, approved, recorded, leaves, employees) = try_join!(
+        repo::holidays(&app.db, from, to),
+        payroll::overtime(&app.db, employee_id, from, to),
+        repo::entries(&app.db, employee_id, from, to),
+        leave::approved(&app.db, employee_id, from, to),
+        repo::employees(&app.db, employee_id),
+    )?;
     let mut entries = std::collections::HashMap::<(i64, NaiveDate), Vec<TimeEntry>>::new();
-    for t in repo::entries(&app.db, employee_id, from, to).await? {
+    for t in recorded {
         entries.entry((t.employee_id, t.day)).or_default().push(t);
     }
-    let mut leaves: std::collections::HashMap<_, _> =
-        leave::approved(&app.db, employee_id, from, to)
-            .await?
-            .into_iter()
-            .map(|l| {
-                (
-                    (l.employee_id, l.day),
-                    DayLeave {
-                        name: l.name,
-                        half: l.half,
-                        length: l.length,
-                        paid: l.paid,
-                    },
-                )
-            })
-            .collect();
+    let mut leaves: std::collections::HashMap<_, _> = leaves
+        .into_iter()
+        .map(|l| {
+            (
+                (l.employee_id, l.day),
+                DayLeave {
+                    name: l.name,
+                    half: l.half,
+                    length: l.length,
+                    paid: l.paid,
+                },
+            )
+        })
+        .collect();
     let today = today();
     let mut out = Vec::new();
-    for e in repo::employees(&app.db, employee_id).await? {
+    for e in employees {
         if employee_id.is_none() && (e.hired_on > to || e.separated_on.is_some_and(|s| s < from)) {
             continue;
         }

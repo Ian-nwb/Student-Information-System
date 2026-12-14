@@ -508,14 +508,18 @@ pub async fn my_students(db: &PgPool, user_id: i64) -> sqlx::Result<Vec<Mine>> {
     .await
 }
 
-pub async fn student_enrollments(db: &PgPool, student_id: i64) -> sqlx::Result<Vec<MyEnrollment>> {
+/// Enrollments of these students, the newest school year first.
+pub async fn student_enrollments(
+    db: &PgPool,
+    student_ids: &[i64],
+) -> sqlx::Result<Vec<MyEnrollment>> {
     sqlx::query_as(
-        "SELECT e.id, y.name AS school_year, g.name AS grade_level, e.strand, sec.name AS section, e.status, \
+        "SELECT e.id, e.student_id, e.school_year_id, e.grade_level_id, y.name AS school_year, g.name AS grade_level, e.strand, sec.name AS section, e.status, \
          e.rejection_reason FROM enrollments e JOIN school_years y ON y.id = e.school_year_id \
          JOIN grade_levels g ON g.id = e.grade_level_id LEFT JOIN sections sec ON sec.id = e.section_id \
-         WHERE e.student_id = $1 ORDER BY y.starts_on DESC, e.submitted_at DESC",
+         WHERE e.student_id = ANY($1) ORDER BY y.starts_on DESC, e.submitted_at DESC",
     )
-    .bind(student_id)
+    .bind(student_ids)
     .fetch_all(db)
     .await
 }

@@ -1,4 +1,7 @@
+use std::collections::HashMap;
+
 use chrono::NaiveDate;
+use futures_util::try_join;
 
 use crate::{
     App,
@@ -77,6 +80,34 @@ pub fn installments(
         .collect()
 }
 
+fn past_due(installments: &[Installment]) -> i64 {
+    installments
+        .iter()
+        .filter(|i| i.past_due)
+        .map(|i| i.amount_centavos - i.paid_centavos)
+        .sum()
+}
+
+/// Balance and past due amount per enrollment of these students, as on their statements.
+pub async fn balances(app: &App, student_ids: &[i64]) -> Result<HashMap<i64, (i64, i64)>> {
+    let rows = repo::balances(&app.db, student_ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|b| {
+            let plan = installments(
+                b.total_centavos,
+                b.downpayment_centavos,
+                b.enrollment_closes_on,
+                &b.due_dates,
+                b.paid_centavos,
+                today(),
+            );
+            let balance = b.total_centavos - b.paid_centavos;
+            (b.enrollment_id, (balance, past_due(&plan)))
+        })
+        .collect())
+}
+
 // Access
 
 /// Staff with billing access, or the student and guardians on the statement.
@@ -89,13 +120,20 @@ pub async fn check_access(app: &App, auth: &Auth, enrollment_id: i64) -> Result<
 }
 
 pub async fn statement(app: &App, enrollment_id: i64) -> Result<Statement> {
-    let mut s = repo::statement(&app.db, enrollment_id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    s.fees = repo::fee_lines(&app.db, enrollment_id).await?;
-    s.payments = repo::statement_payments(&app.db, enrollment_id).await?;
-    s.discounts = repo::discounts(&app.db, enrollment_id).await?;
-    s.refunds = repo::refunds(&app.db, enrollment_id).await?;
+    let db = &app.db;
+    let (s, fees, payments, discounts, refunds, due_dates) = try_join!(
+        repo::statement(db, enrollment_id),
+        repo::fee_lines(db, enrollment_id),
+        repo::statement_payments(db, enrollment_id),
+        repo::discounts(db, enrollment_id),
+        repo::refunds(db, enrollment_id),
+        repo::statement_due_dates(db, enrollment_id),
+    )?;
+    let mut s = s.ok_or(AppError::NotFound)?;
+    s.fees = fees;
+    s.payments = payments;
+    s.discounts = discounts;
+    s.refunds = refunds;
     s.fees_centavos = s.fees.iter().map(|f| f.amount_centavos).sum();
     s.discount_centavos = s.discounts.iter().map(|d| d.amount_centavos).sum();
     s.refunded_centavos = s.refunds.iter().map(|r| r.amount_centavos).sum();
@@ -110,7 +148,6 @@ pub async fn statement(app: &App, enrollment_id: i64) -> Result<Statement> {
     s.paid_centavos = sum("posted") - s.refunded_centavos;
     s.pending_centavos = sum("pending");
     s.balance_centavos = s.total_centavos - s.paid_centavos;
-    let due_dates = repo::statement_due_dates(&app.db, enrollment_id).await?;
     s.installments = installments(
         s.total_centavos,
         s.downpayment_centavos,
@@ -119,12 +156,7 @@ pub async fn statement(app: &App, enrollment_id: i64) -> Result<Statement> {
         s.paid_centavos,
         today(),
     );
-    s.past_due_centavos = s
-        .installments
-        .iter()
-        .filter(|i| i.past_due)
-        .map(|i| i.amount_centavos - i.paid_centavos)
-        .sum();
+    s.past_due_centavos = past_due(&s.installments);
     Ok(s)
 }
 

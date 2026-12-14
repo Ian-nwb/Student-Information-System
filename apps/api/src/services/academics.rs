@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::NaiveDate;
+use futures_util::try_join;
 use serde_json::json;
 
 use crate::{
@@ -565,7 +566,11 @@ pub async fn report_card(app: &App, auth: &Auth, enrollment_id: i64) -> Result<R
         &["released"]
     };
     let mut subjects: Vec<(i64, SubjectGrades)> = Vec::new();
-    for row in repo::grades(&app.db, enrollment_id, section_id, statuses).await? {
+    let (grades, attendance) = try_join!(
+        repo::grades(&app.db, enrollment_id, section_id, statuses),
+        repo::attendance_months(&app.db, enrollment_id, section_id)
+    )?;
+    for row in grades {
         if subjects.last().is_none_or(|(id, _)| *id != row.offering_id) {
             subjects.push((
                 row.offering_id,
@@ -606,7 +611,6 @@ pub async fn report_card(app: &App, auth: &Auth, enrollment_id: i64) -> Result<R
     } else {
         vec![general(None)]
     };
-    let attendance = repo::attendance_months(&app.db, enrollment_id, section_id).await?;
     Ok(ReportCard {
         learner,
         subjects,

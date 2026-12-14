@@ -1,4 +1,5 @@
 use actix_web::{HttpResponse, web};
+use futures_util::try_join;
 use serde_json::json;
 
 use crate::{
@@ -55,18 +56,27 @@ pub async fn ticket_summary(
 /// The Owner's view of the current school year.
 pub async fn dashboard(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
     auth.require("dashboard.view")?;
-    let Some(year) = setup::current_school_year(&app.db).await? else {
+    let (year, mut runs, months, tickets) = try_join!(
+        setup::current_school_year(&app.db),
+        payroll::runs(&app.db),
+        repo::months(&app.db, today()),
+        repo::open_tickets(&app.db),
+    )?;
+    let Some(year) = year else {
         return Ok(HttpResponse::Ok().json(json!({ "school_year": null })));
     };
-    let mut runs = payroll::runs(&app.db).await?;
+    let (enrollment, receivables) = try_join!(
+        repo::enrollment(&app.db, year.id),
+        repo::receivables(&app.db, year.id)
+    )?;
     runs.truncate(6);
     Ok(HttpResponse::Ok().json(json!({
         "school_year": year.name,
-        "enrollment": repo::enrollment(&app.db, year.id).await?,
-        "receivables": repo::receivables(&app.db, year.id).await?,
-        "months": repo::months(&app.db, today()).await?,
+        "enrollment": enrollment,
+        "receivables": receivables,
+        "months": months,
         "payroll": runs,
-        "tickets": repo::open_tickets(&app.db).await?,
+        "tickets": tickets,
     })))
 }
 

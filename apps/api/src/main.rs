@@ -5,7 +5,7 @@ use actix_web::{
     middleware::{Compress, DefaultHeaders, Logger, from_fn},
     web,
 };
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{Connection, PgPool, postgres::PgPoolOptions};
 
 mod config;
 mod dto;
@@ -70,6 +70,16 @@ async fn main() -> std::io::Result<()> {
 
     let db = PgPoolOptions::new()
         .max_connections(8)
+        // Checking a connection costs a round trip, so only those idle for a while are checked.
+        .test_before_acquire(false)
+        .before_acquire(|conn, meta| {
+            Box::pin(async move {
+                if meta.idle_for > std::time::Duration::from_secs(30) {
+                    conn.ping().await?;
+                }
+                Ok(true)
+            })
+        })
         .connect(&config.database_url)
         .await
         .expect("could not connect to the database");

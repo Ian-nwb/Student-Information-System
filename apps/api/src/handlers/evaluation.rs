@@ -1,4 +1,5 @@
 use actix_web::{HttpResponse, web};
+use futures_util::try_join;
 use serde_json::json;
 
 use super::check;
@@ -47,12 +48,16 @@ pub async fn delete(auth: Auth, app: web::Data<App>, id: web::Path<i64>) -> Resu
 
 pub async fn view(auth: Auth, app: web::Data<App>, id: web::Path<i64>) -> Result<HttpResponse> {
     auth.require(MANAGE)?;
-    let form = repo::form(&app.db, *id).await?.ok_or(AppError::NotFound)?;
-    Ok(HttpResponse::Ok().json(json!({
-        "form": form,
-        "questions": repo::questions(&app.db, *id).await?,
-        "results": repo::results(&app.db, *id, None).await?,
-    })))
+    let (form, questions, results) = try_join!(
+        repo::form(&app.db, *id),
+        repo::questions(&app.db, *id),
+        repo::results(&app.db, *id, None)
+    )?;
+    let form = form.ok_or(AppError::NotFound)?;
+    Ok(
+        HttpResponse::Ok()
+            .json(json!({ "form": form, "questions": questions, "results": results })),
+    )
 }
 
 pub async fn result(

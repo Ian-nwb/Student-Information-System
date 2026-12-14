@@ -1,4 +1,5 @@
 use chrono::{Datelike, Duration, Utc};
+use futures_util::try_join;
 use serde::Serialize;
 
 use crate::{
@@ -313,10 +314,9 @@ pub async fn bring_onsite(app: &App, token: &str, kind: &str) -> Result<()> {
 // Registrar
 
 pub async fn application(app: &App, id: i64) -> Result<Application> {
-    let mut a = repo::application(&app.db, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    a.documents = repo::documents(&app.db, id).await?;
+    let (a, documents) = try_join!(repo::application(&app.db, id), repo::documents(&app.db, id))?;
+    let mut a = a.ok_or(AppError::NotFound)?;
+    a.documents = documents;
     a.possible_duplicates = repo::duplicates(&app.db, a.student_id).await?;
     Ok(a)
 }
@@ -643,32 +643,42 @@ pub async fn drop_overdue(app: &App) -> Result<usize> {
 // Student and parent portal
 
 pub async fn my_students(app: &App, user: &User) -> Result<Vec<MyStudent>> {
-    let period = repo::open_period(&app.db).await?;
-    let mut out = Vec::new();
-    for s in repo::my_students(&app.db, user.id).await? {
-        let mut enrollments = repo::student_enrollments(&app.db, s.id).await?;
-        for e in enrollments
-            .iter_mut()
-            .filter(|e| ["registered", "enrolled", "withdrawn"].contains(&e.status.as_str()))
-        {
-            let statement = bills::statement(app, e.id).await?;
-            e.balance_centavos = Some(statement.balance_centavos);
-            e.past_due_centavos = Some(statement.past_due_centavos);
+    let (period, students) = try_join!(
+        repo::open_period(&app.db),
+        repo::my_students(&app.db, user.id)
+    )?;
+    let ids: Vec<i64> = students.iter().map(|s| s.id).collect();
+    let (mut all, balances) = try_join!(
+        async { Ok(repo::student_enrollments(&app.db, &ids).await?) },
+        bills::balances(app, &ids)
+    )?;
+    for e in all
+        .iter_mut()
+        .filter(|e| ["registered", "enrolled", "withdrawn"].contains(&e.status.as_str()))
+    {
+        if let Some((balance, past_due)) = balances.get(&e.id) {
+            e.balance_centavos = Some(*balance);
+            e.past_due_centavos = Some(*past_due);
         }
-        let can_enroll = match &period {
-            Some(p) if !repo::has_active_enrollment(&app.db, s.id, p.id).await? => {
-                repo::last_enrolled(&app.db, s.id)
-                    .await?
-                    .filter(|l| l.grade_level_id < 12)
-                    .map(|l| NextEnrollment {
-                        school_year: p.name.clone(),
-                        grade_level_id: l.grade_level_id + 1,
-                        grade_level: grade_name(l.grade_level_id + 1),
-                        needs_strand: l.grade_level_id + 1 == 11,
-                    })
-            }
-            _ => None,
-        };
+    }
+    let mut out = Vec::new();
+    for s in students {
+        let (enrollments, others): (Vec<_>, Vec<_>) =
+            all.into_iter().partition(|e| e.student_id == s.id);
+        all = others;
+        let can_enroll = period.as_ref().and_then(|p| {
+            let active = enrollments.iter().any(|e| {
+                e.school_year_id == p.id
+                    && !["rejected", "dropped", "withdrawn"].contains(&e.status.as_str())
+            });
+            let last = enrollments.iter().find(|e| e.status == "enrolled")?;
+            (!active && last.grade_level_id < 12).then(|| NextEnrollment {
+                school_year: p.name.clone(),
+                grade_level_id: last.grade_level_id + 1,
+                grade_level: grade_name(last.grade_level_id + 1),
+                needs_strand: last.grade_level_id + 1 == 11,
+            })
+        });
         out.push(MyStudent {
             id: s.id,
             name: s.name,

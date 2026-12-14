@@ -1,4 +1,5 @@
 use chrono::{Duration, Utc};
+use futures_util::try_join;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -55,11 +56,13 @@ pub async fn session_user(app: &App, token: &str) -> Result<Me> {
     )
     .map_err(|_| EXPIRED)?
     .claims;
-    let user = users::by_id(&app.db, claims.sub)
-        .await?
+    let (user, permissions) = try_join!(
+        users::by_id(&app.db, claims.sub),
+        users::permissions(&app.db, claims.sub)
+    )?;
+    let user = user
         .filter(|u| u.active && u.token_version == claims.ver)
         .ok_or(EXPIRED)?;
-    let permissions = users::permissions(&app.db, user.id).await?;
     Ok(Me { user, permissions })
 }
 

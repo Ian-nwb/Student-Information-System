@@ -119,6 +119,12 @@ pub struct ApplicantView {
 #[derive(sqlx::FromRow, Serialize)]
 pub struct MyEnrollment {
     pub id: i64,
+    #[serde(skip)]
+    pub student_id: i64,
+    #[serde(skip)]
+    pub school_year_id: i64,
+    #[serde(skip)]
+    pub grade_level_id: i32,
     pub school_year: String,
     pub grade_level: String,
     pub strand: Option<String>,

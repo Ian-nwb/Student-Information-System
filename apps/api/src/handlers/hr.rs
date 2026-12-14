@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use actix_multipart::Multipart;
 use actix_web::{HttpResponse, web};
+use futures_util::try_join;
 use serde_json::json;
 
 use super::{billing::file_response, check};
@@ -21,10 +22,8 @@ const HOLIDAYS: &str = "holidays.manage";
 
 pub async fn employees(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
     auth.require(MANAGE)?;
-    Ok(HttpResponse::Ok().json(json!({
-        "rows": repo::employees(&app.db, None).await?,
-        "candidates": repo::candidates(&app.db).await?,
-    })))
+    let (rows, candidates) = try_join!(repo::employees(&app.db, None), repo::candidates(&app.db))?;
+    Ok(HttpResponse::Ok().json(json!({ "rows": rows, "candidates": candidates })))
 }
 
 pub async fn create(

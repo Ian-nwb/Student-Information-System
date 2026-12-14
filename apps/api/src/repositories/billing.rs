@@ -130,6 +130,29 @@ pub const TOTALS: &str = "coalesce((SELECT sum(amount_centavos) FROM enrollment_
       - coalesce((SELECT sum(amount_centavos) FROM refunds r WHERE r.enrollment_id = e.id), 0))::bigint AS paid_centavos, \
      coalesce((SELECT sum(amount_centavos) FROM payments p WHERE p.enrollment_id = e.id AND p.status = 'pending'), 0)::bigint AS pending_centavos";
 
+#[derive(sqlx::FromRow)]
+pub struct Balance {
+    pub enrollment_id: i64,
+    pub total_centavos: i64,
+    pub paid_centavos: i64,
+    pub downpayment_centavos: i64,
+    pub enrollment_closes_on: Option<NaiveDate>,
+    pub due_dates: Vec<NaiveDate>,
+}
+
+/// What the balances of every statement of these students are computed from.
+pub async fn balances(db: &PgPool, student_ids: &[i64]) -> sqlx::Result<Vec<Balance>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT e.id AS enrollment_id, {TOTALS}, e.downpayment_centavos, y.enrollment_closes_on, \
+         ARRAY(SELECT d.due_on FROM due_dates d WHERE d.school_year_id = e.school_year_id ORDER BY d.due_on) AS due_dates \
+         FROM enrollments e JOIN school_years y ON y.id = e.school_year_id \
+         WHERE e.student_id = ANY($1) AND e.downpayment_centavos IS NOT NULL"
+    )))
+    .bind(student_ids)
+    .fetch_all(db)
+    .await
+}
+
 pub async fn statements(
     db: &PgPool,
     school_year_id: i64,
