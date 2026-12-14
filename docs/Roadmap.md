@@ -28,20 +28,10 @@ Status of the build plan in the README, the order of the remaining work, and the
 | 11 | Current DepEd grading rules | S | Component weights, transmutation and passing grade of the 2026 assessment order, chosen per school year so earlier years keep theirs. Needs the official text of the order | Academics |
 | 12 | Import of existing students | S | A CSV of students with their guardians and sections, checked line by line before anything is saved, for a school that moves to this system in the middle of a year | Enrollment |
 | 13 | Printed records | M | Form 137 (SF10) and the certificates filled in from the records, to print and sign; today the system tracks the requests only | Academics, document requests |
-| 14 | Hardening | S | Audit log review (tickets and sign-ins are not in it yet), end-to-end tests, user guide screenshots of the new look, Render deploy check with real keys | All modules |
+| 14 | Hardening | S | Audit log review (tickets and sign-ins are not in it yet), tests for the screens, user guide screenshots of the new look, Render deploy check with real keys | All modules |
 
 Remaining effort is about two and a half phases.
 
 ## Backlog
 
-- Payroll: work shifts that run past midnight, and the BIR year-end forms (2316 and alphalist).
-- Option for the Registrar (or an academic coordinator role) to edit subjects and class schedules.
-- Excel (.xlsx) upload for the attendance import; today it takes CSV.
-- Class record with one column per activity, next to the current summary of totals.
-- MAPEH graded by component (Music, Arts, PE, Health) on the SF9.
-- Kindergarten checklist report in place of numeric grades.
-- Dates for each grading period; today the Grades page opens on the current one by dividing the school year into equal parts.
-- School year switcher in the top bar, in place of one on each page.
-- Email to families when grades are released; today it is an in-app notification.
-- Sorting by heading in lists that are split into pages.
-- Email and file storage keys (SMTP, Cloudinary) for each school's deployment.
+The smaller items are listed once, in the README under What is still missing.

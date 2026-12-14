@@ -2,7 +2,38 @@
 
 An all-in-one school management system for a small private school offering Kinder to Grade 12 (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
-> Status: Phases 1 to 10 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, overtime and night differential, 13th month pay and bonuses, tax-free allowances, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Phase 9 covers maintenance and IT tickets with a queue per department, assignment, comments and notifications. Phase 10 covers CSV download on the data tables, the printable class list, enrollment summary, collection report and ticket summary, and the Owner dashboard. Parents with several children switch between them from the top bar. Built after those phases: correcting student and guardian details, moving students between sections, the account page with a password change, forgotten passwords by email, correcting the email of an account, sortable tables, the demo reset, and the two school colors with a campus photo. The user guide for every role is in `docs/User-Guide.pdf`. Everything else below is still the plan.
+> Status: Phases 1 to 10 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, overtime and night differential, 13th month pay and bonuses, tax-free allowances, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Phase 9 covers maintenance and IT tickets with a queue per department, assignment, comments and notifications. Phase 10 covers CSV download on the data tables, the printable class list, enrollment summary, collection report and ticket summary, and the Owner dashboard. Parents with several children switch between them from the top bar. Built after those phases: correcting student and guardian details, moving students between sections, the account page with a password change, forgotten passwords by email, correcting the email of an account, sortable tables, the demo reset, and the two school colors with a campus photo. The user guide for every role is in `docs/User-Guide.pdf`. What is left is listed next.
+
+## What is still missing
+
+Order and size are in `docs/Roadmap.md`.
+
+**Before a real school uses it**
+
+- [ ] **DepEd's 2026 grading rules.** Grades are computed with the weights and transmutation table of DepEd Order 8, s. 2015. A newer order took effect in 2026-2027. Its official text is needed first, and earlier school years have to keep the old rules.
+- [ ] **Import of existing students.** Every student now enters through the application form. A school that moves here needs to load its students, guardians and sections from a file.
+- [ ] **A trial deployment on Render**, with the database in the same region as the app.
+- [ ] **Each school's own settings:** name, logo, campus photo, colors and contact details under School branding; payment details and receipt wording; `SMTP_FROM`, SMTP and Cloudinary keys; contribution and tax tables confirmed by an accountant.
+
+**After launch**
+
+- [ ] **Printed Form 137 (SF10) and certificates**, filled in from the records. Only the requests are tracked today.
+- [ ] **Audit log of tickets and sign-ins.** Both are left out of it.
+- [ ] **Tests for the screens.** The automated tests cover the API only.
+- [ ] **User guide:** screenshots of the current design, and steps for moving several students at once and choosing the grading periods.
+
+**Smaller items**
+
+- [ ] One school year switcher for every page, in place of one on each.
+- [ ] Email to families when grades are released. It is an in-app notification today.
+- [ ] Dates for each quarter, term or semester. The current one is found by dividing the school year into equal parts.
+- [ ] Sorting by heading in lists that are split into pages.
+- [ ] Kindergarten checklist report in place of numeric grades.
+- [ ] MAPEH graded by component (Music, Arts, PE, Health) on the SF9.
+- [ ] Class record with one column per activity, next to the summary of totals.
+- [ ] Excel (.xlsx) upload for the attendance import. It takes CSV today.
+- [ ] Payroll for shifts that run past midnight, and the BIR year-end forms (2316 and alphalist).
+- [ ] An option for the Registrar, or an academic coordinator role, to edit subjects and class schedules.
 
 ## Running locally
 
@@ -438,16 +469,9 @@ Status, order and size of the remaining work are in `docs/Roadmap.md`.
 | 8. LMS, e-library, evaluation | Class announcements and materials, research repository with faculty submissions and Admin approval, faculty evaluation |
 | 9. Ticketing | Maintenance and IT tickets, queues, comments |
 | 10. Reports | CSV export on all tables, PDF documents, Owner dashboard |
-| 11. Hardening | Audit log review, demo seed and reset, testing, documentation |
+| 11. Current DepEd grading rules | Component weights, transmutation and passing grade of the 2026 order, per school year |
+| 12. Import of existing students | Students with their guardians and sections from a file, checked before saving |
+| 13. Printed records | Form 137 (SF10) and certificates filled in from the records |
+| 14. Hardening | Audit log review, screen tests, user guide screenshots, Render deploy check |
 
-### Backlog
-
-Smaller items to schedule into the phases above:
-
-- Option for the Registrar (or an academic coordinator role) to edit subjects and class schedules, for schools where the principal does not build the schedule.
-- Excel (.xlsx) upload for the attendance import. Today it takes CSV, and the template downloads as CSV.
-- Class record with one column per activity (each quiz and task), next to the current summary of totals.
-- MAPEH graded by component (Music, Arts, PE, Health) on the SF9.
-- Kindergarten checklist report in place of numeric grades.
-- Quarter dates on each school year, so the Grades page opens on the current quarter instead of guessing from the month.
-- Email and file storage keys (SMTP, Cloudinary) for each school's deployment.
+What is left, with the smaller items, is under [What is still missing](#what-is-still-missing).
