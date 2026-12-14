@@ -4,14 +4,14 @@ use sqlx::{PgConnection, PgPool};
 use crate::{
     dto::setup as dto,
     models::setup::{
-        FeeItem, GradeLevel, Offering, Person, Room, SchoolYear, Section, Slot, Subject,
-        TimetableRow,
+        FeeItem, GradeLevel, GradingRules, GradingWeight, Offering, Person, Room, SchoolYear,
+        Section, Slot, Subject, TimetableRow,
     },
 };
 
 // School years
 
-const SCHOOL_YEAR: &str = "SELECT id, name, starts_on, ends_on, is_current, downpayment_centavos, periods FROM school_years";
+const SCHOOL_YEAR: &str = "SELECT id, name, starts_on, ends_on, is_current, downpayment_centavos, periods, grading_rules_id FROM school_years";
 
 pub async fn school_years(db: &PgPool) -> sqlx::Result<Vec<SchoolYear>> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -31,21 +31,22 @@ pub async fn current_school_year(db: &PgPool) -> sqlx::Result<Option<SchoolYear>
 
 pub async fn insert_school_year(db: &PgPool, y: &dto::SchoolYear) -> sqlx::Result<i64> {
     sqlx::query_scalar(
-        "INSERT INTO school_years (name, starts_on, ends_on, downpayment_centavos, periods, is_current) \
-         VALUES ($1, $2, $3, $4, $5, NOT EXISTS (SELECT 1 FROM school_years WHERE is_current)) RETURNING id",
+        "INSERT INTO school_years (name, starts_on, ends_on, downpayment_centavos, periods, grading_rules_id, is_current) \
+         VALUES ($1, $2, $3, $4, $5, $6, NOT EXISTS (SELECT 1 FROM school_years WHERE is_current)) RETURNING id",
     )
     .bind(y.name.trim())
     .bind(y.starts_on)
     .bind(y.ends_on)
     .bind(y.downpayment_centavos)
     .bind(y.periods)
+    .bind(y.grading_rules_id)
     .fetch_one(db)
     .await
 }
 
 pub async fn update_school_year(db: &PgPool, id: i64, y: &dto::SchoolYear) -> sqlx::Result<u64> {
     let done = sqlx::query(
-        "UPDATE school_years SET name = $2, starts_on = $3, ends_on = $4, downpayment_centavos = $5, periods = $6 WHERE id = $1",
+        "UPDATE school_years SET name = $2, starts_on = $3, ends_on = $4, downpayment_centavos = $5, periods = $6, grading_rules_id = $7 WHERE id = $1",
     )
     .bind(id)
     .bind(y.name.trim())
@@ -53,6 +54,7 @@ pub async fn update_school_year(db: &PgPool, id: i64, y: &dto::SchoolYear) -> sq
     .bind(y.ends_on)
     .bind(y.downpayment_centavos)
     .bind(y.periods)
+    .bind(y.grading_rules_id)
     .execute(db)
     .await?;
     Ok(done.rows_affected())
@@ -68,6 +70,62 @@ pub async fn periods_in_use(db: &PgPool, id: i64) -> sqlx::Result<bool> {
     .bind(id)
     .fetch_one(db)
     .await
+}
+
+/// Whether teachers have started class records in the school year.
+pub async fn has_grades(db: &PgPool, id: i64) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM grade_sheets g JOIN class_offerings o ON o.id = g.offering_id \
+         JOIN sections s ON s.id = o.section_id WHERE s.school_year_id = $1)",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await
+}
+
+pub async fn grading_rules(db: &PgPool) -> sqlx::Result<Vec<GradingRules>> {
+    let mut rules: Vec<GradingRules> = sqlx::query_as(
+        "SELECT r.id, r.name, r.provisional, r.passing_initial, EXISTS (SELECT 1 FROM grade_sheets g \
+         JOIN class_offerings o ON o.id = g.offering_id JOIN sections s ON s.id = o.section_id \
+         JOIN school_years y ON y.id = s.school_year_id WHERE y.grading_rules_id = r.id AND g.status <> 'draft') AS in_use \
+         FROM grading_rules r ORDER BY r.id",
+    )
+    .fetch_all(db)
+    .await?;
+    let weights: Vec<GradingWeight> =
+        sqlx::query_as("SELECT rules_id, grading_group, ww, pt, qa FROM grading_weights")
+            .fetch_all(db)
+            .await?;
+    for w in weights {
+        if let Some(r) = rules.iter_mut().find(|r| r.id == w.rules_id) {
+            r.weights.push(w);
+        }
+    }
+    Ok(rules)
+}
+
+pub async fn set_grading_rules(
+    tx: &mut PgConnection,
+    id: i32,
+    r: &dto::GradingRules,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE grading_rules SET passing_initial = $2, provisional = $3 WHERE id = $1")
+        .bind(id)
+        .bind(r.passing_initial)
+        .bind(!r.confirmed)
+        .execute(&mut *tx)
+        .await?;
+    for w in &r.weights {
+        sqlx::query("UPDATE grading_weights SET ww = $3, pt = $4, qa = $5 WHERE rules_id = $1 AND grading_group = $2")
+            .bind(id)
+            .bind(&w.grading_group)
+            .bind(w.ww)
+            .bind(w.pt)
+            .bind(w.qa)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
 }
 
 pub async fn school_year(db: &PgPool, id: i64) -> sqlx::Result<Option<SchoolYear>> {

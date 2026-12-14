@@ -1,6 +1,6 @@
 use crate::{
     App,
-    dto::{Branding, Maintenance},
+    dto::{Branding, Maintenance, Records},
     error::{AppError, Result},
     models::User,
     repositories::{audit, settings},
@@ -49,6 +49,12 @@ pub async fn update_branding(app: &App, actor: &User, input: Branding) -> Result
     }
     settings::update_branding(&app.db, &input).await?;
     audit::insert(&app.db, actor.id, "settings.branding", &input.school_name).await?;
+    Ok(())
+}
+
+pub async fn set_records(app: &App, actor: &User, input: Records) -> Result<()> {
+    settings::set_records(&app.db, &input).await?;
+    audit::insert(&app.db, actor.id, "settings.records", &input.head_name).await?;
     Ok(())
 }
 

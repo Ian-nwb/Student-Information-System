@@ -33,7 +33,20 @@ pub async fn lookups(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
         "grade_levels": repo::grade_levels(&app.db).await?,
         "rooms": repo::rooms(&app.db).await?,
         "faculty": repo::faculty(&app.db).await?,
+        "grading_rules": repo::grading_rules(&app.db).await?,
     })))
+}
+
+pub async fn set_grading_rules(
+    auth: Auth,
+    app: web::Data<App>,
+    id: web::Path<i32>,
+    body: web::Json<dto::GradingRules>,
+) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    check(&body.0)?;
+    service::set_grading_rules(&app, &auth.user, *id, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
 }
 
 pub async fn create_school_year(
@@ -279,6 +292,10 @@ pub async fn my_schedule(auth: Auth, app: web::Data<App>) -> Result<HttpResponse
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/setup/lookups", web::get().to(lookups))
+        .route(
+            "/setup/grading-rules/{id}",
+            web::put().to(set_grading_rules),
+        )
         .route("/setup/school-years", web::post().to(create_school_year))
         .route(
             "/setup/school-years/{id}",

@@ -9,13 +9,13 @@ export const SHEET_STATUSES = {
 export const sheetTone = (s) => ({ released: 'ok', submitted: 'warn' })[s]
 
 export const GRADING_GROUPS = {
-  languages: 'Languages, Araling Panlipunan, EsP (30/50/20)',
-  math_science: 'Mathematics and Science (40/40/20)',
-  mapeh_tle: 'MAPEH, EPP and TLE (20/60/20)',
-  shs_core: 'Senior High core (25/50/25)',
-  shs_applied: 'Senior High academic track (25/45/30)',
-  shs_research: 'Senior High research or immersion (35/40/25)',
-  shs_tvl: 'Senior High TVL or sports and arts (20/60/20)',
+  languages: 'Languages, Araling Panlipunan, EsP',
+  math_science: 'Mathematics and Science',
+  mapeh_tle: 'MAPEH, EPP and TLE',
+  shs_core: 'Senior High core',
+  shs_applied: 'Senior High academic track',
+  shs_research: 'Senior High research or immersion',
+  shs_tvl: 'Senior High TVL or sports and arts',
 }
 
 export const ATTENDANCE = { present: 'Present', late: 'Late', absent: 'Absent', excused: 'Excused' }
@@ -43,7 +43,8 @@ const divRound = (a, b) => Math.floor((2 * a + b) / (2 * b))
 export function initialGrade(scores, max, weights) {
   return [0, 1, 2].reduce((sum, i) => sum + divRound(divRound(scores[i] * 10000, max[i]) * weights[i], 100), 0)
 }
-export const transmute = (ig) => (ig >= 6000 ? 75 + Math.floor((ig - 6000) / 160) : 60 + Math.floor(ig / 400))
+export const transmute = (ig, passing) =>
+  ig >= passing ? 75 + Math.floor(((ig - passing) * 25) / (10000 - passing)) : 60 + Math.floor((ig * 15) / passing)
 export const hundredths = (n) => (n / 100).toFixed(2)
 
 export const DESCRIPTORS = [

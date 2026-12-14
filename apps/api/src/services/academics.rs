@@ -13,7 +13,8 @@ use crate::{
     middleware::Auth,
     models::{User, academics::*},
     repositories::{
-        academics as repo, audit, billing as billing_repo, notifications, setup as setup_repo,
+        academics as repo, audit, billing as billing_repo, notifications,
+        settings as settings_repo, setup as setup_repo,
     },
     services::billing::today,
 };
@@ -24,19 +25,16 @@ fn bad(message: impl Into<String>) -> AppError {
 
 // Computation
 
-/// Percent weights of Written Works, Performance Tasks and Quarterly Assessment.
-pub fn weights(group: &str) -> Option<[i64; 3]> {
-    Some(match group {
-        "languages" => [30, 50, 20],
-        "math_science" => [40, 40, 20],
-        "mapeh_tle" => [20, 60, 20],
-        "shs_core" => [25, 50, 25],
-        "shs_applied" => [25, 45, 30],
-        "shs_research" => [35, 40, 25],
-        "shs_tvl" => [20, 60, 20],
-        _ => return None,
-    })
-}
+/// The grading groups a subject can be in. Their weights are in `grading_weights`.
+pub const GROUPS: [&str; 7] = [
+    "languages",
+    "math_science",
+    "mapeh_tle",
+    "shs_core",
+    "shs_applied",
+    "shs_research",
+    "shs_tvl",
+];
 
 /// a / b rounded half up, for non-negative numbers.
 fn div_round(a: i64, b: i64) -> i64 {
@@ -51,13 +49,19 @@ pub fn initial_grade(scores: [i64; 3], max: [i64; 3], weights: [i64; 3]) -> i64 
         .sum()
 }
 
-/// The DepEd transmutation table: 60.00 and up maps to 75 to 100 in steps of
-/// 1.60; below 60.00, to 60 to 74 in steps of 4.00.
-pub fn transmute(initial: i64) -> i16 {
-    (if initial >= 6000 {
-        75 + (initial - 6000) / 160
+/// The initial grade of DepEd Order 8, s. 2015 that becomes a 75.
+#[cfg(test)]
+const PASSING_2015: i64 = 6000;
+
+/// An initial grade as the grade on the report card. `passing` is the initial
+/// grade that becomes 75: from there up to 100.00 maps evenly to 75 to 100, and
+/// below it to 60 to 74. At 60.00 this is the DepEd transmutation table of 2015,
+/// with steps of 1.60 and 4.00; at 75.00 a passing grade stays as it is.
+pub fn transmute(initial: i64, passing: i64) -> i16 {
+    (if initial >= passing {
+        75 + (initial - passing) * 25 / (10_000 - passing)
     } else {
-        60 + initial / 400
+        60 + initial * 15 / passing
     }) as i16
 }
 
@@ -133,7 +137,7 @@ pub async fn sheet_view(
     .await?;
     let can_edit = teacher && sheet.as_ref().is_none_or(|s| s.status == "draft");
     Ok(SheetView {
-        weights: weights(&class.grading_group).unwrap_or([0; 3]),
+        weights: class.weights(),
         quarters: quarters(class.semester, class.periods),
         quarter,
         sheet,
@@ -160,8 +164,7 @@ pub async fn save_sheet(
         ));
     }
     check_quarter(&class, quarter)?;
-    let w = weights(&class.grading_group)
-        .ok_or_else(|| bad("Set the subject's grading group first"))?;
+    let w = class.weights();
     let max = [d.ww_max, d.pt_max, d.qa_max];
     let enrolled = repo::enrolled_ids(&app.db, class.section_id).await?;
 
@@ -192,7 +195,7 @@ pub async fn save_sheet(
         let computed = match scores {
             [Some(ww), Some(pt), Some(qa)] if max.iter().all(|m| *m > 0) => {
                 let ig = initial_grade([ww, pt, qa].map(i64::from), max.map(i64::from), w);
-                Some((ig as i32, transmute(ig)))
+                Some((ig as i32, transmute(ig, class.passing_initial.into())))
             }
             _ => None,
         };
@@ -654,6 +657,27 @@ pub async fn report_card(app: &App, auth: &Auth, enrollment_id: i64) -> Result<R
     })
 }
 
+/// Everything the Registrar prints Form 137 and the certificates from.
+pub async fn records(app: &App, auth: &Auth, student_id: i64) -> Result<Records> {
+    let student = repo::record_student(&app.db, student_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let (school, enrollments) = try_join!(
+        settings_repo::records(&app.db),
+        repo::record_enrollments(&app.db, student_id)
+    )?;
+    // Together, because a student can have thirteen years and the database may be far away.
+    let years = futures_util::future::try_join_all(
+        enrollments.into_iter().map(|id| report_card(app, auth, id)),
+    )
+    .await?;
+    Ok(Records {
+        student,
+        school,
+        years,
+    })
+}
+
 #[cfg(test)]
 mod unit {
     use super::*;
@@ -687,23 +711,35 @@ mod unit {
             (399, 60),
             (0, 60),
         ] {
-            assert_eq!(transmute(initial), grade, "initial grade {initial}");
+            assert_eq!(
+                transmute(initial, PASSING_2015),
+                grade,
+                "initial grade {initial}"
+            );
         }
     }
 
     #[test]
     fn deped_computation() {
         // Filipino: 18/20 written, 40/50 performance, 40/50 assessment: 27 + 40 + 16 = 83.00.
-        let ig = initial_grade([18, 40, 40], [20, 50, 50], weights("languages").unwrap());
-        assert_eq!((ig, transmute(ig)), (8_300, 89));
+        let ig = initial_grade([18, 40, 40], [20, 50, 50], [30, 50, 20]);
+        assert_eq!((ig, transmute(ig, PASSING_2015)), (8_300, 89));
         // Rounded per component: 2/3 is 66.67%, times 40% is 26.67.
-        let ig = initial_grade([2, 3, 30], [3, 3, 40], weights("math_science").unwrap());
+        let ig = initial_grade([2, 3, 30], [3, 3, 40], [40, 40, 20]);
         assert_eq!(ig, 2_667 + 4_000 + 1_500);
         assert_eq!(
-            initial_grade([20, 50, 50], [20, 50, 50], weights("shs_applied").unwrap()),
+            initial_grade([20, 50, 50], [20, 50, 50], [25, 45, 30]),
             10_000
         );
-        assert!(weights("other").is_none());
+        // Another passing mark moves the 75, and 100 stays 100.
+        for (initial, passing, grade) in [
+            (7_000, 7_000, 75),
+            (6_999, 7_000, 74),
+            (8_200, 7_500, 82),
+            (10_000, 7_500, 100),
+        ] {
+            assert_eq!(transmute(initial, passing), grade);
+        }
     }
 
     #[test]

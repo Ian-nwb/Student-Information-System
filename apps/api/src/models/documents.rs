@@ -16,6 +16,7 @@ pub struct DocumentType {
 pub struct DocumentRequest {
     pub id: i64,
     pub document: String,
+    pub document_key: String,
     pub fee_centavos: i64,
     pub processing_days: i32,
     pub purpose: String,

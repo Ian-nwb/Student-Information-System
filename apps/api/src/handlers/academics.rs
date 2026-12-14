@@ -107,6 +107,16 @@ pub async fn mapping(_auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
     Ok(HttpResponse::Ok().json(json!({ "mapping": service::mapping(&app).await? })))
 }
 
+/// What Form 137 and the certificates of a student are printed from.
+pub async fn records(
+    auth: Auth,
+    app: web::Data<App>,
+    student: web::Path<i64>,
+) -> Result<HttpResponse> {
+    auth.require("documents.manage")?;
+    Ok(HttpResponse::Ok().json(service::records(&app, &auth, *student).await?))
+}
+
 pub async fn report_card(
     auth: Auth,
     app: web::Data<App>,
@@ -140,5 +150,6 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/sections/{id}/attendance", web::put().to(save_attendance))
         .route("/sections/{id}/attendance/import", web::post().to(import))
         .route("/attendance/mapping", web::get().to(mapping))
+        .route("/students/{id}/records", web::get().to(records))
         .route("/report-cards/{id}", web::get().to(report_card));
 }

@@ -125,3 +125,17 @@
     background: rgb(0 0 0 / 0.35);
   }
 }
+
+/* A printed document: the paper is its own frame. Outside the layers, so it wins over utilities. */
+@media print {
+  html,
+  body {
+    background: #fff;
+  }
+  .sheet {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+}

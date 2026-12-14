@@ -16,10 +16,37 @@ pub struct SchoolYear {
     #[serde(default = "quarters")]
     #[validate(range(min = 2, max = 4, message = "Choose quarters, terms or semesters"))]
     pub periods: i16,
+    #[serde(default = "rules_of_2015")]
+    pub grading_rules_id: i32,
 }
 
 fn quarters() -> i16 {
     4
+}
+
+fn rules_of_2015() -> i32 {
+    1
+}
+
+#[derive(Deserialize)]
+pub struct GradingWeight {
+    pub grading_group: String,
+    pub ww: i32,
+    pub pt: i32,
+    pub qa: i32,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct GradingRules {
+    #[validate(range(
+        min = 5000,
+        max = 7500,
+        message = "The initial grade that passes must be from 50 to 75"
+    ))]
+    pub passing_initial: i32,
+    /// Compared with the official text of the order.
+    pub confirmed: bool,
+    pub weights: Vec<GradingWeight>,
 }
 
 #[derive(Deserialize, Validate)]

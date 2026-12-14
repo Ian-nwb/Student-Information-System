@@ -11,6 +11,31 @@ pub struct SchoolYear {
     pub downpayment_centavos: i64,
     /// Graded in four quarters, three terms or two semesters.
     pub periods: i16,
+    pub grading_rules_id: i32,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct GradingRules {
+    pub id: i32,
+    pub name: String,
+    /// Not yet compared with the official text.
+    pub provisional: bool,
+    /// The initial grade, in hundredths, that becomes a 75.
+    pub passing_initial: i32,
+    /// Grades have been submitted under these rules, so they are fixed.
+    pub in_use: bool,
+    #[sqlx(skip)]
+    pub weights: Vec<GradingWeight>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct GradingWeight {
+    #[serde(skip)]
+    pub rules_id: i32,
+    pub grading_group: String,
+    pub ww: i32,
+    pub pt: i32,
+    pub qa: i32,
 }
 
 #[derive(sqlx::FromRow, Serialize)]

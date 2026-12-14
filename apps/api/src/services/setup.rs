@@ -9,6 +9,7 @@ use crate::{
         audit,
         setup::{self as repo, Booking, Clash, Table},
     },
+    services::academics,
 };
 
 pub const STRANDS: [&str; 5] = ["STEM", "ABM", "HUMSS", "GAS", "TVL"];
@@ -75,8 +76,56 @@ pub async fn update_school_year(
             "This school year already has grades or Senior High subjects, so its grading periods can no longer change",
         ));
     }
+    if before.grading_rules_id != y.grading_rules_id && repo::has_grades(&app.db, id).await? {
+        return Err(bad(
+            "This school year already has class records, so its grading rules can no longer change",
+        ));
+    }
     found(repo::update_school_year(&app.db, id, &y).await?)?;
     audit::insert(&app.db, actor.id, "setup.school_year.update", y.name.trim()).await?;
+    Ok(())
+}
+
+/// Corrects a set of grading rules, as long as no grade was submitted under it.
+pub async fn set_grading_rules(
+    app: &App,
+    actor: &User,
+    id: i32,
+    r: dto::GradingRules,
+) -> Result<()> {
+    let rules = repo::grading_rules(&app.db).await?;
+    let before = rules
+        .iter()
+        .find(|b| b.id == id)
+        .ok_or(AppError::NotFound)?;
+    if id == 1 {
+        return Err(bad("The rules of 2015 are official and stay as they are"));
+    }
+    if before.in_use {
+        return Err(bad(
+            "Grades were already submitted under these rules, so they can no longer change",
+        ));
+    }
+    for w in &r.weights {
+        if w.ww < 0 || w.pt < 0 || w.qa < 0 || w.ww + w.pt + w.qa != 100 {
+            return Err(bad("The three weights of each group must add up to 100"));
+        }
+    }
+    let mut tx = app.db.begin().await?;
+    repo::set_grading_rules(&mut tx, id, &r).await?;
+    tx.commit().await?;
+    let status = if r.confirmed {
+        "confirmed"
+    } else {
+        "provisional"
+    };
+    audit::insert(
+        &app.db,
+        actor.id,
+        "setup.grading_rules.update",
+        &format!("{}, {status}", before.name),
+    )
+    .await?;
     Ok(())
 }
 
@@ -106,9 +155,9 @@ pub async fn save_subject(
     if s.grading_group.is_empty() {
         s.grading_group = if senior { "shs_core" } else { "languages" }.into();
     }
-    match crate::services::academics::weights(&s.grading_group) {
-        None => return Err(bad("Choose the grading group")),
-        Some(_) if senior != s.grading_group.starts_with("shs_") => {
+    match academics::GROUPS.contains(&s.grading_group.as_str()) {
+        false => return Err(bad("Choose the grading group")),
+        true if senior != s.grading_group.starts_with("shs_") => {
             return Err(bad(if senior {
                 "Choose a Senior High grading group"
             } else {

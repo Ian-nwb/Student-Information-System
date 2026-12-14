@@ -8,9 +8,12 @@ const NAME: &str = "s.last_name || ', ' || s.first_name || CASE WHEN s.middle_na
 
 const CLASS: &str = "SELECT o.id AS offering_id, sec.school_year_id, y.name AS school_year, y.periods, sec.id AS section_id, \
      sec.name AS section, sec.grade_level_id, g.name AS grade_level, sub.code AS subject_code, sub.name AS subject_name, \
-     sub.grading_group, o.semester, o.teacher_id, t.full_name AS teacher, sec.adviser_id \
+     sub.grading_group, o.semester, o.teacher_id, t.full_name AS teacher, sec.adviser_id, \
+     gr.passing_initial, gw.ww AS weight_ww, gw.pt AS weight_pt, gw.qa AS weight_qa \
      FROM class_offerings o JOIN sections sec ON sec.id = o.section_id JOIN school_years y ON y.id = sec.school_year_id \
      JOIN grade_levels g ON g.id = sec.grade_level_id JOIN subjects sub ON sub.id = o.subject_id \
+     JOIN grading_rules gr ON gr.id = y.grading_rules_id \
+     JOIN grading_weights gw ON gw.rules_id = gr.id AND gw.grading_group = sub.grading_group \
      LEFT JOIN users t ON t.id = o.teacher_id";
 
 pub async fn class(db: &PgPool, offering_id: i64) -> sqlx::Result<Option<Class>> {
@@ -331,6 +334,33 @@ pub async fn save_mapping(
     .execute(tx)
     .await?;
     Ok(())
+}
+
+// Printed records
+
+pub async fn record_student(db: &PgPool, id: i64) -> sqlx::Result<Option<RecordStudent>> {
+    sqlx::query_as(
+        "SELECT s.id, s.last_name, s.first_name, s.middle_name, s.suffix, s.sex, s.birthdate, s.lrn, s.student_number, s.address, \
+         coalesce((SELECT e.previous_school FROM enrollments e WHERE e.student_id = s.id AND e.previous_school <> '' \
+          ORDER BY e.submitted_at LIMIT 1), '') AS previous_school, \
+         (SELECT y.name FROM enrollments e JOIN school_years y ON y.id = e.school_year_id WHERE e.student_id = s.id \
+          AND e.status IN ('enrolled', 'withdrawn') ORDER BY y.starts_on LIMIT 1) AS first_enrolled \
+         FROM students s WHERE s.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+/// The enrollments that make up a student's record, the earliest school year first.
+pub async fn record_enrollments(db: &PgPool, student_id: i64) -> sqlx::Result<Vec<i64>> {
+    sqlx::query_scalar(
+        "SELECT e.id FROM enrollments e JOIN school_years y ON y.id = e.school_year_id \
+         WHERE e.student_id = $1 AND e.status IN ('enrolled', 'withdrawn') AND e.section_id IS NOT NULL ORDER BY y.starts_on",
+    )
+    .bind(student_id)
+    .fetch_all(db)
+    .await
 }
 
 // Report card

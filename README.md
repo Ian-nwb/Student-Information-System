@@ -10,13 +10,13 @@ Order and size are in `docs/Roadmap.md`.
 
 **Before a real school uses it**
 
-- [ ] **DepEd's 2026 grading rules.** Grades are computed with the weights and transmutation table of DepEd Order 8, s. 2015. A newer order took effect in 2026-2027. Its official text is needed first, and earlier school years have to keep the old rules.
+- [ ] **Confirm DepEd's 2026 grading rules.** The numbers entered for DepEd Order 15, s. 2026 come from news and teacher sites, which disagree on some subject groups, so they are marked provisional and no school year uses them yet. Compare them with the official text under School setup, Grading rules, then choose them for the school year before classes start.
 - [ ] **A trial deployment on Render**, with the database in the same region as the app.
 - [ ] **Each school's own settings:** name, logo, campus photo, colors and contact details under School branding; payment details and receipt wording; `SMTP_FROM`, SMTP and Cloudinary keys; contribution and tax tables confirmed by an accountant.
 
 **After launch**
 
-- [ ] **Printed Form 137 (SF10) and certificates**, filled in from the records. Only the requests are tracked today.
+- [ ] **Records from before this system.** Form 137 lists only the school years kept here. Earlier years are attached on paper.
 - [ ] **Audit log of tickets and sign-ins.** Both are left out of it.
 - [ ] **Tests for the screens.** The automated tests cover the API only.
 - [ ] **User guide:** screenshots of the current design, and steps for importing students, moving several at once and choosing the grading periods.
@@ -63,6 +63,14 @@ Sample data for demos and training, into an empty database only (every sample ac
 cd apps/api
 SEED_PASSWORD='choose-a-password' cargo run -- seed
 ```
+
+To add what a sample database from an earlier version does not have yet (more tickets, document requests, leave, fuller classes, last school year's records), without erasing anything:
+
+```sh
+cargo run -- seed-more
+```
+
+It adds each part once, and refuses a database with accounts or applications from outside the sample school.
 
 On Render, run `SEED_PASSWORD='...' sis-api seed` once from the service shell. The command refuses a database that already has students.
 
@@ -174,11 +182,12 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Each school year is graded in four quarters, three terms (the DepEd calendar from 2026-2027) or two semesters. The class records, the Grades page and the report card follow the choice.
   - With quarters, Senior High runs two semesters of two quarters each, with an average for each semester. With terms, a Senior High subject runs for one term or the whole year.
   - The choice is fixed once the year has grades or Senior High subjects.
-  - The component weights and the transmutation table are those of DepEd Order 8, s. 2015. Newer DepEd rules are not in the system yet (see `docs/Roadmap.md`).
+  - Each school year also follows one set of grading rules: the component weights and the initial grade that becomes a 75. DepEd Order 8, s. 2015 is built in and is the default. The set for DepEd Order 15, s. 2026 is provisional, and the Admin can correct it until a grade is submitted under it.
+  - The rules of a school year are fixed once it has class records, so earlier years keep the rules they were graded with.
 - Admin creates sections with a capacity and adviser, builds the class schedule (subject, teacher, room, day, time), and assigns teaching loads. The system blocks schedule conflicts for the same teacher, room, or section.
 - DepEd K-12 grading: Written Works, Performance Tasks, and Quarterly Assessment, weighted per subject group, converted using the DepEd transmutation table. Passing grade is 75.
 - Grade flow: faculty `Draft` → `Submitted` → Registrar `Locked` → `Released`. Students and parents only see a quarter's grades after release. Changes after locking go through the Registrar and are logged.
-- Each subject has a grading group that sets its weights (DO 8, s. 2015). Kindergarten is not given numeric grades.
+- Each subject has a grading group, which the rules of the school year give its weights. Kindergarten is not given numeric grades.
 - Report card (SF9) printed or saved as PDF from the browser; families see released quarters only, staff also see locked ones.
 - Shortcut: the class record is the DepEd summary (raw totals per component against the highest possible score), not one column per activity. Add per-activity columns if teachers ask to keep every quiz in the system.
 - Shortcut: MAPEH is graded as one subject, not as four components. Split it if a school needs the component grades on the SF9.
@@ -224,6 +233,10 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
   - The Registrar matches the request to the student record. Requests that do not match are rejected with an email.
   - The system emails the reference number, fee, and release date. The graduate pays at the Cashier when claiming the document.
   - Flow: `Requested` → `Verified` → `Processing` → `Ready for Release` → `Released`. An unpaid document cannot be released.
+- The Registrar prints each document from the request, or from the student's enrollment page, and signs it. Form 137 lists every school year in the system with its grades; the certificates are filled in and their wording can be changed before printing.
+  - Who signs, and the DepEd School ID, district, division and region, are under School branding, Printed records.
+  - The page warns, without printing it, when the records do not support a document: a graduation with grades missing, or a good moral certificate, since the system keeps no record of conduct.
+  - The layout follows the parts of SF10 but is not DepEd's own file. Compare it with the current form before sending one to another school.
 - The Registrar can reject a request with a reason until a payment is sent.
 - The expected date skips weekends and the school's holidays.
 - Documents are released onsite; the requester is emailed when ready.
@@ -477,7 +490,7 @@ Status, order and size of the remaining work are in `docs/Roadmap.md`.
 | 8. LMS, e-library, evaluation | Class announcements and materials, research repository with faculty submissions and Admin approval, faculty evaluation |
 | 9. Ticketing | Maintenance and IT tickets, queues, comments |
 | 10. Reports | CSV export on all tables, PDF documents, Owner dashboard |
-| 11. Current DepEd grading rules | Component weights, transmutation and passing grade of the 2026 order, per school year |
+| 11. Grading rules | Component weights and transmutation per school year, with the 2026 order marked provisional |
 | 12. Printed records | Form 137 (SF10) and certificates filled in from the records |
 | 13. Hardening | Audit log review, screen tests, user guide screenshots, Render deploy check |
 

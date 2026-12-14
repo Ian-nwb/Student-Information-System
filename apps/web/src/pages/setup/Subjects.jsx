@@ -35,7 +35,7 @@ function SubjectForm(props) {
       <Field label="Name">
         <input class="input" name="name" value={subject?.name ?? ''} required minlength="2" maxlength="120" />
       </Field>
-      <Field label="Grading group" hint="Sets the DepEd weights of written works, performance tasks and quarterly assessment. Senior High groups are for Grades 11 and 12 only.">
+      <Field label="Grading group" hint="Sets the weights of written works, performance tasks and assessment, which are under Grading rules. Senior High groups are for Grades 11 and 12 only.">
         <select class="input" name="grading_group" required>
           <For each={Object.entries(GRADING_GROUPS)}>
             {([key, label]) => <option value={key} selected={key === (subject?.grading_group ?? 'languages')}>{label}</option>}
@@ -81,7 +81,7 @@ export default function Subjects() {
               { label: 'Code', cell: (s) => <span class="font-mono">{s.code}</span> },
               { label: 'Name', cell: (s) => s.name },
               { label: 'Grade level', cell: (s) => gradeName(s.grade_level_id) },
-              { label: 'Weights', cell: (s) => <span class="tabular-nums text-muted">{GRADING_GROUPS[s.grading_group]?.match(/\((.*)\)/)[1]}</span> },
+              { label: 'Grading group', cell: (s) => <span class="text-muted">{GRADING_GROUPS[s.grading_group]}</span> },
             ]}
             mobile={(s) => (
               <>

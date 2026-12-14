@@ -1,6 +1,9 @@
 use sqlx::PgPool;
 
-use crate::{dto::Branding, models::Settings};
+use crate::{
+    dto::{Branding, Records},
+    models::{RecordSettings, Settings},
+};
 
 pub async fn get(db: &PgPool) -> sqlx::Result<Settings> {
     sqlx::query_as(
@@ -16,6 +19,31 @@ pub async fn current_periods(db: &PgPool) -> sqlx::Result<Option<i16>> {
     sqlx::query_scalar("SELECT periods FROM school_years WHERE is_current")
         .fetch_optional(db)
         .await
+}
+
+pub async fn records(db: &PgPool) -> sqlx::Result<RecordSettings> {
+    sqlx::query_as(
+        "SELECT deped_school_id, deped_region, deped_division, deped_district, head_name, head_title, registrar_name FROM settings",
+    )
+    .fetch_one(db)
+    .await
+}
+
+pub async fn set_records(db: &PgPool, r: &Records) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE settings SET deped_school_id = $1, deped_region = $2, deped_division = $3, deped_district = $4, \
+         head_name = $5, head_title = $6, registrar_name = $7",
+    )
+    .bind(r.deped_school_id.trim())
+    .bind(r.deped_region.trim())
+    .bind(r.deped_division.trim())
+    .bind(r.deped_district.trim())
+    .bind(r.head_name.trim())
+    .bind(r.head_title.trim())
+    .bind(r.registrar_name.trim())
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 pub async fn update_branding(db: &PgPool, b: &Branding) -> sqlx::Result<()> {

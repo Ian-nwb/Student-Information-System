@@ -174,6 +174,7 @@ export default function ReportCard(props) {
               <p class="text-center text-xs text-muted">School head</p>
             </div>
           </footer>
+          {props.certified}
           <p class="mt-6 text-xs text-muted">Printed {formatDate(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }))}</p>
         </article>
       </Show>

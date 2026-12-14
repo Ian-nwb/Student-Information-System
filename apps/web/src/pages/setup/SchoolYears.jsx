@@ -14,7 +14,7 @@ function YearForm(props) {
     const form = Object.fromEntries(new FormData(e.currentTarget))
     const downpayment = toCentavos(form.downpayment)
     if (Number.isNaN(downpayment)) return run(() => Promise.reject(new Error('Enter the downpayment as an amount, for example 5000')))
-    const body = { name: form.name, starts_on: form.starts_on, ends_on: form.ends_on, downpayment_centavos: downpayment, periods: Number(form.periods) }
+    const body = { name: form.name, starts_on: form.starts_on, ends_on: form.ends_on, downpayment_centavos: downpayment, periods: Number(form.periods), grading_rules_id: Number(form.grading_rules_id) }
     run(() => (year ? api(`/setup/school-years/${year.id}`, { method: 'PUT', body }) : api('/setup/school-years', { method: 'POST', body }))).then(
       (ok) => ok && props.onSaved(),
     )
@@ -40,6 +40,11 @@ function YearForm(props) {
       <Field label="Grading periods" hint="How many times a year grades are given. DepEd schools moved to three terms in 2026-2027; a private school can keep its own. It can no longer change once there are grades or Senior High subjects.">
         <select class="input" name="periods">
           <For each={[4, 3, 2]}>{(n) => <option value={n} selected={n === (year?.periods ?? 4)}>{PERIODS[n]}</option>}</For>
+        </select>
+      </Field>
+      <Field label="Grading rules" hint="The weights and transmutation, listed under Grading rules. They can no longer change once there are class records.">
+        <select class="input" name="grading_rules_id">
+          <For each={props.rules}>{(r) => <option value={r.id} selected={r.id === (year?.grading_rules_id ?? 1)}>{r.name}{r.provisional ? ' (provisional)' : ''}</option>}</For>
         </select>
       </Field>
       <Field label="Required downpayment (PHP)" hint="Students stay Registered until this is paid.">
@@ -93,7 +98,7 @@ export default function SchoolYears() {
         )}
       </Async>
       <Drawer open={!!editing()} onClose={() => setEditing(null)} title={editing()?.year ? 'Edit school year' : 'New school year'}>
-        <YearForm year={editing().year} onSaved={() => { refetch(); setEditing(null) }} />
+        <YearForm year={editing().year} rules={data.latest?.grading_rules ?? []} onSaved={() => { refetch(); setEditing(null) }} />
       </Drawer>
     </>
   )

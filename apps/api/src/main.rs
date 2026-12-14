@@ -64,11 +64,17 @@ async fn main() -> std::io::Result<()> {
     let mut config = config::Config::from_env();
     // `sis-api seed` fills an empty database with a sample school year, then exits.
     // `sis-api reset-demo <database>` empties a sample database first.
+    // `sis-api seed-more` adds what a sample database from an earlier version does not have yet.
     let command = std::env::args().nth(1).unwrap_or_default();
     let resetting = command == "reset-demo";
-    let seeding = command == "seed" || resetting;
+    let adding = command == "seed-more";
+    let seeding = command == "seed" || resetting || adding;
     if seeding {
         config.smtp = None;
+        if config.development {
+            // Sample files stay in the database, out of the school's Cloudinary account.
+            config.cloudinary = None;
+        }
     }
 
     let db = PgPoolOptions::new()
@@ -101,9 +107,12 @@ async fn main() -> std::io::Result<()> {
     let host = if development { "127.0.0.1" } else { "0.0.0.0" };
     let app = App::new(db, config);
     if seeding {
-        return seed::run(&app, password)
-            .await
-            .map_err(|e| std::io::Error::other(format!("{e:?}")));
+        let seeded = if adding {
+            seed::add_more(&app).await
+        } else {
+            seed::run(&app, password).await
+        };
+        return seeded.map_err(|e| std::io::Error::other(format!("{e:?}")));
     }
     services::users::bootstrap(&app)
         .await

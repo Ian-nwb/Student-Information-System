@@ -39,6 +39,8 @@ const Subjects = lazy(() => import('./pages/setup/Subjects'))
 const Rooms = lazy(() => import('./pages/setup/Rooms'))
 const Fees = lazy(() => import('./pages/setup/Fees'))
 const Enrollments = lazy(() => import('./pages/enrollment/Enrollments'))
+const PrintRecord = lazy(() => import('./pages/records/PrintRecord'))
+const GradingRules = lazy(() => import('./pages/setup/GradingRules'))
 const ImportStudents = lazy(() => import('./pages/enrollment/ImportStudents'))
 const EnrollmentDetail = lazy(() => import('./pages/enrollment/EnrollmentDetail'))
 const Payments = lazy(() => import('./pages/billing/Payments'))
@@ -198,6 +200,8 @@ function App() {
         <Route path="/setup/sections" component={guard(Sections, 'setup.view')} />
         <Route path="/setup/sections/:id" component={guard(SectionSchedule, 'setup.view')} />
         <Route path="/setup/subjects" component={guard(Subjects, 'setup.view')} />
+        <Route path="/records/:student/:kind" component={guard(PrintRecord, 'documents.manage')} />
+        <Route path="/setup/grading-rules" component={guard(GradingRules, 'setup.view')} />
         <Route path="/setup/rooms" component={guard(Rooms, 'setup.view')} />
         <Route path="/setup/fees" component={guard(Fees, 'setup.view')} />
         <Route path="/billing/payments" component={guard(Payments, 'billing.view')} />

@@ -1,9 +1,46 @@
-import { createSignal, Show } from 'solid-js'
+import { createResource, createSignal, For, Show } from 'solid-js'
 import { Cover } from '../components/Front'
+import Loading from '../components/Loading'
 import School from '../components/School'
-import { Field, Message, PageHeader } from '../components/ui'
+import { createAction, Field, Message, PageHeader } from '../components/ui'
 import { api } from '../lib/api'
 import { loadSchool, school } from '../lib/session'
+
+/** Who signs Form 137 and the certificates, and how DepEd knows the school. */
+function PrintedRecords() {
+  const [data] = createResource(() => api('/settings/records'))
+  const { busy, error, run } = createAction()
+  const [saved, setSaved] = createSignal(false)
+  const FIELDS = [
+    ['head_name', 'School head', 120, 'Signs Form 137 and the certificates.'],
+    ['head_title', 'Title of the school head', 80],
+    ['registrar_name', 'Registrar', 120],
+    ['deped_school_id', 'DepEd School ID', 20],
+    ['deped_district', 'District', 80],
+    ['deped_division', 'Schools division', 80],
+    ['deped_region', 'Region', 60],
+  ]
+  const submit = (e) => {
+    e.preventDefault()
+    setSaved(false)
+    run(() => api('/settings/records', { method: 'PUT', body: Object.fromEntries(new FormData(e.currentTarget)) })).then(setSaved)
+  }
+  return (
+    <Show when={!data.error} fallback={<p class="panel p-4 text-danger" role="alert">{data.error.message}</p>}>
+      <Show when={data.latest} fallback={<div class="panel"><Loading small /></div>}>
+        <form class="panel space-y-4 p-4" onSubmit={submit} onInput={() => setSaved(false)}>
+          <h2 class="font-semibold">Printed records</h2>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <For each={FIELDS}>{([key, label, max, hint]) => <Field label={label} hint={hint}><input class="input" name={key} maxlength={max} value={data.latest[key]} /></Field>}</For>
+          </div>
+          <Message tone="danger">{error()}</Message>
+          <Message tone="ok">{saved() && 'Saved.'}</Message>
+          <button class="btn btn-primary" disabled={busy()}>Save</button>
+        </form>
+      </Show>
+    </Show>
+  )
+}
 
 export default function Branding() {
   const [result, setResult] = createSignal({})
@@ -80,6 +117,7 @@ export default function Branding() {
           </div>
           <button class="btn btn-primary" disabled={busy()}>Save</button>
         </form>
+        <PrintedRecords />
       </div>
     </>
   )

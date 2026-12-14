@@ -242,6 +242,9 @@ export default function EnrollmentDetail() {
             <Show when={can('grades.view') && ['enrolled', 'withdrawn'].includes(a().status) && a().section_id}>
               <A href={`/report-cards/${a().id}`} class="btn">Report card</A>
             </Show>
+            <Show when={can('documents.manage') && ['enrolled', 'withdrawn'].includes(a().status) && a().section_id}>
+              <A href={`/records/${a().student_id}/form137`} class="btn">Form 137 and certificates</A>
+            </Show>
             <Show when={manage && ['registered', 'enrolled'].includes(a().status)}>
               <button class="btn" onClick={() => setDrawer('transfer')}>Move section</button>
               <button class="btn btn-danger" onClick={() => setDrawer('withdraw')}>Withdraw</button>

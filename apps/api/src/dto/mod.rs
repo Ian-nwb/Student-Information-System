@@ -88,6 +88,25 @@ fn gold() -> String {
     "#f2b632".into()
 }
 
+/// What printed records carry besides the school's name and address.
+#[derive(Deserialize, Validate)]
+pub struct Records {
+    #[validate(length(max = 20, message = "The School ID is too long"))]
+    pub deped_school_id: String,
+    #[validate(length(max = 60, message = "The region is too long"))]
+    pub deped_region: String,
+    #[validate(length(max = 80, message = "The division is too long"))]
+    pub deped_division: String,
+    #[validate(length(max = 80, message = "The district is too long"))]
+    pub deped_district: String,
+    #[validate(length(max = 120, message = "The school head's name is too long"))]
+    pub head_name: String,
+    #[validate(length(max = 80, message = "The school head's title is too long"))]
+    pub head_title: String,
+    #[validate(length(max = 120, message = "The Registrar's name is too long"))]
+    pub registrar_name: String,
+}
+
 #[derive(Deserialize, Validate)]
 pub struct Maintenance {
     pub on: bool,

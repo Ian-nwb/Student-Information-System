@@ -29,7 +29,7 @@ pub async fn set_type(
 
 // Requests
 
-const REQUEST: &str = "SELECT r.id, t.name AS document, r.fee_centavos, r.processing_days, r.purpose, r.status, \
+const REQUEST: &str = "SELECT r.id, t.name AS document, t.key AS document_key, r.fee_centavos, r.processing_days, r.purpose, r.status, \
      r.rejection_reason, r.requested_by IS NOT NULL AS portal, r.student_id, \
      s.first_name || ' ' || s.last_name AS student_name, s.student_number, \
      coalesce(r.graduate_name, u.full_name) AS requester, coalesce(r.graduate_email, u.email) AS contact_email, \

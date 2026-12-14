@@ -48,7 +48,7 @@ export default function ClassRecord() {
     const values = COMPONENTS.map(([k]) => s[k])
     if (values.some((x) => x === '') || COMPONENTS.some(([k]) => over(k, s[k]))) return null
     const ig = initialGrade(values.map(Number), maxima(), v().weights)
-    return [ig, transmute(ig)]
+    return [ig, transmute(ig, v().class.passing_initial)]
   }
   /** The grade here, or the one submitted in the section the learner moved from. */
   const gradeOf = (r) => computed(r.enrollment_id)?.[1] ?? r.carried_grade

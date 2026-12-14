@@ -1,5 +1,5 @@
 import { A, useParams } from '@solidjs/router'
-import { ChevronLeft } from 'lucide-solid'
+import { ChevronLeft, Printer } from 'lucide-solid'
 import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { Badge, createAction, Drawer, Field, formatDate, Message, PageHeader, peso, when } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -120,6 +120,9 @@ export default function DocumentRequest() {
             </Show>
             <Show when={manage && is('requested') && r().portal}>
               <button class="btn btn-primary" disabled={busy()} onClick={() => post('approve', {})}>Approve</button>
+            </Show>
+            <Show when={manage && r().student_id && is('verified', 'processing', 'ready', 'released')}>
+              <A class="btn" href={`/records/${r().student_id}/${r().document_key}?request=${r().id}`}><Printer size={16} /> Print document</A>
             </Show>
             <Show when={cashier && !r().paid && is('for_payment', 'verified', 'processing', 'ready')}>
               <button class="btn" onClick={() => setDrawer('cash')}>Record cash payment</button>

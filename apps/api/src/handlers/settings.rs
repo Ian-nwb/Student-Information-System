@@ -85,6 +85,22 @@ pub async fn remove_cover(auth: Auth, app: web::Data<App>) -> Result<HttpRespons
     Ok(HttpResponse::NoContent().finish())
 }
 
+pub async fn records(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    Ok(HttpResponse::Ok().json(settings::records(&app.db).await?))
+}
+
+pub async fn set_records(
+    auth: Auth,
+    app: web::Data<App>,
+    body: web::Json<dto::Records>,
+) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    check(&body.0)?;
+    service::set_records(&app, &auth.user, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
 pub async fn maintenance(
     auth: Auth,
     app: web::Data<App>,

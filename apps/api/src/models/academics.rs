@@ -20,6 +20,21 @@ pub struct Class {
     pub teacher_id: Option<i64>,
     pub teacher: Option<String>,
     pub adviser_id: Option<i64>,
+    /// The initial grade, in hundredths, that becomes a 75 under the school year's rules.
+    pub passing_initial: i32,
+    #[serde(skip)]
+    pub weight_ww: i32,
+    #[serde(skip)]
+    pub weight_pt: i32,
+    #[serde(skip)]
+    pub weight_qa: i32,
+}
+
+impl Class {
+    /// Percent weights of Written Works, Performance Tasks and Quarterly Assessment.
+    pub fn weights(&self) -> [i64; 3] {
+        [self.weight_ww, self.weight_pt, self.weight_qa].map(i64::from)
+    }
 }
 
 #[derive(sqlx::FromRow, Serialize)]
@@ -223,4 +238,29 @@ pub struct ReportCard {
     pub attendance: Vec<AttendanceMonth>,
     /// Families see released quarters only; staff also see locked ones.
     pub released_only: bool,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct RecordStudent {
+    pub id: i64,
+    pub last_name: String,
+    pub first_name: String,
+    pub middle_name: String,
+    pub suffix: String,
+    pub sex: String,
+    pub birthdate: NaiveDate,
+    pub lrn: Option<String>,
+    pub student_number: Option<String>,
+    pub address: String,
+    /// The school named on the first application.
+    pub previous_school: String,
+    pub first_enrolled: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Records {
+    pub student: RecordStudent,
+    pub school: super::RecordSettings,
+    /// One report card for each school year here, the earliest first.
+    pub years: Vec<ReportCard>,
 }

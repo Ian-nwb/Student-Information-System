@@ -3079,7 +3079,7 @@ async fn academics_flow(db: PgPool) {
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["subject_code"] == "FIL7")
+        .find(|c| c["subject_code"] == "FIL7" && c["section"] == "Rizal")
         .unwrap();
     let offering = fil7["offering_id"].as_i64().unwrap();
     let section = fil7["section_id"].as_i64().unwrap();
@@ -4999,7 +4999,27 @@ async fn learning_flow(db: PgPool) {
     assert_eq!(call!(srv, DELETE, &entry, teacher, none()).0, 403);
     assert_eq!(call!(srv, DELETE, &entry, admin, none()).0, 204);
 
-    // Evaluation: one answer per teacher, for one's own teachers only.
+    // Evaluation: one answer per teacher, for one's own teachers only. Starts without the sample answers.
+    for table in [
+        "evaluation_answers",
+        "evaluation_responses",
+        "evaluation_done",
+    ] {
+        let open = "SELECT id FROM evaluation_forms WHERE closes_on >= current_date";
+        let which = if table == "evaluation_answers" {
+            format!(
+                "response_id IN (SELECT id FROM evaluation_responses WHERE form_id IN ({open}))"
+            )
+        } else {
+            format!("form_id IN ({open})")
+        };
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE {which}"
+        )))
+        .execute(&db)
+        .await
+        .unwrap();
+    }
     let (_, open, _) = call!(srv, GET, "/api/my/evaluations", student, none());
     let form = open[0].clone();
     let form_id = form["id"].as_i64().unwrap();
@@ -5361,13 +5381,172 @@ async fn reports_add_up(db: PgPool) {
         today - chrono::Days::new(60)
     );
     let (_, own, _) = call!(srv, GET, &path, it, none());
-    assert_eq!(sum(&own, "filed"), 4);
+    let filed: i64 = sqlx::query_scalar("SELECT count(*) FROM tickets WHERE department = 'it'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(sum(&own, "filed"), filed);
     assert!(
         own.as_array()
             .unwrap()
             .iter()
             .all(|r| r["department"] == "it")
     );
-    assert_eq!(sum(&call!(srv, GET, &path, owner, none()).1, "filed"), 8);
+    let all: i64 = sqlx::query_scalar("SELECT count(*) FROM tickets")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(all > filed);
+    assert_eq!(sum(&call!(srv, GET, &path, owner, none()).1, "filed"), all);
     assert_eq!(call!(srv, GET, &path, cashier, none()).0, 403);
+}
+
+#[sqlx::test]
+async fn printed_records_and_grading_rules(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let admin = sign_in!(srv, "ramon.bautista@example.com", PASSWORD);
+    let registrar = sign_in!(srv, "liza.mendoza@example.com", PASSWORD);
+    let teacher = sign_in!(srv, "jose.morales@example.com", PASSWORD);
+
+    // Form 137 lists every school year, the earliest first, with who signs it.
+    let student: i64 = sqlx::query_scalar(
+        "SELECT student_id FROM enrollments WHERE status = 'enrolled' AND grade_level_id > 7 \
+         GROUP BY student_id HAVING count(*) = 2 ORDER BY 1 LIMIT 1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let path = format!("/api/students/{student}/records");
+    assert_eq!(call!(srv, GET, &path, NONE, None::<Value>).0, 401);
+    assert_eq!(call!(srv, GET, &path, teacher, None::<Value>).0, 403);
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            "/api/students/999999/records",
+            registrar,
+            None::<Value>
+        )
+        .0,
+        404
+    );
+    let signs = json!({
+        "deped_school_id": "401234", "deped_region": "NCR", "deped_division": "Pasig City", "deped_district": "",
+        "head_name": "Amelia Santos", "head_title": "School Principal", "registrar_name": "Liza Mendoza"
+    });
+    let settings = "/api/settings/records";
+    assert_eq!(
+        call!(srv, PUT, settings, registrar, Some(signs.clone())).0,
+        403
+    );
+    assert_eq!(call!(srv, PUT, settings, admin, Some(signs)).0, 204);
+    let (status, records, _) = call!(srv, GET, &path, registrar, None::<Value>);
+    assert_eq!(status, 200, "{records}");
+    assert_eq!(records["school"]["head_name"], "Amelia Santos");
+    let years = records["years"].as_array().unwrap();
+    assert_eq!(years.len(), 2);
+    let (before, now) = (&years[0]["learner"], &years[1]["learner"]);
+    assert!(before["school_year"].as_str() < now["school_year"].as_str());
+    assert_eq!(
+        before["grade_level_id"].as_i64().unwrap() + 1,
+        now["grade_level_id"].as_i64().unwrap()
+    );
+    assert!(
+        years[0]["subjects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["final_grade"].as_i64().is_some()),
+        "last year's grades are complete"
+    );
+
+    // The rules of 2015 are fixed. The newer set is provisional until someone confirms it.
+    let (_, lookups, _) = call!(srv, GET, "/api/setup/lookups", admin, None::<Value>);
+    let rules = lookups["grading_rules"].as_array().unwrap();
+    assert_eq!(
+        (
+            rules[0]["provisional"].as_bool(),
+            rules[1]["provisional"].as_bool()
+        ),
+        (Some(false), Some(true))
+    );
+    let body = |ww: i32| {
+        Some(json!({
+            "passing_initial": 7500, "confirmed": true,
+            "weights": [{ "grading_group": "languages", "ww": ww, "pt": 50, "qa": 25 }]
+        }))
+    };
+    let put = |id: i32| format!("/api/setup/grading-rules/{id}");
+    assert_eq!(call!(srv, PUT, &put(2), teacher, body(25)).0, 403);
+    assert_eq!(call!(srv, PUT, &put(1), admin, body(25)).0, 400);
+    assert_eq!(
+        call!(srv, PUT, &put(2), admin, body(30)).0,
+        400,
+        "adds up to 105"
+    );
+    assert_eq!(call!(srv, PUT, &put(2), admin, body(25)).0, 204);
+
+    // A year with class records keeps its rules.
+    let year = lookups["school_years"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|y| y["is_current"] == true)
+        .unwrap();
+    let mut changed = year.clone();
+    changed["grading_rules_id"] = json!(2);
+    let url = format!("/api/setup/school-years/{}", year["id"]);
+    let (status, body, _) = call!(srv, PUT, &url, admin, Some(changed));
+    assert!(
+        status == 400 && body["error"].as_str().unwrap().contains("grading rules"),
+        "{status} {body}"
+    );
+    // Under the other set, the class record shows its weights and its passing mark.
+    sqlx::query("UPDATE school_years SET grading_rules_id = 2 WHERE is_current")
+        .execute(&db)
+        .await
+        .unwrap();
+    let offering: i64 = sqlx::query_scalar(
+        "SELECT o.id FROM class_offerings o JOIN subjects s ON s.id = o.subject_id JOIN sections c ON c.id = o.section_id \
+         JOIN school_years y ON y.id = c.school_year_id WHERE y.is_current AND s.code = 'FIL7' ORDER BY o.id LIMIT 1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let sheet = format!("/api/grade-sheets/{offering}/4");
+    let (_, view, _) = call!(srv, GET, &sheet, teacher, None::<Value>);
+    assert_eq!(view["weights"], json!([25, 50, 25]));
+    let id = view["rows"][0]["enrollment_id"].clone();
+    let scores = json!({
+        "ww_max": 20, "pt_max": 50, "qa_max": 50,
+        "entries": [{ "enrollment_id": id, "ww": 16, "pt": 40, "qa": 42 }]
+    });
+    let (status, view, _) = call!(srv, PUT, &sheet, teacher, Some(scores));
+    assert_eq!(status, 200, "{view}");
+    let row = view["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["enrollment_id"] == id)
+        .unwrap();
+    // 80% of 25, 80% of 50 and 84% of 25 is 81.00, and with a passing mark of 75 it stays an 81.
+    assert_eq!(
+        (row["initial_grade"].as_i64(), row["grade"].as_i64()),
+        (Some(8100), Some(81))
+    );
+
+    // The additions to the sample school go in once.
+    let tickets = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tickets").fetch_one(&db);
+    let before = tickets().await.unwrap();
+    crate::seed::add_more(&app).await.unwrap();
+    assert_eq!(tickets().await.unwrap(), before);
+    sqlx::query(
+        "INSERT INTO users (email, full_name) VALUES ('teacher@school.edu.ph', 'Real Teacher')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert!(crate::seed::add_more(&app).await.is_err());
 }

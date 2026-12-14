@@ -45,6 +45,18 @@ pub struct Settings {
     pub maintenance_message: String,
 }
 
+/// What printed records carry besides the school's name and address.
+#[derive(sqlx::FromRow, Serialize)]
+pub struct RecordSettings {
+    pub deped_school_id: String,
+    pub deped_region: String,
+    pub deped_division: String,
+    pub deped_district: String,
+    pub head_name: String,
+    pub head_title: String,
+    pub registrar_name: String,
+}
+
 #[derive(sqlx::FromRow, Serialize)]
 pub struct AuditLog {
     pub id: i64,

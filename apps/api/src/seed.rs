@@ -16,6 +16,9 @@ use crate::{
     },
 };
 
+mod more;
+pub use more::add as add_more;
+
 const RESEARCH: &[u8] = include_bytes!("../seed/sample-research.pdf");
 const PROOF: &[u8] = include_bytes!("../seed/proof-of-payment.png");
 const DOCUMENT: &[u8] = include_bytes!("../seed/document.pdf");
@@ -306,6 +309,18 @@ struct Student {
     guardian_email: String,
 }
 
+/// Accounts and applications that do not belong to the sample school, not counting the superadmin.
+async fn not_sample(db: &sqlx::PgPool) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM users u WHERE email IS NOT NULL AND email !~ '@example\\.(com|test)$' \
+         AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id \
+         WHERE ur.user_id = u.id AND r.key = 'superadmin')) \
+         + (SELECT count(*) FROM enrollments WHERE guardian_email !~ '@example\\.(com|test)$')",
+    )
+    .fetch_one(db)
+    .await
+}
+
 /// Empties a database that holds nothing but the sample school, before seeding
 /// it again. `named` is the database typed after the command, so the wrong
 /// DATABASE_URL is caught before anything is deleted.
@@ -334,15 +349,7 @@ pub async fn clear(
         ));
     }
     if has_tables {
-        let real: i64 = sqlx::query_scalar(
-            "SELECT (SELECT count(*) FROM users u WHERE email IS NOT NULL AND email !~ '@example\\.(com|test)$' \
-             AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id \
-             WHERE ur.user_id = u.id AND r.key = 'superadmin')) \
-             + (SELECT count(*) FROM enrollments WHERE guardian_email !~ '@example\\.(com|test)$')",
-        )
-        .fetch_one(db)
-        .await
-        .map_err(failed)?;
+        let real = not_sample(db).await.map_err(failed)?;
         if real > 0 {
             return Err(format!(
                 "Not reset: {real} accounts or applications here do not belong to the sample school"
@@ -431,6 +438,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
         ends_on: date(y, 3, 31),
         downpayment_centavos: 500_000,
         periods: 4,
+        grading_rules_id: 1,
     };
     setup::create_school_year(app, &admin, previous).await?;
     let starts_on = date(y, 6, 15);
@@ -440,6 +448,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
         ends_on: date(y + 1, 3, 31),
         downpayment_centavos: 500_000,
         periods: 4,
+        grading_rules_id: 1,
     };
     let sy = setup::create_school_year(app, &admin, year).await?;
     setup::set_current_school_year(app, &admin, sy).await?;
@@ -1120,6 +1129,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
                 ends_on: date(y + 2, 3, 31),
                 downpayment_centavos: 500_000,
                 periods: 4,
+                grading_rules_id: 1,
             },
         )
         .await?;
@@ -1240,6 +1250,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
         .bind(&hash)
         .execute(&app.db)
         .await?;
+    more::add(app).await?;
     let counts: (i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM enrollments), (SELECT count(*) FROM payments), (SELECT count(*) FROM users)",
     )
@@ -1776,23 +1787,7 @@ async fn learning(
         today - Days::new(46),
     );
     let past = evaluation::save(app, admin, None, past).await?;
-    sqlx::query(
-        "WITH pair AS (SELECT DISTINCT e.student_id, o.teacher_id FROM class_offerings o JOIN sections s ON s.id = o.section_id \
-         JOIN enrollments e ON e.section_id = s.id AND e.status = 'enrolled' WHERE s.school_year_id = $2 AND o.teacher_id IS NOT NULL \
-         AND o.semester IS DISTINCT FROM 2 AND abs(hashtext(e.student_id || 'r' || o.teacher_id)) % 10 < 8), \
-         done AS (INSERT INTO evaluation_done SELECT $1, student_id, teacher_id FROM pair), \
-         r AS (INSERT INTO evaluation_responses (form_id, teacher_id, comment) SELECT $1, teacher_id, \
-         CASE abs(hashtext(student_id || 'c' || teacher_id)) % 12 WHEN 0 THEN 'The examples make the lesson easier.' \
-         WHEN 1 THEN 'Please give more time for seatwork.' WHEN 2 THEN 'Patient when we ask questions.' ELSE '' END \
-         FROM pair RETURNING id, teacher_id) \
-         INSERT INTO evaluation_answers (response_id, question_id, score) SELECT r.id, q.id, \
-         greatest(1, 5 - abs(hashtext(r.id::text || q.id)) % 3 - abs(hashtext(r.teacher_id || 'q' || q.id)) % 2) \
-         FROM r CROSS JOIN evaluation_questions q WHERE q.form_id = $1",
-    )
-    .bind(past)
-    .bind(sy)
-    .execute(&app.db)
-    .await?;
+    evaluation_answers(&app.db, past, sy, 8).await?;
     let open = form(
         "Second quarter faculty evaluation",
         1,
@@ -2143,7 +2138,7 @@ async fn grades_and_attendance(
         .bind(section)
         .fetch_all(&app.db)
         .await?;
-        let weights = academics::weights(&group).expect("seeded groups are valid");
+        let weights = weights_of_2015(&group);
         for quarter in academics::quarters(semester, 4) {
             let ends = quarter_ends[(quarter - 1) as usize];
             let started = quarter == 1 || quarter_ends[(quarter - 2) as usize] < today;
@@ -2195,7 +2190,7 @@ async fn grades_and_attendance(
                     let ig = academics::initial_grade(scores, max.map(i64::from), weights);
                     (
                         scores.map(Some),
-                        Some((ig as i32, academics::transmute(ig))),
+                        Some((ig as i32, academics::transmute(ig, 6000))),
                     )
                 } else {
                     ([Some(scores[0]), Some(scores[1]), None], None)
@@ -2217,7 +2212,13 @@ async fn grades_and_attendance(
         }
     }
 
-    // Weekdays from the first day of classes, less the holidays without classes.
+    attendance(&app.db, sy, y, today).await?;
+    Ok(())
+}
+
+/// Attendance for whoever has none yet: weekdays from the first day of classes,
+/// less the holidays without classes.
+async fn attendance(db: &sqlx::PgPool, sy: i64, y: i32, today: NaiveDate) -> Result<()> {
     let holidays = holidays(y).map(|(day, ..)| day);
     sqlx::query(
         "INSERT INTO student_attendance (enrollment_id, day, status, recorded_by, recorded_at) \
@@ -2227,16 +2228,52 @@ async fn grades_and_attendance(
          CROSS JOIN LATERAL (SELECT g::date AS day FROM generate_series(y.starts_on, least($2, y.ends_on), interval '1 day') g) d \
          CROSS JOIN LATERAL (SELECT abs(hashtext(e.id::text || d.day::text)) % 1000 AS r) x \
          WHERE sec.school_year_id = $1 AND e.status = 'enrolled' \
-         AND extract(isodow FROM d.day) < 6 AND NOT d.day = ANY($3)",
+         AND extract(isodow FROM d.day) < 6 AND NOT d.day = ANY($3) \
+         AND NOT EXISTS (SELECT 1 FROM student_attendance a WHERE a.enrollment_id = e.id)",
     )
     .bind(sy)
     .bind(today)
     .bind(&holidays[..])
-    .execute(&app.db)
+    .execute(db)
     .await?;
     Ok(())
 }
 
 fn at_noon(day: NaiveDate) -> DateTime<Utc> {
     Utc.from_utc_datetime(&day.and_hms_opt(4, 0, 0).unwrap())
+}
+
+/// The weights of DepEd Order 8, s. 2015, which the sample school years follow.
+fn weights_of_2015(group: &str) -> [i64; 3] {
+    match group {
+        "math_science" => [40, 40, 20],
+        "shs_core" => [25, 50, 25],
+        "shs_applied" => [25, 45, 30],
+        "shs_research" => [35, 40, 25],
+        "languages" => [30, 50, 20],
+        _ => [20, 60, 20],
+    }
+}
+
+/// Answers for `share` in ten of the student and teacher pairs.
+async fn evaluation_answers(db: &sqlx::PgPool, form: i64, sy: i64, share: i32) -> Result<()> {
+    sqlx::query(
+        "WITH pair AS (SELECT DISTINCT e.student_id, o.teacher_id FROM class_offerings o JOIN sections s ON s.id = o.section_id \
+         JOIN enrollments e ON e.section_id = s.id AND e.status = 'enrolled' WHERE s.school_year_id = $2 AND o.teacher_id IS NOT NULL \
+         AND o.semester IS DISTINCT FROM 2 AND abs(hashtext(e.student_id || 'r' || o.teacher_id)) % 10 < $3), \
+         done AS (INSERT INTO evaluation_done SELECT $1, student_id, teacher_id FROM pair), \
+         r AS (INSERT INTO evaluation_responses (form_id, teacher_id, comment) SELECT $1, teacher_id, \
+         CASE abs(hashtext(student_id || 'c' || teacher_id)) % 12 WHEN 0 THEN 'The examples make the lesson easier.' \
+         WHEN 1 THEN 'Please give more time for seatwork.' WHEN 2 THEN 'Patient when we ask questions.' ELSE '' END \
+         FROM pair RETURNING id, teacher_id) \
+         INSERT INTO evaluation_answers (response_id, question_id, score) SELECT r.id, q.id, \
+         greatest(1, 5 - abs(hashtext(r.id::text || q.id)) % 3 - abs(hashtext(r.teacher_id || 'q' || q.id)) % 2) \
+         FROM r CROSS JOIN evaluation_questions q WHERE q.form_id = $1",
+    )
+    .bind(form)
+    .bind(sy)
+    .bind(share)
+    .execute(db)
+    .await?;
+    Ok(())
 }
