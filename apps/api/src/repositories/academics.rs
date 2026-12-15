@@ -252,7 +252,7 @@ pub async fn advisory(
     school_year_id: i64,
 ) -> sqlx::Result<Vec<Advisory>> {
     sqlx::query_as(
-        "SELECT sec.id AS section_id, sec.name AS section, g.name AS grade_level, \
+        "SELECT sec.id AS section_id, sec.name AS section, g.id AS grade_level_id, g.name AS grade_level, \
          (SELECT count(*) FROM enrollments e WHERE e.section_id = sec.id AND e.status = 'enrolled') AS students \
          FROM sections sec JOIN grade_levels g ON g.id = sec.grade_level_id \
          WHERE sec.adviser_id = $1 AND sec.school_year_id = $2 ORDER BY sec.grade_level_id, sec.name",

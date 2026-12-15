@@ -9,7 +9,7 @@ use crate::{
         setup::{GradeLevel, SchoolYear},
     },
     repositories::{
-        audit,
+        audit, settings,
         setup::{self as repo, Booking, Clash, Table},
     },
     services::academics,
@@ -238,25 +238,47 @@ async fn check_section(app: &App, grade_level_id: i32, d: &dto::SectionDetails) 
 
 /// Turning a level off hides it from new applications, re-enrollment and new
 /// sections. Its records stay, and so do the students already in it.
-pub async fn set_grade_levels(app: &App, actor: &User, ids: &[i32]) -> Result<()> {
+pub async fn set_grade_levels(app: &App, actor: &User, o: dto::Offered) -> Result<()> {
     let names: Vec<_> = repo::grade_levels(&app.db)
         .await?
         .into_iter()
-        .filter(|g| ids.contains(&g.id))
+        .filter(|g| o.offered.contains(&g.id))
         .map(|g| g.name)
         .collect();
     if names.is_empty() {
         return Err(bad("Choose at least one grade level"));
     }
-    repo::set_offered(&app.db, ids).await?;
+    // In the usual order, each once.
+    let strands: Option<Vec<String>> = o.strands.map(|chosen| {
+        STRANDS
+            .iter()
+            .filter(|s| chosen.iter().any(|c| c == *s))
+            .map(|s| s.to_string())
+            .collect()
+    });
+    if strands.as_ref().is_some_and(Vec::is_empty) {
+        return Err(bad("Choose at least one strand"));
+    }
+    repo::set_offered(&app.db, &o.offered, strands.as_deref()).await?;
+    let strands = strands.map_or(String::new(), |s| format!(". Strands: {}", s.join(", ")));
     audit::insert(
         &app.db,
         actor.id,
         "setup.grade_levels",
-        &format!("Offered: {}", names.join(", ")),
+        &format!("Offered: {}{strands}", names.join(", ")),
     )
     .await?;
     Ok(())
+}
+
+/// Refuses a strand the school does not offer.
+pub async fn offers_strand(app: &App, strand: Option<&str>) -> Result<()> {
+    match strand {
+        Some(s) if !settings::strands(&app.db).await?.iter().any(|o| o == s) => {
+            Err(bad("The school does not offer this strand"))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The grade level, if the school offers it.
@@ -268,6 +290,7 @@ pub async fn offered(app: &App, grade_level_id: i32) -> Result<GradeLevel> {
 
 pub async fn create_section(app: &App, actor: &User, s: dto::NewSection) -> Result<i64> {
     offered(app, s.grade_level_id).await?;
+    offers_strand(app, s.details.strand.as_deref()).await?;
     check_section(app, s.grade_level_id, &s.details).await?;
     let id = repo::insert_section(&app.db, &s).await?;
     audit::insert(
@@ -290,6 +313,10 @@ pub async fn update_section(
         .await?
         .ok_or(AppError::NotFound)?;
     check_section(app, section.grade_level_id, &d).await?;
+    // A section keeps a strand that was turned off since.
+    if d.strand != section.strand {
+        offers_strand(app, d.strand.as_deref()).await?;
+    }
     repo::update_section(&app.db, id, &d).await?;
     audit::insert(&app.db, actor.id, "setup.section.update", d.name.trim()).await?;
     Ok(())

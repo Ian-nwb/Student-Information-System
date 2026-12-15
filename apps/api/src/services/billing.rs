@@ -162,7 +162,13 @@ pub async fn statement(app: &App, enrollment_id: i64) -> Result<Statement> {
 
 pub async fn payment(app: &App, auth: &Auth, id: i64) -> Result<Payment> {
     check_payment_access(app, auth, id).await?;
-    repo::payment(&app.db, id).await?.ok_or(AppError::NotFound)
+    let mut p = repo::payment(&app.db, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if p.batch_id.is_some() {
+        p.batch = repo::batch_items(&app.db, id).await?;
+    }
+    Ok(p)
 }
 
 async fn check_payment_access(app: &App, auth: &Auth, id: i64) -> Result<()> {
@@ -324,6 +330,9 @@ pub async fn post(app: &App, actor: &User, id: i64) -> Result<i64> {
     let pending = repo::lock_pending(&mut tx, id)
         .await?
         .ok_or_else(|| bad("This payment was already verified or rejected"))?;
+    if let Some(batch) = pending.batch_id {
+        return documents::post_batch(app, actor, tx, batch).await;
+    }
     if let Some(request) = pending.document_request_id {
         return documents::post_payment(app, actor, tx, id, request).await;
     }
@@ -489,6 +498,20 @@ pub async fn reject(app: &App, actor: &User, id: i64, reason: &str) -> Result<()
         p.student_name,
         p.reference
     );
+    if p.batch_id.is_some() {
+        let items = repo::batch_items(&app.db, id).await?;
+        let names: Vec<&str> = items.iter().map(|i| i.document.as_str()).collect();
+        let text = format!(
+            "The {} payment for {} (reference {}) was not accepted. Reason: {reason}",
+            peso(p.batch_total_centavos),
+            names.join(", "),
+            p.reference
+        );
+        for item in &items {
+            documents::notify(app, item.document_request_id, "Payment not accepted", &text).await?;
+        }
+        return Ok(());
+    }
     if let Some(request) = p.document_request_id {
         return documents::notify(app, request, "Payment not accepted", &text).await;
     }

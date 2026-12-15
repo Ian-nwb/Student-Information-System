@@ -28,4 +28,10 @@ pub struct Post {
     pub file_name: String,
     pub created_at: DateTime<Utc>,
     pub edited_at: Option<DateTime<Utc>>,
+    pub email_to: Vec<String>,
+    pub email_grades: Vec<i32>,
+    pub email_total: i32,
+    pub email_sent: i32,
+    /// False while the emails are still going out.
+    pub email_done: bool,
 }

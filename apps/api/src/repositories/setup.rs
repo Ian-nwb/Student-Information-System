@@ -185,12 +185,19 @@ pub async fn offered_grade_level(db: &PgPool, id: i32) -> sqlx::Result<Option<Gr
         .await
 }
 
-pub async fn set_offered(db: &PgPool, ids: &[i32]) -> sqlx::Result<()> {
+pub async fn set_offered(db: &PgPool, ids: &[i32], strands: Option<&[String]>) -> sqlx::Result<()> {
+    let mut tx = db.begin().await?;
     sqlx::query("UPDATE grade_levels SET offered = id = ANY($1)")
         .bind(ids)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    Ok(())
+    if let Some(strands) = strands {
+        sqlx::query("UPDATE settings SET strands = $1")
+            .bind(strands)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
 }
 
 pub async fn subjects(db: &PgPool, grade_level_id: Option<i32>) -> sqlx::Result<Vec<Subject>> {

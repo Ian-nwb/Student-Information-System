@@ -1,9 +1,10 @@
+import { A } from '@solidjs/router'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import Loading from '../../components/Loading'
 import { createAction, Message, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
-import { levelRange } from '../../lib/enrollment'
-import { can } from '../../lib/session'
+import { levelRange, STRANDS } from '../../lib/enrollment'
+import { can, loadSchool, school } from '../../lib/session'
 
 const STAGES = [['kinder', 'Preschool'], ['elementary', 'Elementary'], ['junior_high', 'Junior High School'], ['senior_high', 'Senior High School']]
 const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`
@@ -30,6 +31,8 @@ export default function GradeLevels() {
 function Levels(props) {
   const manage = can('setup.manage')
   const [on, setOn] = createSignal(new Set(props.levels.filter((g) => g.offered).map((g) => g.id)))
+  const [strands, setStrands] = createSignal(school().strands)
+  const senior = () => props.levels.some((g) => g.stage === 'senior_high' && on().has(g.id))
   const [saved, setSaved] = createSignal(false)
   const { busy, error, run } = createAction()
   const set = (ids, value) => {
@@ -42,7 +45,10 @@ function Levels(props) {
 
   function save(e) {
     e.preventDefault()
-    run(() => api('/setup/grade-levels', { method: 'PUT', body: { offered: [...on()] } })).then((ok) => {
+    run(async () => {
+      await api('/setup/grade-levels', { method: 'PUT', body: { offered: [...on()], strands: strands() } })
+      await loadSchool()
+    }).then((ok) => {
       if (!ok) return
       setSaved(true)
       props.onSaved()
@@ -77,6 +83,29 @@ function Levels(props) {
                   )}
                 </For>
               </div>
+              <Show when={stage === 'kinder' && ticked()}>
+                <div class="border-t border-line px-4 py-3 pl-8 text-sm">
+                  <A href="/setup/checklists" class="underline underline-offset-2">Skills on the progress checklist</A>
+                </div>
+              </Show>
+              <Show when={stage === 'senior_high' && senior()}>
+                <div class="border-t border-line px-4 py-3 pl-8 text-sm">
+                  <p class="mb-1 font-medium">Strands offered</p>
+                  <div class="flex flex-wrap gap-x-6">
+                    <For each={STRANDS}>
+                      {(s) => (
+                        <label class="flex min-h-11 items-center gap-2 md:min-h-9">
+                          <input
+                            type="checkbox" class="size-4 shrink-0 accent-[var(--color-accent)]" checked={strands().includes(s)}
+                            onChange={(e) => { setStrands(e.currentTarget.checked ? [...strands(), s] : strands().filter((x) => x !== s)); setSaved(false) }}
+                          />
+                          {s}
+                        </label>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </Show>
             </fieldset>
           )
         }}
@@ -89,7 +118,7 @@ function Levels(props) {
         </Show>
         <Message tone="danger">{error()}</Message>
         <Message tone="ok">{saved() && 'Saved.'}</Message>
-        <button class="btn btn-primary" disabled={busy() || !on().size}>Save</button>
+        <button class="btn btn-primary" disabled={busy() || !on().size || !strands().length}>Save</button>
       </Show>
     </form>
   )

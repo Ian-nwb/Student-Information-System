@@ -2,7 +2,7 @@ import { useNavigate } from '@solidjs/router'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { Async, Badge, DataTable, Drawer, PageHeader, Pager } from '../../components/ui'
 import { api } from '../../lib/api'
-import { STRANDS } from '../../lib/enrollment'
+import { offeredStrands } from '../../lib/enrollment'
 import { LIBRARY_STATUSES, libraryTone } from '../../lib/learning'
 import { can } from '../../lib/session'
 import EntryForm from './EntryForm'
@@ -57,7 +57,7 @@ export default function Library() {
       </Show>
       <div class="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <input class="input" type="search" placeholder="Title, author or keyword" aria-label="Search the e-library" onInput={(e) => search(e.currentTarget.value)} />
-        <select class="input" aria-label="Strand" onChange={(e) => set({ strand: e.currentTarget.value })}><option value="">All strands</option><For each={STRANDS}>{(s) => <option>{s}</option>}</For></select>
+        <select class="input" aria-label="Strand" onChange={(e) => set({ strand: e.currentTarget.value })}><option value="">All strands</option><For each={offeredStrands()}>{(s) => <option>{s}</option>}</For></select>
         <select class="input" aria-label="School year" onChange={(e) => set({ school_year: e.currentTarget.value })}><option value="">All school years</option><For each={list.latest?.years}>{(y) => <option selected={y === filter().school_year}>{y}</option>}</For></select>
         <Show when={manages}>
           <select class="input" aria-label="Status" onChange={(e) => set({ status: e.currentTarget.value })}><option value="">All statuses</option><For each={Object.entries(LIBRARY_STATUSES)}>{([v, l]) => <option value={v}>{l}</option>}</For></select>

@@ -79,3 +79,13 @@ export function parseCsv(text) {
   rows.at(-1).push(field)
   return rows.filter((r) => r.some((f) => f.trim() !== ''))
 }
+
+/** How Nursery and Kinder learners are rated on each skill. */
+export const RATINGS = { B: 'Beginning', D: 'Developing', C: 'Consistent' }
+
+/** Skills in order, under the area each belongs to: [[area, skills]]. */
+export function byArea(skills) {
+  const areas = new Map()
+  for (const s of skills) areas.set(s.area, [...(areas.get(s.area) ?? []), s])
+  return [...areas]
+}

@@ -2,13 +2,13 @@ use sqlx::PgPool;
 
 use crate::{
     dto::{Branding, Records},
-    models::{RecordSettings, Settings, SetupStatus},
+    models::{PrivacyNotice, RecordSettings, Settings, SetupStatus},
 };
 
 pub async fn get(db: &PgPool) -> sqlx::Result<Settings> {
     sqlx::query_as(
-        "SELECT school_name, address, contact_email, contact_phone, accent_color, second_color, logo_url, cover_url, \
-         maintenance_on, maintenance_message FROM settings",
+        "SELECT school_name, address, contact_email, contact_phone, accent_color, second_color, logo_url, cover_urls, \
+         strands, maintenance_on, maintenance_message FROM settings",
     )
     .fetch_one(db)
     .await
@@ -25,8 +25,8 @@ pub async fn status(db: &PgPool) -> sqlx::Result<SetupStatus> {
     sqlx::query_as(
         "SELECT s.school_name NOT IN ('', 'Your School Name') AS school_name, s.address <> '' AS address, \
          s.contact_email <> '' AND s.contact_phone <> '' AS contact, s.logo_url IS NOT NULL AS logo, \
-         s.cover_url IS NOT NULL AS cover, s.head_name <> '' AND s.registrar_name <> '' AS signatories, \
-         s.deped_school_id <> '' AS deped_school_id, \
+         s.cover_urls <> '{}' AS cover, s.head_name <> '' AND s.registrar_name <> '' AS signatories, \
+         s.deped_school_id <> '' AS deped_school_id, s.privacy_notice <> '' AS privacy_notice, \
          s.bank_account_number <> '' OR s.payment_qr_file_id IS NOT NULL AS payment_channel, \
          s.receipt_tin <> '' AND s.receipt_header <> '' AS receipt, y.name AS school_year, \
          EXISTS (SELECT 1 FROM sections WHERE school_year_id = y.id) AS sections, \
@@ -89,6 +89,30 @@ pub async fn update_branding(db: &PgPool, b: &Branding) -> sqlx::Result<()> {
     Ok(())
 }
 
+pub async fn strands(db: &PgPool) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar("SELECT strands FROM settings")
+        .fetch_one(db)
+        .await
+}
+
+pub async fn privacy(db: &PgPool) -> sqlx::Result<PrivacyNotice> {
+    sqlx::query_as(
+        "SELECT privacy_notice AS notice, privacy_approved_on AS approved_on FROM settings",
+    )
+    .fetch_one(db)
+    .await
+}
+
+pub async fn set_privacy(db: &PgPool, notice: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE settings SET privacy_notice = $1, privacy_approved_on = (now() AT TIME ZONE 'Asia/Manila')::date",
+    )
+    .bind(notice)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 pub async fn set_logo(db: &PgPool, url: &str) -> sqlx::Result<()> {
     sqlx::query("UPDATE settings SET logo_url = $1")
         .bind(url)
@@ -97,12 +121,26 @@ pub async fn set_logo(db: &PgPool, url: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
-pub async fn set_cover(db: &PgPool, url: Option<&str>) -> sqlx::Result<()> {
-    sqlx::query("UPDATE settings SET cover_url = $1")
-        .bind(url)
-        .execute(db)
-        .await?;
-    Ok(())
+/// False when there are already as many photos as allowed.
+pub async fn add_cover(db: &PgPool, url: &str, max: i32) -> sqlx::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE settings SET cover_urls = cover_urls || $1 WHERE cardinality(cover_urls) < $2",
+    )
+    .bind(url)
+    .bind(max)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+pub async fn remove_cover(db: &PgPool, url: &str) -> sqlx::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE settings SET cover_urls = array_remove(cover_urls, $1) WHERE $1 = ANY(cover_urls)",
+    )
+    .bind(url)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 pub async fn set_maintenance(db: &PgPool, on: bool, message: &str) -> sqlx::Result<()> {

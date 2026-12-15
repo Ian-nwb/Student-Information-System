@@ -372,6 +372,105 @@ pub async fn submit_payment(app: &App, user: &User, id: i64, u: Upload) -> Resul
     Ok(payment)
 }
 
+/// A family pays several document requests with one QR or bank payment and one receipt.
+/// Returns the first payment, which the Cashier verifies for all of them.
+pub async fn submit_batch(app: &App, user: &User, ids: &[i64], u: Upload) -> Result<i64> {
+    let reference = proof_reference(&u.method, &u.reference)?;
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    if !(2..=20).contains(&ids.len()) {
+        return Err(bad("Choose two or more requests to pay together"));
+    }
+    let mut total = 0;
+    for &id in &ids {
+        let r = repo::request(&app.db, id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let student = r
+            .student_id
+            .filter(|_| r.portal)
+            .ok_or(AppError::NotFound)?;
+        my_student(app, user, student).await?;
+        check_proof(&r, r.fee_centavos)?;
+        total += r.fee_centavos;
+    }
+    if u.amount_centavos != total {
+        return Err(bad(format!("The fees add up to {}", peso(total))));
+    }
+    let file_id =
+        storage::put(app, u.file, &["application/pdf", "image/jpeg", "image/png"]).await?;
+    let mut tx = app.db.begin().await?;
+    let mut made = Vec::new();
+    for &id in &ids {
+        let r = locked(&mut tx, id).await?;
+        check_proof(&r, r.fee_centavos)?;
+        let payment = payments::insert_payment(
+            &mut tx,
+            &payments::NewPayment {
+                paid_for: payments::PaidFor::DocumentRequest(id),
+                method: &u.method,
+                amount_centavos: r.fee_centavos,
+                reference,
+                receipt_file_id: Some(file_id),
+                submitted_by: user.id,
+            },
+        )
+        .await?;
+        made.push(payment);
+    }
+    payments::set_batch(&mut tx, &made).await?;
+    tx.commit().await?;
+    Ok(made[0])
+}
+
+/// Posts every payment of a batch under one official receipt, called with the first locked.
+pub async fn post_batch(
+    app: &App,
+    actor: &User,
+    mut tx: Transaction<'_, Postgres>,
+    batch_id: i64,
+) -> Result<i64> {
+    let rows = payments::lock_batch(&mut tx, batch_id).await?;
+    let number = payments::next_receipt_number(&mut tx).await?;
+    let mut done = Vec::new();
+    for (payment, request) in rows {
+        let r = locked(&mut tx, request).await?;
+        check_payable(&r)?;
+        payments::post(&mut tx, payment, actor.id, number).await?;
+        let mut ready = None;
+        if r.status == "for_payment" {
+            let date = ready_on(app, &r).await?;
+            repo::set_status(&mut tx, r.id, "processing", Some(date), None).await?;
+            ready = Some(date);
+        }
+        done.push((r, ready));
+    }
+    tx.commit().await?;
+    let total: i64 = done.iter().map(|(r, _)| r.fee_centavos).sum();
+    let refs: Vec<String> = done.iter().map(|(r, _)| reference(r.id)).collect();
+    audit::insert(
+        &app.db,
+        actor.id,
+        "billing.payment.post",
+        &format!("OR {number}: {} for {}", peso(total), refs.join(", ")),
+    )
+    .await?;
+    for (r, ready) in &done {
+        let mut text = format!(
+            "{} was received for {} ({}), paid together with other requests. Official receipt no. {number}.",
+            peso(r.fee_centavos),
+            r.document,
+            reference(r.id)
+        );
+        if let Some(date) = ready {
+            text += &format!(" The document should be ready on {}.", long_date(*date));
+        }
+        notify(app, r.id, "Payment posted", &text).await?;
+    }
+    Ok(number)
+}
+
 /// Cashier records the fee paid in cash at the window.
 pub async fn record_cash(app: &App, actor: &User, id: i64, note: &str) -> Result<(i64, i64)> {
     let mut tx = app.db.begin().await?;

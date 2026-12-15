@@ -6,8 +6,9 @@ use crate::{
     error::{AppError, Result},
     middleware::Auth,
     models::{academics::Class, lms::Post},
+    repositories::settings,
     repositories::{academics, audit, lms as repo},
-    services::storage,
+    services::{email, storage},
 };
 
 const MANAGE: &str = "lms.manage";
@@ -46,7 +47,16 @@ fn check_link(p: &dto::Post) -> Result<()> {
     Ok(())
 }
 
-/// Posts to a class, or to the whole school without one.
+/// An announcement waiting to be emailed: post id, subject, text and addresses.
+pub struct Mailing {
+    pub post_id: i64,
+    pub subject: String,
+    pub body: String,
+    pub to: Vec<String>,
+}
+
+/// Posts to a class, or to the whole school without one. A school announcement can also be
+/// emailed; the emails are returned to be sent after the response.
 pub async fn create(
     app: &App,
     auth: &Auth,
@@ -54,8 +64,22 @@ pub async fn create(
     p: dto::Post,
     file: Option<Vec<u8>>,
     file_name: &str,
-) -> Result<()> {
+    mail: dto::Email,
+) -> Result<Option<Mailing>> {
     check_link(&p)?;
+    if !mail.to.is_empty() {
+        if offering_id.is_some() {
+            return Err(bad("Class posts are not emailed"));
+        }
+        if mail.to.iter().any(|g| !repo::GROUPS.contains(&g.as_str())) {
+            return Err(bad("Choose families, students or staff"));
+        }
+        if !email::enabled(app) && !cfg!(test) {
+            return Err(bad(
+                "Email is not set up. Ask IT to fill in the email settings first.",
+            ));
+        }
+    }
     let class = match offering_id {
         Some(id) => {
             let (class, can_post) = access(app, auth, id).await?;
@@ -79,13 +103,56 @@ pub async fn create(
         None => None,
     };
     let stored = file.as_ref().map(|(id, name)| (*id, name.as_str()));
-    repo::insert(&app.db, offering_id, auth.user.id, &p, stored).await?;
+    let id = repo::insert(&app.db, offering_id, auth.user.id, &p, stored).await?;
     let title = class.map_or("School announcement".into(), |c| c.subject_name);
     repo::notify(&app.db, offering_id, auth.user.id, &title, p.title.trim()).await?;
-    if offering_id.is_none() {
-        audit::insert(&app.db, auth.user.id, "announcement.post", p.title.trim()).await?;
+    if offering_id.is_some() {
+        return Ok(None);
     }
-    Ok(())
+    audit::insert(&app.db, auth.user.id, "announcement.post", p.title.trim()).await?;
+    if mail.to.is_empty() {
+        return Ok(None);
+    }
+    let to = repo::email_addresses(&app.db, &mail.to, &mail.grades).await?;
+    repo::email_planned(&app.db, id, &mail.to, &mail.grades, to.len()).await?;
+    let who = format!("{}, {} addresses", p.title.trim(), to.len());
+    audit::insert(&app.db, auth.user.id, "announcement.email", &who).await?;
+    let school = settings::get(&app.db).await?.school_name;
+    let mut body = p.body.trim().to_owned();
+    if !p.link.trim().is_empty() {
+        body = format!("{body}\n\n{}", p.link.trim());
+    }
+    if stored.is_some() {
+        body.push_str("\n\nA file is attached to the announcement in the portal.");
+    }
+    let body = format!(
+        "{}\n\nSee all school announcements:\n{}/announcements\n\n{school}\n",
+        body.trim_start(),
+        app.config.app_url
+    );
+    Ok(Some(Mailing {
+        post_id: id,
+        subject: p.title.trim().to_owned(),
+        body,
+        to,
+    }))
+}
+
+/// Sends the emails one by one and keeps count on the announcement.
+pub async fn send(app: &App, m: Mailing) {
+    let total = m.to.len();
+    let mut sent = 0;
+    for (i, to) in m.to.iter().enumerate() {
+        if email::send(app, to, &m.subject, m.body.clone()).await {
+            sent += 1;
+        }
+        let done = i + 1 == total;
+        if (done || (i + 1) % 20 == 0)
+            && let Err(e) = repo::email_progress(&app.db, m.post_id, sent, done).await
+        {
+            log::warn!("announcement email count not saved: {e}");
+        }
+    }
 }
 
 /// The post, if the user may change it.

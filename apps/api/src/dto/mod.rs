@@ -94,6 +94,16 @@ fn gold() -> String {
     "#f2b632".into()
 }
 
+#[derive(Deserialize, Validate)]
+pub struct PrivacyNotice {
+    #[validate(length(
+        min = 100,
+        max = 20000,
+        message = "Write a notice of 100 to 20,000 characters"
+    ))]
+    pub notice: String,
+}
+
 /// What printed records carry besides the school's name and address.
 #[derive(Deserialize, Validate)]
 pub struct Records {
@@ -127,6 +137,7 @@ pub struct LoginAs {
 
 pub mod academics;
 pub mod billing;
+pub mod checklist;
 pub mod documents;
 pub mod enrollment;
 pub mod evaluation;

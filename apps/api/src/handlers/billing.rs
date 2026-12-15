@@ -189,18 +189,27 @@ pub async fn submit(
 }
 
 pub async fn read_proof(form: Multipart) -> Result<service::Upload> {
+    Ok(read_proof_and(form, "").await?.0)
+}
+
+/// The proof of payment, and one more field of the form.
+pub async fn read_proof_and(form: Multipart, other: &str) -> Result<(service::Upload, String)> {
     let (fields, file) = storage::read_form(form).await?;
     let field = |name: &str| fields.get(name).cloned().unwrap_or_default();
-    Ok(service::Upload {
-        method: field("method"),
-        amount_centavos: field("amount_centavos")
-            .parse()
-            .map_err(|_| AppError::BadRequest("Enter the amount paid".into()))?,
-        reference: field("reference"),
-        file: file
-            .filter(|f| !f.is_empty())
-            .ok_or_else(|| AppError::BadRequest("Attach the receipt".into()))?,
-    })
+    let extra = field(other);
+    Ok((
+        service::Upload {
+            method: field("method"),
+            amount_centavos: field("amount_centavos")
+                .parse()
+                .map_err(|_| AppError::BadRequest("Enter the amount paid".into()))?,
+            reference: field("reference"),
+            file: file
+                .filter(|f| !f.is_empty())
+                .ok_or_else(|| AppError::BadRequest("Attach the receipt".into()))?,
+        },
+        extra,
+    ))
 }
 
 async fn enrollment_family(app: &App, auth: &Auth, enrollment_id: i64) -> Result<bool> {

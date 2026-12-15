@@ -14,6 +14,7 @@ use crate::{
 mod academics;
 mod auth;
 mod billing;
+mod checklist;
 mod documents;
 mod enrollment;
 mod evaluation;
@@ -59,6 +60,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
         }),
     );
     cfg.route("/public/settings", web::get().to(settings::public))
+        .route("/public/privacy", web::get().to(settings::privacy))
         .route("/auth/login", web::post().to(auth::login))
         .route("/auth/logout", web::post().to(auth::logout))
         .route("/auth/set-password", web::post().to(auth::set_password))
@@ -85,6 +87,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
         .route("/settings/logo", web::post().to(settings::logo))
         .route("/settings/records", web::get().to(settings::records))
         .route("/settings/records", web::put().to(settings::set_records))
+        .route("/settings/privacy", web::put().to(settings::set_privacy))
         .route("/settings/cover", web::post().to(settings::cover))
         .route("/settings/cover", web::delete().to(settings::remove_cover))
         .route(
@@ -101,6 +104,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
     leave::configure(cfg);
     payroll::configure(cfg);
     academics::configure(cfg);
+    checklist::configure(cfg);
     lms::configure(cfg);
     library::configure(cfg);
     evaluation::configure(cfg);

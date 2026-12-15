@@ -39,10 +39,19 @@ pub struct Settings {
     pub accent_color: String,
     pub second_color: String,
     pub logo_url: Option<String>,
-    /// A photo of the campus for the public pages.
-    pub cover_url: Option<String>,
+    /// Photos of the campus for the public pages, in order.
+    pub cover_urls: Vec<String>,
+    /// The Senior High strands the school offers.
+    pub strands: Vec<String>,
     pub maintenance_on: bool,
     pub maintenance_message: String,
+}
+
+/// Empty and without a date until the school approves one.
+#[derive(sqlx::FromRow, Serialize)]
+pub struct PrivacyNotice {
+    pub notice: String,
+    pub approved_on: Option<chrono::NaiveDate>,
 }
 
 /// What printed records carry besides the school's name and address.
@@ -67,6 +76,7 @@ pub struct SetupStatus {
     pub cover: bool,
     pub signatories: bool,
     pub deped_school_id: bool,
+    pub privacy_notice: bool,
     pub payment_channel: bool,
     pub receipt: bool,
     /// The current school year, which the rest of the list is about.
@@ -105,6 +115,7 @@ pub struct Notification {
 
 pub mod academics;
 pub mod billing;
+pub mod checklist;
 pub mod documents;
 pub mod enrollment;
 pub mod evaluation;

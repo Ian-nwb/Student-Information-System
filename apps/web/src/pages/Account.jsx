@@ -1,6 +1,7 @@
 import { createSignal, For } from 'solid-js'
 import { NewPasswordFields, newPassword } from '../components/NewPassword'
 import { createAction, Field, Message, PageHeader } from '../components/ui'
+import { PrivacyLink } from '../components/PrivacyText'
 import { api } from '../lib/api'
 import { me } from '../lib/session'
 
@@ -41,6 +42,7 @@ export default function Account() {
         <Message tone="ok">{saved() && 'Your password is changed.'}</Message>
         <button class="btn btn-primary" disabled={busy()}>Change password</button>
       </form>
+      <p class="mt-4 text-sm"><PrivacyLink /></p>
     </div>
   )
 }

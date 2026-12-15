@@ -21,7 +21,10 @@ export function amountError(text) {
   return Number.isNaN(c) || c <= 0 ? 'Enter the amount as a number, for example 5000 or 2500.50' : ''
 }
 
-export const paidFor = (p) => p.document ?? 'School fees'
+export const paidFor = (p) => (p.batch_size > 1 ? `${p.document} and ${p.batch_size - 1} more` : p.document ?? 'School fees')
+
+/** The whole amount of a payment, with the other requests paid together with it. */
+export const paymentTotal = (p) => (p.batch_size > 1 ? p.batch_total_centavos : p.amount_centavos)
 
 /** Where a payment's account is: the statement, or the document request it paid for. */
 export const accountPath = (p) => (p.document_request_id ? `/document-requests/${p.document_request_id}` : `/statements/${p.enrollment_id}`)

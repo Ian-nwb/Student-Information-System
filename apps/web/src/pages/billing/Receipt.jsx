@@ -4,7 +4,7 @@ import { createResource, For, Show } from 'solid-js'
 import School from '../../components/School'
 import { peso, when } from '../../components/ui'
 import { api } from '../../lib/api'
-import { accountPath, METHODS, orNumber, paidFor, soa } from '../../lib/billing'
+import { accountPath, METHODS, orNumber, paidFor, paymentTotal, soa } from '../../lib/billing'
 import { docRef } from '../../lib/documents'
 import { school } from '../../lib/session'
 import Loading from '../../components/Loading'
@@ -42,9 +42,13 @@ export default function Receipt() {
             <dl class="space-y-2 text-sm">
               <For
                 each={[
-                  ['Received for', `${p.latest.student_name}${p.latest.student_number ? `, ${p.latest.student_number}` : ''}`],
-                  ['Account', p.latest.document ? docRef(p.latest.document_request_id) : `${soa(p.latest.enrollment_id)}, ${p.latest.grade_level}, ${p.latest.school_year}`],
-                  ['Payment for', paidFor(p.latest)],
+                  ['Received for', p.latest.batch.length ? [...new Set(p.latest.batch.map((b) => b.student_name))].join(', ') : `${p.latest.student_name}${p.latest.student_number ? `, ${p.latest.student_number}` : ''}`],
+                  ...(p.latest.batch.length
+                    ? []
+                    : [
+                        ['Account', p.latest.document ? docRef(p.latest.document_request_id) : `${soa(p.latest.enrollment_id)}, ${p.latest.grade_level}, ${p.latest.school_year}`],
+                        ['Payment for', paidFor(p.latest)],
+                      ]),
                   ['Method', METHODS[p.latest.method]],
                   ['Reference', p.latest.reference || 'None'],
                 ]}
@@ -57,9 +61,24 @@ export default function Receipt() {
                 )}
               </For>
             </dl>
+            <Show when={p.latest.batch.length}>
+              <table class="mt-4 w-full text-sm">
+                <thead><tr class="border-b border-line text-left text-muted"><th class="py-1 font-normal">Payment for</th><th class="py-1 text-right font-normal">Amount</th></tr></thead>
+                <tbody>
+                  <For each={p.latest.batch}>
+                    {(b) => (
+                      <tr class="border-b border-line">
+                        <td class="py-1.5">{b.document}<span class="block text-xs text-muted"><span class="font-mono">{docRef(b.document_request_id)}</span>, {b.student_name}</span></td>
+                        <td class="py-1.5 text-right tabular-nums">{peso(b.amount_centavos)}</td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </Show>
             <div class="mt-6 flex items-baseline justify-between border-t border-line pt-4">
               <span class="text-sm text-muted">Amount received</span>
-              <span class="text-2xl font-semibold tabular-nums">{peso(p.latest.amount_centavos)}</span>
+              <span class="text-2xl font-semibold tabular-nums">{peso(paymentTotal(p.latest))}</span>
             </div>
             <p class="mt-8 text-sm">Received by {p.latest.decided_by}, Cashier</p>
             <Show when={r.latest?.receipt_footer}><p class="mt-6 border-t border-line pt-3 text-xs whitespace-pre-line text-muted">{r.latest.receipt_footer}</p></Show>

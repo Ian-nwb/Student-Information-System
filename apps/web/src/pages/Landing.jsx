@@ -1,7 +1,7 @@
 import { A } from '@solidjs/router'
 import { Mail, MapPin, Phone } from 'lucide-solid'
 import { createResource, Show } from 'solid-js'
-import { Cover, FrontBar } from '../components/Front'
+import { Carousel, FrontBar } from '../components/Front'
 import SignInForm from '../components/SignInForm'
 import { formatDate } from '../components/ui'
 import { api } from '../lib/api'
@@ -62,9 +62,7 @@ export default function Landing() {
       <main>
         <div class="bg-deep">
           <div class="mx-auto max-w-6xl lg:grid lg:grid-cols-[1fr_23rem] lg:px-4">
-            <div class="h-52 overflow-hidden sm:h-72 lg:h-[31rem]">
-              <Cover class="size-full" />
-            </div>
+            <Carousel class="h-52 sm:h-72 lg:h-[31rem]" />
             <div class="bg-accent px-5 py-6 text-surface lg:flex lg:flex-col lg:justify-center lg:px-8">
               <h1 class="text-2xl font-semibold">Sign in</h1>
               <p class="mb-5 text-sm text-surface/90">For students, parents and school staff.</p>
@@ -113,6 +111,7 @@ export default function Landing() {
           <Show when={school().contact_email}>
             <a class="flex gap-2 break-all hover:underline" href={`mailto:${school().contact_email}`}><Mail size={17} class="mt-0.5 shrink-0" /> {school().contact_email}</a>
           </Show>
+          <A href="/privacy" class="hover:underline">Privacy notice</A>
         </div>
       </footer>
     </>

@@ -16,7 +16,7 @@ use crate::{
         academics as repo, audit, billing as billing_repo, notifications,
         settings as settings_repo, setup as setup_repo,
     },
-    services::billing::today,
+    services::{billing::today, checklist, email},
 };
 
 fn bad(message: impl Into<String>) -> AppError {
@@ -83,7 +83,7 @@ pub fn quarters(semester: Option<i16>, periods: i16) -> Vec<i16> {
 }
 
 /// "quarter 3", "term 3" or "semester 1".
-fn period_name(periods: i16, n: i16) -> String {
+pub fn period_name(periods: i16, n: i16) -> String {
     let word = match periods {
         4 => "quarter",
         3 => "term",
@@ -107,7 +107,6 @@ async fn class_for(app: &App, auth: &Auth, offering_id: i64) -> Result<(Class, b
 
 fn check_quarter(class: &Class, quarter: i16) -> Result<()> {
     if class.grade_level_id <= 0 {
-        // shortcut: Nursery and Kinder have no numeric grades; their checklist report is not built yet.
         return Err(bad(
             "Nursery and Kinder progress is reported on a checklist, not in quarterly grades",
         ));
@@ -322,8 +321,35 @@ pub async fn return_sheet(
     Ok(())
 }
 
-/// Releases every locked class record of a quarter to students and parents.
-pub async fn release(app: &App, auth: &Auth, d: dto::Release) -> Result<u64> {
+/// Emails to the family of a learner that a report card has something new.
+pub async fn report_card_mail(
+    app: &App,
+    enrollment_id: i64,
+    subject: &str,
+    text: &str,
+) -> Result<Vec<email::Mail>> {
+    if !email::enabled(app) && !cfg!(test) {
+        return Ok(Vec::new());
+    }
+    let school = settings_repo::get(&app.db).await?.school_name;
+    let body = format!(
+        "{text}\n\nSign in to see the report card:\n{}/report-cards/{enrollment_id}\n\n{school}\n",
+        app.config.app_url
+    );
+    Ok(billing_repo::family_emails(&app.db, enrollment_id)
+        .await?
+        .into_iter()
+        .map(|to| email::Mail {
+            to,
+            subject: subject.to_owned(),
+            body: body.clone(),
+        })
+        .collect())
+}
+
+/// Releases every locked class record of a quarter to students and parents. Returns the
+/// number of class records and the emails to the families.
+pub async fn release(app: &App, auth: &Auth, d: dto::Release) -> Result<(u64, Vec<email::Mail>)> {
     let year = setup_repo::school_year(&app.db, d.school_year_id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -345,6 +371,7 @@ pub async fn release(app: &App, auth: &Auth, d: dto::Release) -> Result<u64> {
         &format!("{} {period}: {count} class records", year.name),
     )
     .await?;
+    let mut mails = Vec::new();
     for enrollment_id in enrollments {
         let Some(learner) = repo::learner(&app.db, enrollment_id).await? else {
             continue;
@@ -356,8 +383,9 @@ pub async fn release(app: &App, auth: &Auth, d: dto::Release) -> Result<u64> {
         for user in billing_repo::family_user_ids(&app.db, enrollment_id).await? {
             notifications::insert(&app.db, user, "Grades released", &text).await?;
         }
+        mails.extend(report_card_mail(app, enrollment_id, "Grades released", &text).await?);
     }
-    Ok(count)
+    Ok((count, mails))
 }
 
 pub async fn sheets(app: &App, f: dto::SheetFilter) -> Result<Vec<SheetSummary>> {
@@ -407,7 +435,7 @@ pub async fn my_classes(app: &App, user: &User) -> Result<serde_json::Value> {
         .collect();
     let advisory = repo::advisory(&app.db, user.id, year.id).await?;
     Ok(
-        json!({ "school_year": year.name, "periods": year.periods, "classes": classes, "advisory": advisory }),
+        json!({ "school_year": year.name, "periods": year.periods, "starts_on": year.starts_on, "ends_on": year.ends_on, "classes": classes, "advisory": advisory }),
     )
 }
 
@@ -648,8 +676,13 @@ pub async fn report_card(app: &App, auth: &Auth, enrollment_id: i64) -> Result<R
     } else {
         vec![general(None)]
     };
+    let checklist = match learner.grade_level_id {
+        grade @ ..=0 => Some(checklist::card(app, enrollment_id, section_id, grade, staff).await?),
+        _ => None,
+    };
     Ok(ReportCard {
         learner,
+        checklist,
         subjects,
         general_averages,
         attendance,

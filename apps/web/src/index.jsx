@@ -86,12 +86,16 @@ const MyLeave = lazy(() => import('./pages/hr/MyLeave'))
 const Leave = lazy(() => import('./pages/hr/Leave'))
 const EmployeeLeave = lazy(() => import('./pages/hr/EmployeeLeave'))
 const EmployeeTimeRecord = lazy(() => import('./pages/hr/EmployeeTimeRecord'))
+const Checklist = lazy(() => import('./pages/academics/Checklist'))
+const Checklists = lazy(() => import('./pages/setup/Checklists'))
+const Privacy = lazy(() => import('./pages/Privacy'))
+const PrivacySettings = lazy(() => import('./pages/PrivacySettings'))
 const Apply = lazy(() => import('./pages/Apply'))
 const ApplyDocuments = lazy(() => import('./pages/ApplyDocuments'))
 
 function Layout(props) {
   const location = useLocation()
-  const open = () => ['/login', '/forgot-password', '/set-password', '/apply', '/apply/documents', '/request-document'].includes(location.pathname)
+  const open = () => ['/login', '/forgot-password', '/set-password', '/apply', '/apply/documents', '/request-document', '/privacy'].includes(location.pathname)
   const locked = () => school().maintenance_on && !hasRole('superadmin') && location.pathname !== '/login'
   return (
     <Show when={!locked()} fallback={<Maintenance />}>
@@ -147,6 +151,7 @@ function App() {
         <Route path="/apply" component={Apply} />
         <Route path="/apply/documents" component={ApplyDocuments} />
         <Route path="/request-document" component={RequestDocument} />
+        <Route path="/privacy" component={Privacy} />
         <Route path="/my/grades" component={guard(MyGrades)} />
         <Route path="/my/bills" component={guard(MyBills)} />
         <Route path="/my/documents" component={guard(MyDocuments)} />
@@ -190,6 +195,7 @@ function App() {
         <Route path="/notifications" component={guard(Notifications)} />
         <Route path="/users" component={guard(Users, 'users.manage')} />
         <Route path="/school-settings" component={guard(SchoolSettings, 'settings.manage')} />
+        <Route path="/school-settings/privacy" component={guard(PrivacySettings, 'settings.manage')} />
         <Route path="/branding" component={guard(Branding, 'settings.manage')} />
         <Route path="/audit-log" component={guard(AuditLog, 'audit.view')} />
         <Route path="/maintenance" component={guard(MaintenanceMode, 'maintenance.manage')} />
@@ -197,10 +203,12 @@ function App() {
         <Route path="/my/classes" component={guard(MyClasses)} />
         <Route path="/class-records/:offering/:quarter" component={guard(ClassRecord)} />
         <Route path="/sections/:id/attendance" component={guard(Attendance)} />
+        <Route path="/sections/:id/checklist/:period" component={guard(Checklist)} />
         <Route path="/grades" component={guard(Grades, 'grades.view')} />
         <Route path="/report-cards/:id" component={guard(ReportCard)} />
         <Route path="/setup/school-years" component={guard(SchoolYears, 'setup.view')} />
         <Route path="/setup/grade-levels" component={guard(GradeLevels, 'setup.view')} />
+        <Route path="/setup/checklists" component={guard(Checklists, 'setup.view')} />
         <Route path="/setup/sections" component={guard(Sections, 'setup.view')} />
         <Route path="/setup/sections/:id" component={guard(SectionSchedule, 'setup.view')} />
         <Route path="/setup/subjects" component={guard(Subjects, 'setup.view')} />

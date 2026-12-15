@@ -98,6 +98,16 @@
   input[type="file"].input {
     @apply py-1 pl-1;
   }
+  /* Photos side by side: swiped on a phone, moved by the buttons elsewhere. */
+  .photo-track {
+    scrollbar-width: none;
+    scroll-behavior: smooth;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .photo-track {
+      scroll-behavior: auto;
+    }
+  }
   .loading {
     animation: appear 150ms 200ms both;
   }

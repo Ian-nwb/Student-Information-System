@@ -1,6 +1,7 @@
 import { useParams } from '@solidjs/router'
 import { ChevronLeft, Printer } from 'lucide-solid'
 import { createResource, For, Show } from 'solid-js'
+import ChecklistCard from '../../components/ChecklistCard'
 import School from '../../components/School'
 import { formatDate } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -70,7 +71,7 @@ export default function ReportCard(props) {
           <button class="btn" onClick={() => window.print()}><Printer size={16} /> Print or save as PDF</button>
         </div>
         <Show when={!c().released_only}>
-          <p class="mb-3 text-sm text-muted print:hidden">Staff copy: shows locked grades that are not yet released to the family.</p>
+          <p class="mb-3 text-sm text-muted print:hidden">Staff copy: shows {c().checklist ? 'submitted ratings' : 'locked grades'} that are not yet released to the family.</p>
         </Show>
         <article class="panel mx-auto max-w-3xl p-5 md:p-8 print:border-0 print:p-0">
           <header class="mb-5 flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
@@ -109,9 +110,10 @@ export default function ReportCard(props) {
 
           <section class="mb-6 break-inside-avoid">
             <h2 class="mb-2 text-sm font-semibold">Report on learning progress and achievement{c().learner.periods === 4 ? '' : `, by ${periodWord(c().learner.periods).toLowerCase()}`}</h2>
+            <Show when={c().checklist}><ChecklistCard checklist={c().checklist} periods={c().learner.periods} /></Show>
             <Show
-              when={c().subjects.length}
-              fallback={<p class="text-sm text-muted">{c().learner.grade_level_id <= 0 ? 'Nursery and Kinder progress is reported on a checklist.' : 'No grades have been released yet.'}</p>}
+              when={!c().checklist && c().subjects.length}
+              fallback={!c().checklist && <p class="text-sm text-muted">No grades have been released yet.</p>}
             >
               <Show when={senior()} fallback={<Grades subjects={c().subjects} quarters={periodList(c().learner.periods)} word={periodWord(c().learner.periods)} average={average(null)} />}>
                 <For each={[1, 2]}>

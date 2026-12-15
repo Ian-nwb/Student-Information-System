@@ -69,7 +69,8 @@ pub async fn release(
     body: web::Json<dto::Release>,
 ) -> Result<HttpResponse> {
     auth.require("grades.manage")?;
-    let released = service::release(&app, &auth, body.0).await?;
+    let (released, mails) = service::release(&app, &auth, body.0).await?;
+    crate::services::email::send_later(app, mails);
     Ok(HttpResponse::Ok().json(json!({ "released": released })))
 }
 

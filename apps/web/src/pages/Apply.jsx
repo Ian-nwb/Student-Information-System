@@ -4,7 +4,8 @@ import { GuardianFields, StudentFields } from '../components/PersonFields'
 import { FormPage } from '../components/Front'
 import { createAction, Field, formatDate, Message } from '../components/ui'
 import { api } from '../lib/api'
-import { DOCUMENTS, STRANDS } from '../lib/enrollment'
+import { PrivacyLink } from '../components/PrivacyText'
+import { DOCUMENTS, offeredStrands } from '../lib/enrollment'
 import { school } from '../lib/session'
 import Loading from '../components/Loading'
 
@@ -86,7 +87,7 @@ export default function Apply() {
                     <Field label="Strand">
                       <select class="input" name="strand" required>
                         <option value="">Choose</option>
-                        <For each={STRANDS}>{(s) => <option>{s}</option>}</For>
+                        <For each={offeredStrands()}>{(s) => <option>{s}</option>}</For>
                       </select>
                     </Field>
                   </Show>
@@ -110,8 +111,8 @@ export default function Apply() {
               <label class="panel flex gap-3 p-4 text-sm">
                 <input type="checkbox" name="consent" required class="mt-1 size-4 shrink-0 accent-[var(--color-accent)]" />
                 <span>
-                  I am the parent or guardian of this student. I agree that {school().name || 'the school'} collects and keeps the
-                  information in this form for enrollment and school records, in line with the Data Privacy Act of 2012.
+                  I am the parent or guardian of this student. I agree that {school().school_name} collects and keeps the
+                  information in this form for enrollment and school records, in line with the Data Privacy Act of 2012. <PrivacyLink />
                 </span>
               </label>
 

@@ -63,11 +63,14 @@ pub struct Subject {
     pub grading_group: String,
 }
 
-/// The ids of every grade level the school offers.
+/// The ids of every grade level the school offers, and its Senior High strands.
 #[derive(Deserialize, Validate)]
 pub struct Offered {
     #[validate(length(min = 1, message = "Choose at least one grade level"))]
     pub offered: Vec<i32>,
+    /// Left out, the strands stay as they are.
+    #[validate(length(min = 1, message = "Choose at least one strand"))]
+    pub strands: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Validate)]

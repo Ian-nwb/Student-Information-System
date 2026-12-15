@@ -1,5 +1,4 @@
 import { createResource, createSignal, For, Show } from 'solid-js'
-import { Cover } from '../components/Front'
 import Loading from '../components/Loading'
 import School from '../components/School'
 import { createAction, Field, Message, PageHeader } from '../components/ui'
@@ -86,13 +85,22 @@ export default function Branding() {
           </Field>
         </div>
         <div class="panel space-y-3 p-4">
-          <div class="h-40 overflow-hidden rounded-md"><Cover class="size-full" /></div>
-          <Field label="Photo of the campus" hint="Shown on the front page and beside the sign-in form. A wide photo, up to 8 MB. Without one, stock photos are shown.">
-            <input class="input" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy()} onChange={(e) => upload(e, 'cover', 'Photo updated.')} />
-          </Field>
-          <Show when={school().cover_url}>
-            <button class="btn" disabled={busy()} onClick={() => run(() => api('/settings/cover', { method: 'DELETE' }), 'Photo removed.')}>Remove photo</button>
+          <h2 class="font-semibold">Photos of the campus</h2>
+          <Show when={school().cover_urls.length} fallback={<p class="text-sm text-muted">None yet, so stock photos of a school are shown.</p>}>
+            <ul class="grid gap-3 sm:grid-cols-2">
+              <For each={school().cover_urls}>
+                {(url, i) => (
+                  <li>
+                    <img src={url} alt={`Photo ${i() + 1}`} class="h-32 w-full rounded-md object-cover" />
+                    <button type="button" class="btn mt-2" disabled={busy()} aria-label={`Remove photo ${i() + 1}`} onClick={() => run(() => api(`/settings/cover?url=${encodeURIComponent(url)}`, { method: 'DELETE' }), 'Photo removed.')}>Remove</button>
+                  </li>
+                )}
+              </For>
+            </ul>
           </Show>
+          <Field label="Add a photo" hint="Wide photos, up to 8 MB each and 8 in all. The front page shows them in turn, and the second one is beside the sign-in form.">
+            <input class="input" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy() || school().cover_urls.length >= 8} onChange={(e) => upload(e, 'cover', 'Photo added.')} />
+          </Field>
         </div>
         <form class="panel space-y-4 p-4" onSubmit={save}>
           <Field label="School name">

@@ -2,7 +2,7 @@ use chrono::NaiveDate;
 use sqlx::{PgConnection, PgPool};
 
 use crate::models::billing::{
-    Discount, DueDate, FeeLine, Payment, PaymentDetails, Refund, Statement, StatementRow,
+    BatchItem, Discount, DueDate, FeeLine, Payment, PaymentDetails, Refund, Statement, StatementRow,
 };
 
 const NAME: &str = "s.last_name || ', ' || s.first_name || CASE WHEN s.middle_name = '' THEN '' ELSE ' ' || s.middle_name END";
@@ -196,7 +196,9 @@ pub async fn statements(
 const PAYMENT: &str = "SELECT p.id, p.enrollment_id, p.document_request_id, t.name AS document, s.first_name || ' ' || s.last_name AS student_name, s.student_number, \
      g.name AS grade_level, y.name AS school_year, p.method, p.amount_centavos, p.reference, \
      p.receipt_file_id IS NOT NULL AS has_file, p.status, p.rejection_reason, sb.full_name AS submitted_by, \
-     p.submitted_at, db.full_name AS decided_by, p.decided_at, p.receipt_number \
+     p.submitted_at, db.full_name AS decided_by, p.decided_at, p.receipt_number, p.batch_id, \
+     (SELECT count(*) FROM payments b WHERE b.batch_key = p.batch_key) AS batch_size, \
+     (SELECT sum(b.amount_centavos)::bigint FROM payments b WHERE b.batch_key = p.batch_key) AS batch_total_centavos \
      FROM payments p LEFT JOIN enrollments e ON e.id = p.enrollment_id \
      LEFT JOIN grade_levels g ON g.id = e.grade_level_id LEFT JOIN school_years y ON y.id = e.school_year_id \
      LEFT JOIN document_requests r ON r.id = p.document_request_id LEFT JOIN document_types t ON t.id = r.document_type_id \
@@ -241,19 +243,54 @@ pub async fn payments(
         "coalesce(p.decided_at, p.submitted_at) DESC, p.id DESC"
     };
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{PAYMENT} WHERE ($1 = '' OR p.status = $1) ORDER BY {order} LIMIT $2 OFFSET $3"
+        "{PAYMENT} WHERE ($1 = '' OR p.status = $1) AND p.batch_key = p.id ORDER BY {order} LIMIT $2 OFFSET $3"
     )))
     .bind(status)
     .bind(limit)
     .bind(offset)
     .fetch_all(db)
     .await?;
-    let total =
-        sqlx::query_scalar("SELECT count(*) FROM payments p WHERE ($1 = '' OR p.status = $1)")
-            .bind(status)
-            .fetch_one(db)
-            .await?;
+    let total = sqlx::query_scalar(
+        "SELECT count(*) FROM payments p WHERE ($1 = '' OR p.status = $1) AND p.batch_key = p.id",
+    )
+    .bind(status)
+    .fetch_one(db)
+    .await?;
     Ok((rows, total))
+}
+
+/// The requests paid together with this payment, itself included. Empty when it is alone.
+pub async fn batch_items(db: &PgPool, payment_id: i64) -> sqlx::Result<Vec<BatchItem>> {
+    sqlx::query_as(
+        "SELECT b.id AS payment_id, r.id AS document_request_id, t.name AS document, \
+         s.first_name || ' ' || s.last_name AS student_name, b.amount_centavos \
+         FROM payments p JOIN payments b ON b.batch_id = p.batch_id JOIN document_requests r ON r.id = b.document_request_id \
+         JOIN document_types t ON t.id = r.document_type_id JOIN students s ON s.id = r.student_id \
+         WHERE p.id = $1 ORDER BY b.id",
+    )
+    .bind(payment_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Ties payments to the batch of the first.
+pub async fn set_batch(tx: &mut PgConnection, ids: &[i64]) -> sqlx::Result<()> {
+    sqlx::query("UPDATE payments SET batch_id = $2 WHERE id = ANY($1)")
+        .bind(ids)
+        .bind(ids[0])
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Pending payments of a batch, locked, with their requests. Oldest first.
+pub async fn lock_batch(tx: &mut PgConnection, batch_id: i64) -> sqlx::Result<Vec<(i64, i64)>> {
+    sqlx::query_as(
+        "SELECT id, document_request_id FROM payments WHERE batch_id = $1 AND status = 'pending' ORDER BY id FOR UPDATE",
+    )
+    .bind(batch_id)
+    .fetch_all(tx)
+    .await
 }
 
 pub async fn payment_file_id(db: &PgPool, id: i64) -> sqlx::Result<Option<i64>> {
@@ -359,13 +396,14 @@ pub async fn insert_payment(tx: &mut PgConnection, p: &NewPayment<'_>) -> sqlx::
 
 #[derive(sqlx::FromRow)]
 pub struct Pending {
+    pub batch_id: Option<i64>,
     pub enrollment_id: Option<i64>,
     pub document_request_id: Option<i64>,
     pub amount_centavos: i64,
 }
 
 pub async fn lock_pending(tx: &mut PgConnection, id: i64) -> sqlx::Result<Option<Pending>> {
-    sqlx::query_as("SELECT enrollment_id, document_request_id, amount_centavos FROM payments WHERE id = $1 AND status = 'pending' FOR UPDATE")
+    sqlx::query_as("SELECT batch_id, enrollment_id, document_request_id, amount_centavos FROM payments WHERE id = $1 AND status = 'pending' FOR UPDATE")
         .bind(id)
         .fetch_optional(tx)
         .await
@@ -385,6 +423,12 @@ pub async fn post(
     by: i64,
     receipt_number: i64,
 ) -> sqlx::Result<()> {
+    // The number is taken by this payment, or shared with the rest of its batch.
+    sqlx::query("INSERT INTO receipts (number, batch_key) SELECT $2, batch_key FROM payments WHERE id = $1 ON CONFLICT (number) DO NOTHING")
+        .bind(id)
+        .bind(receipt_number)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("UPDATE payments SET status = 'posted', decided_by = $2, decided_at = now(), receipt_number = $3 WHERE id = $1")
         .bind(id)
         .bind(by)
@@ -397,7 +441,7 @@ pub async fn post(
 pub async fn reject(db: &PgPool, id: i64, by: i64, reason: &str) -> sqlx::Result<u64> {
     let done = sqlx::query(
         "UPDATE payments SET status = 'rejected', decided_by = $2, decided_at = now(), rejection_reason = $3 \
-         WHERE id = $1 AND status = 'pending'",
+         WHERE batch_key = (SELECT batch_key FROM payments WHERE id = $1) AND status = 'pending'",
     )
     .bind(id)
     .bind(by)
@@ -422,6 +466,18 @@ pub async fn family_user_ids(db: &PgPool, enrollment_id: i64) -> sqlx::Result<Ve
     sqlx::query_scalar(
         "SELECT s.user_id FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.id = $1 AND s.user_id IS NOT NULL \
          UNION SELECT g.user_id FROM enrollments e JOIN student_guardians g ON g.student_id = e.student_id WHERE e.id = $1",
+    )
+    .bind(enrollment_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Email addresses of the learner's family: the guardian on the enrollment and the parent accounts.
+pub async fn family_emails(db: &PgPool, enrollment_id: i64) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT lower(trim(email)) FROM (SELECT e.guardian_email AS email FROM enrollments e WHERE e.id = $1 \
+         UNION SELECT u.email FROM enrollments e JOIN student_guardians g ON g.student_id = e.student_id \
+         JOIN users u ON u.id = g.user_id AND u.active WHERE e.id = $1) f WHERE email LIKE '%_@_%' ORDER BY 1",
     )
     .bind(enrollment_id)
     .fetch_all(db)

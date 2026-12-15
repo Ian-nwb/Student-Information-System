@@ -1,5 +1,5 @@
 import { A } from '@solidjs/router'
-import { createResource, For, Show } from 'solid-js'
+import { createEffect, createResource, For, onCleanup, Show } from 'solid-js'
 import { PageHeader, when } from '../../components/ui'
 import { api } from '../../lib/api'
 import { can } from '../../lib/session'
@@ -8,12 +8,19 @@ import Loading from '../../components/Loading'
 
 export default function Announcements() {
   const [posts, { refetch }] = createResource(() => api('/announcements'))
+  const [grades] = createResource(() => can('lms.manage'), () => api('/public/enrollment').then((r) => r.grade_levels))
+  // Keeps the email count moving while one is still being sent.
+  createEffect(() => {
+    if (!posts.latest?.some((p) => !p.email_done)) return
+    const timer = setTimeout(refetch, 3000)
+    onCleanup(() => clearTimeout(timer))
+  })
   return (
     <>
       <PageHeader title="School announcements" />
       <Show when={!posts.error} fallback={<p class="panel p-4 text-danger" role="alert">{posts.error.message}</p>}>
         <Show when={posts.latest} fallback={<Loading />}>
-          <Posts posts={posts.latest} path="/announcements" canPost={can('lms.manage')} onChange={refetch} empty="No school announcements yet." />
+          <Posts posts={posts.latest} path="/announcements" canPost={can('lms.manage')} email grades={grades.latest} onChange={refetch} empty="No school announcements yet." />
         </Show>
       </Show>
     </>

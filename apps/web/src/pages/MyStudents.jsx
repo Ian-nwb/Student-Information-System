@@ -3,7 +3,8 @@ import { createSignal, For, Show } from 'solid-js'
 import { Async, Badge, createAction, Field, Message, peso } from '../components/ui'
 import { api } from '../lib/api'
 import { children, refetchChildren, selectedChild } from '../lib/children'
-import { STATUSES, STRANDS, statusTone } from '../lib/enrollment'
+import { PrivacyLink } from '../components/PrivacyText'
+import { STATUSES, offeredStrands, statusTone } from '../lib/enrollment'
 
 function Reenroll(props) {
   const next = props.student.can_enroll
@@ -24,13 +25,13 @@ function Reenroll(props) {
           <Field label="Strand">
             <select class="input" name="strand" required>
               <option value="">Choose</option>
-              <For each={STRANDS}>{(s) => <option>{s}</option>}</For>
+              <For each={offeredStrands()}>{(s) => <option>{s}</option>}</For>
             </select>
           </Field>
         </Show>
         <label class="flex gap-3 text-sm">
           <input type="checkbox" name="consent" required class="mt-1 size-4 shrink-0 accent-[var(--color-accent)]" />
-          <span>The student's information on file is still correct, and I agree to its use for enrollment under the Data Privacy Act of 2012.</span>
+          <span>The student's information on file is still correct, and I agree to its use for enrollment under the Data Privacy Act of 2012. <PrivacyLink /></span>
         </label>
         <button class="btn btn-primary w-full sm:w-auto" disabled={busy()}>Apply for {next.grade_level}</button>
       </form>

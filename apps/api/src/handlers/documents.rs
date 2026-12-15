@@ -75,6 +75,24 @@ pub async fn submit_payment(
     Ok(HttpResponse::Created().json(json!({ "id": payment })))
 }
 
+/// One payment for several requests. `requests` lists their ids, separated by commas.
+pub async fn submit_batch(
+    auth: Auth,
+    app: web::Data<App>,
+    form: Multipart,
+) -> Result<HttpResponse> {
+    app.limiter
+        .check("payment", auth.user.id.to_string(), 20, HOUR)?;
+    let (upload, requests) = super::billing::read_proof_and(form, "requests").await?;
+    let ids = requests
+        .split(',')
+        .map(|id| id.trim().parse())
+        .collect::<std::result::Result<Vec<i64>, _>>()
+        .map_err(|_| crate::error::AppError::BadRequest("Choose the requests to pay".into()))?;
+    let payment = service::submit_batch(&app, &auth.user, &ids, upload).await?;
+    Ok(HttpResponse::Created().json(json!({ "id": payment })))
+}
+
 // Staff
 
 pub async fn types(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
@@ -173,6 +191,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/document-types", web::get().to(types))
         .route("/document-types/{id}", web::put().to(set_type))
         .route("/document-requests", web::get().to(list))
+        .route("/document-requests/payments", web::post().to(submit_batch))
         .route("/document-requests/{id}", web::get().to(detail))
         .route("/document-requests/{id}/approve", web::post().to(approve))
         .route("/document-requests/{id}/reject", web::post().to(reject))

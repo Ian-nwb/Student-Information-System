@@ -37,7 +37,8 @@ pub async fn is_student_of(db: &PgPool, user_id: i64, offering_id: i64) -> sqlx:
 }
 
 const POST: &str = "SELECT p.id, p.offering_id, p.author_id, u.full_name AS author, p.title, p.body, p.link, p.file_id, \
-     p.file_name, p.created_at, p.edited_at FROM lms_posts p JOIN users u ON u.id = p.author_id";
+     p.file_name, p.created_at, p.edited_at, \
+     p.email_to, p.email_grades, p.email_total, p.email_sent, p.email_done FROM lms_posts p JOIN users u ON u.id = p.author_id";
 
 /// Posts of a class, or of the whole school without one. Newest first.
 pub async fn posts(db: &PgPool, offering_id: Option<i64>) -> sqlx::Result<Vec<Post>> {
@@ -118,5 +119,62 @@ pub async fn notify(
     .bind(body)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Who a school announcement can be emailed to.
+pub const GROUPS: [&str; 3] = ["families", "students", "staff"];
+
+/// Distinct addresses of the chosen groups. Families and students are those of learners
+/// registered or enrolled this school year, in the chosen grade levels or all of them.
+pub async fn email_addresses(
+    db: &PgPool,
+    groups: &[String],
+    grades: &[i32],
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "WITH learners AS (SELECT e.student_id, e.guardian_email FROM enrollments e \
+           JOIN school_years y ON y.id = e.school_year_id AND y.is_current \
+           WHERE e.status IN ('registered', 'enrolled') AND (cardinality($2::int[]) = 0 OR e.grade_level_id = ANY($2))), \
+         found AS ( \
+           SELECT l.guardian_email AS email FROM learners l WHERE 'families' = ANY($1) \
+           UNION SELECT u.email FROM learners l JOIN student_guardians g ON g.student_id = l.student_id \
+             JOIN users u ON u.id = g.user_id AND u.active WHERE 'families' = ANY($1) \
+           UNION SELECT coalesce(nullif(u.email, ''), s.email) FROM learners l JOIN students s ON s.id = l.student_id \
+             LEFT JOIN users u ON u.id = s.user_id AND u.active WHERE 'students' = ANY($1) \
+           UNION SELECT u.email FROM users u WHERE u.active AND 'staff' = ANY($1) AND EXISTS (SELECT 1 FROM user_roles ur \
+             JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.key NOT IN ('student', 'parent', 'superadmin'))) \
+         SELECT DISTINCT lower(trim(email)) FROM found WHERE email LIKE '%_@_%' ORDER BY 1",
+    )
+    .bind(groups)
+    .bind(grades)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn email_planned(
+    db: &PgPool,
+    id: i64,
+    groups: &[String],
+    grades: &[i32],
+    total: usize,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE lms_posts SET email_to = $2, email_grades = $3, email_total = $4, email_done = $4 = 0 WHERE id = $1")
+        .bind(id)
+        .bind(groups)
+        .bind(grades)
+        .bind(i32::try_from(total).unwrap_or(i32::MAX))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn email_progress(db: &PgPool, id: i64, sent: i32, done: bool) -> sqlx::Result<()> {
+    sqlx::query("UPDATE lms_posts SET email_sent = $2, email_done = $3 WHERE id = $1")
+        .bind(id)
+        .bind(sent)
+        .bind(done)
+        .execute(db)
+        .await?;
     Ok(())
 }

@@ -12,3 +12,10 @@ pub struct Post {
     #[validate(length(max = 500, message = "The link is too long"))]
     pub link: String,
 }
+
+/// Who a school announcement is also emailed to: groups, and grade level ids (none for all).
+#[derive(Default)]
+pub struct Email {
+    pub to: Vec<String>,
+    pub grades: Vec<i32>,
+}

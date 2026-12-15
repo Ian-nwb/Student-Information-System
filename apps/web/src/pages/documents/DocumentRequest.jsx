@@ -184,6 +184,7 @@ export default function DocumentRequest() {
                         {METHODS[p.method]}, {when(p.submitted_at)}{p.reference ? `, ref. ${p.reference}` : ''}
                         {p.receipt_number ? `, OR ${orNumber(p.receipt_number)}` : ''}
                       </span>
+                      <Show when={p.batch_size > 1}><span class="block text-muted">Paid together with {p.batch_size - 1} other {p.batch_size > 2 ? 'requests' : 'request'}, {peso(p.batch_total_centavos)} in all</span></Show>
                       <Show when={p.rejection_reason}><span class="block text-danger">{p.rejection_reason}</span></Show>
                     </span>
                     <span class="flex items-center gap-2">

@@ -5,7 +5,7 @@ use super::{billing::file_response, check};
 use crate::{
     App,
     dto::lms as dto,
-    error::Result,
+    error::{AppError, Result},
     middleware::Auth,
     repositories::lms as repo,
     services::{lms as service, storage},
@@ -34,9 +34,35 @@ async fn create(
         link: take("link"),
     };
     let file_name = take("file_name");
+    let list = |text: String| -> Vec<String> {
+        let mut items: Vec<String> = text
+            .split(',')
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty())
+            .collect();
+        items.sort();
+        items.dedup();
+        items
+    };
+    let grades = list(take("email_grades"))
+        .iter()
+        .map(|g| {
+            g.parse()
+                .map_err(|_| AppError::BadRequest("Choose grade levels from the list".into()))
+        })
+        .collect::<Result<_>>()?;
+    let mail = dto::Email {
+        to: list(take("email_to")),
+        grades,
+    };
     check(&post)?;
     let file = file.filter(|f| !f.is_empty());
-    service::create(&app, &auth, offering, post, file, &file_name).await?;
+    if let Some(mailing) =
+        service::create(&app, &auth, offering, post, file, &file_name, mail).await?
+    {
+        // On its own task so the emails keep going after the response.
+        tokio::spawn(async move { service::send(&app, mailing).await });
+    }
     Ok(HttpResponse::Created().finish())
 }
 

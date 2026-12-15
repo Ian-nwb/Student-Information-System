@@ -131,6 +131,7 @@ pub struct MyClassRow {
 pub struct Advisory {
     pub section_id: i64,
     pub section: String,
+    pub grade_level_id: i32,
     pub grade_level: String,
     pub students: i64,
 }
@@ -236,6 +237,8 @@ pub struct ReportCard {
     /// One for Kinder to Grade 10; one per semester for Senior High.
     pub general_averages: Vec<(Option<i16>, Option<i16>)>,
     pub attendance: Vec<AttendanceMonth>,
+    /// Nursery and Kinder only, in place of grades.
+    pub checklist: Option<super::checklist::CardChecklist>,
     /// Families see released quarters only; staff also see locked ones.
     pub released_only: bool,
 }

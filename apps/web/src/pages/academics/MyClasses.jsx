@@ -1,9 +1,9 @@
 import { A } from '@solidjs/router'
-import { ClipboardCheck } from 'lucide-solid'
+import { ClipboardCheck, ListChecks } from 'lucide-solid'
 import { createResource, For, Show } from 'solid-js'
-import { Async, Badge, PageHeader } from '../../components/ui'
+import { Async, Badge, manila, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
-import { partName, periodWord, SHEET_STATUSES, sheetTone } from '../../lib/academics'
+import { partName, periodOn, periodWord, SHEET_STATUSES, sheetTone } from '../../lib/academics'
 
 /** A teacher's classes with the state of each quarter's class record, and advisory sections. */
 export default function MyClasses() {
@@ -24,7 +24,12 @@ export default function MyClasses() {
                   <span class="block font-medium">{s.grade_level} {s.section}</span>
                   <span class="text-sm text-muted tabular-nums">{s.students} learners</span>
                 </span>
-                <A href={`/sections/${s.section_id}/attendance`} class="btn"><ClipboardCheck size={16} /> Attendance and report cards</A>
+                <span class="flex flex-wrap gap-2">
+                  <Show when={s.grade_level_id <= 0}>
+                    <A href={`/sections/${s.section_id}/checklist/${periodOn(data.latest, manila())}`} class="btn"><ListChecks size={16} /> Progress checklist</A>
+                  </Show>
+                  <A href={`/sections/${s.section_id}/attendance`} class="btn"><ClipboardCheck size={16} /> Attendance and report cards</A>
+                </span>
               </li>
             )}
           </For>
@@ -44,7 +49,7 @@ export default function MyClasses() {
                     </span>
                     <span class="flex items-center gap-3"><span class="text-sm text-muted tabular-nums">{c.students} learners</span><A href={`/classes/${c.offering_id}`} class="btn">Class page</A></span>
                   </div>
-                  <Show when={c.grade_level_id > 0} fallback={<p class="text-sm text-muted">Nursery and Kinder progress is not recorded as numeric grades.</p>}>
+                  <Show when={c.grade_level_id > 0} fallback={<p class="text-sm text-muted">No class record in Nursery and Kinder.</p>}>
                     <div class="flex flex-wrap gap-2">
                       <For each={c.sheets}>
                         {([q, status]) => (

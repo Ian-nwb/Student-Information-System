@@ -36,6 +36,23 @@ pub struct Payment {
     pub decided_by: Option<String>,
     pub decided_at: Option<DateTime<Utc>>,
     pub receipt_number: Option<i64>,
+    /// Several document requests paid at once share the batch of the first.
+    pub batch_id: Option<i64>,
+    /// Payments in the batch (1 when alone) and their total.
+    pub batch_size: i64,
+    pub batch_total_centavos: i64,
+    /// The requests of the batch, on the receipt and the Cashier's review.
+    #[sqlx(skip)]
+    pub batch: Vec<BatchItem>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct BatchItem {
+    pub payment_id: i64,
+    pub document_request_id: i64,
+    pub document: String,
+    pub student_name: String,
+    pub amount_centavos: i64,
 }
 
 #[derive(sqlx::FromRow, Serialize)]

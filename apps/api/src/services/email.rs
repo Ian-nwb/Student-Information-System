@@ -49,6 +49,25 @@ pub fn enabled(app: &crate::App) -> bool {
     app.mailer.is_some()
 }
 
+/// An email to send after the response.
+pub struct Mail {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+}
+
+/// Sends the emails one by one on their own task, so a long list does not hold up the page.
+pub fn send_later(app: actix_web::web::Data<crate::App>, mails: Vec<Mail>) {
+    if mails.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        for m in mails {
+            send(&app, &m.to, &m.subject, m.body).await;
+        }
+    });
+}
+
 /// What tests sent to "@inbox.local": recipient and text.
 #[cfg(test)]
 pub static INBOX: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());

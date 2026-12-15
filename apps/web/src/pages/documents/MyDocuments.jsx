@@ -1,7 +1,8 @@
 import { A, useNavigate } from '@solidjs/router'
 import { Plus } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
-import { Async, Badge, createAction, Drawer, Field, Message, PageHeader, when } from '../../components/ui'
+import { Async, Badge, createAction, Drawer, Field, Message, PageHeader, peso, when } from '../../components/ui'
+import PayForm from '../billing/PayForm'
 import { api } from '../../lib/api'
 import { children, selectedChild } from '../../lib/children'
 import DocumentChoices, { chosenDocuments } from '../../components/DocumentChoices'
@@ -41,11 +42,58 @@ function RequestForm(props) {
   )
 }
 
+/** Ticks the approved requests to pay with one payment, then shows the usual way to pay. */
+function PayTogether(props) {
+  const [picked, setPicked] = createSignal(props.requests.map((r) => r.id))
+  const chosen = () => props.requests.filter((r) => picked().includes(r.id))
+  const total = () => chosen().reduce((n, r) => n + r.fee_centavos, 0)
+  const toggle = (id, on) => setPicked(on ? [...picked(), id] : picked().filter((p) => p !== id))
+  return (
+    <div class="space-y-4">
+      <fieldset>
+        <legend class="mb-1 text-sm font-medium">Requests to pay</legend>
+        <ul class="divide-y divide-line rounded-md border border-line text-sm">
+          <For each={props.requests}>
+            {(r) => (
+              <li>
+                <label class="flex min-h-11 items-center gap-3 px-3 py-2">
+                  <input type="checkbox" class="size-4 shrink-0 accent-accent" checked={picked().includes(r.id)} onChange={(e) => toggle(r.id, e.currentTarget.checked)} />
+                  <span class="flex-1">{r.document}<span class="block text-xs text-muted font-mono">{docRef(r.id)}</span></span>
+                  <span class="tabular-nums">{peso(r.fee_centavos)}</span>
+                </label>
+              </li>
+            )}
+          </For>
+        </ul>
+      </fieldset>
+      <Show when={chosen().length >= 2} fallback={<p class="text-sm text-muted">Tick two or more. To pay for one, open the request and choose Pay.</p>}>
+        <PayForm
+          url="/document-requests/payments"
+          fields={{ requests: chosen().map((r) => r.id).join(',') }}
+          due={total()}
+          fixed
+          intro={<>Total: <span class="font-semibold tabular-nums">{peso(total())}</span> for {chosen().length} documents. Pay the exact amount in one payment and send one receipt.</>}
+          slip={
+            <>
+              <For each={chosen()}>{(r) => <p class="mt-1"><span class="font-mono">{docRef(r.id)}</span> {r.document}, {peso(r.fee_centavos)}</p>}</For>
+              <p class="mt-1">Amount due: <span class="font-semibold tabular-nums">{peso(total())}</span></p>
+            </>
+          }
+          onDone={props.onDone}
+        />
+      </Show>
+    </div>
+  )
+}
+
 /** Document requests for a student, or for the child a parent has picked. */
 export default function MyDocuments() {
   const student = () => selectedChild()
   const [list, { refetch }] = createResource(() => student()?.id, (id) => api(`/my/students/${id}/document-requests`))
   const [asking, setAsking] = createSignal(false)
+  const [paying, setPaying] = createSignal(false)
+  // Approved requests with a fee and no payment waiting, which can be paid together.
+  const unpaid = () => (list.latest ?? []).filter((r) => r.status === 'for_payment' && !r.paid && !r.payment_pending && r.fee_centavos > 0)
   return (
     <>
       <PageHeader title="Documents">
@@ -57,6 +105,12 @@ export default function MyDocuments() {
         when={student()?.student_number}
         fallback={<p class="panel p-4 text-muted">{children.loading ? 'Loading' : 'Documents can be requested once the student is registered.'}</p>}
       >
+        <Show when={unpaid().length >= 2}>
+          <div class="panel mb-3 flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+            <span>{unpaid().length} requests are waiting for payment, {peso(unpaid().reduce((n, r) => n + r.fee_centavos, 0))} in all.</span>
+            <button class="btn btn-primary" onClick={() => setPaying(true)}>Pay together</button>
+          </div>
+        </Show>
         <Async resource={list} refetch={refetch} empty="No document requests yet.">
           {(rows) => (
             <ul class="panel divide-y divide-line text-sm">
@@ -78,6 +132,9 @@ export default function MyDocuments() {
           )}
         </Async>
       </Show>
+      <Drawer open={paying()} onClose={() => { setPaying(false); refetch() }} title="Pay together">
+        <Show when={paying()}><PayTogether requests={unpaid()} onDone={() => {}} /></Show>
+      </Drawer>
       <Drawer open={asking()} onClose={() => setAsking(false)} title="Request a document">
         <RequestForm student={student()} onSent={() => { refetch(); setAsking(false) }} />
       </Drawer>

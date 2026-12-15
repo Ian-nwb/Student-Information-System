@@ -1,6 +1,6 @@
 use crate::{
     App,
-    dto::{Branding, Maintenance, Records},
+    dto::{Branding, Maintenance, PrivacyNotice, Records},
     error::{AppError, Result},
     models::User,
     repositories::{audit, settings},
@@ -9,6 +9,7 @@ use crate::{
 
 pub const LOGO_MAX_BYTES: usize = 2 * 1024 * 1024;
 pub const COVER_MAX_BYTES: usize = 8 * 1024 * 1024;
+const COVERS_MAX: usize = 8;
 
 /// Relative luminance of a #rrggbb color, from 0 for black to 1 for white.
 fn luminance(hex_color: &str) -> Option<f64> {
@@ -58,6 +59,18 @@ pub async fn set_records(app: &App, actor: &User, input: Records) -> Result<()> 
     Ok(())
 }
 
+pub async fn set_privacy(app: &App, actor: &User, input: PrivacyNotice) -> Result<()> {
+    let notice = input.notice.trim();
+    if notice.chars().count() < 100 {
+        return Err(AppError::BadRequest(
+            "Write a notice of 100 to 20,000 characters".into(),
+        ));
+    }
+    settings::set_privacy(&app.db, notice).await?;
+    audit::insert(&app.db, actor.id, "settings.privacy", "Approved").await?;
+    Ok(())
+}
+
 pub async fn set_maintenance(app: &App, actor: &User, input: Maintenance) -> Result<()> {
     settings::set_maintenance(&app.db, input.on, input.message.trim()).await?;
     let action = if input.on {
@@ -100,14 +113,23 @@ pub async fn upload_logo(app: &App, actor: &User, bytes: Vec<u8>) -> Result<Stri
 }
 
 pub async fn upload_cover(app: &App, actor: &User, bytes: Vec<u8>) -> Result<String> {
+    let full =
+        || AppError::BadRequest(format!("Keep up to {COVERS_MAX} photos. Remove one first."));
+    if settings::get(&app.db).await?.cover_urls.len() >= COVERS_MAX {
+        return Err(full());
+    }
     let url = upload_public(app, bytes).await?;
-    settings::set_cover(&app.db, Some(&url)).await?;
+    if !settings::add_cover(&app.db, &url, COVERS_MAX as i32).await? {
+        return Err(full());
+    }
     audit::insert(&app.db, actor.id, "settings.cover", &url).await?;
     Ok(url)
 }
 
-pub async fn remove_cover(app: &App, actor: &User) -> Result<()> {
-    settings::set_cover(&app.db, None).await?;
+pub async fn remove_cover(app: &App, actor: &User, url: &str) -> Result<()> {
+    if !settings::remove_cover(&app.db, url).await? {
+        return Err(AppError::NotFound);
+    }
     audit::insert(&app.db, actor.id, "settings.cover", "removed").await?;
     Ok(())
 }

@@ -1,3 +1,5 @@
+import { school } from './session'
+
 export const DOCUMENTS = {
   birth_certificate: 'PSA birth certificate',
   report_card: 'Previous report card (SF9)',
@@ -20,6 +22,8 @@ export const statusTone = (s) => ({ enrolled: 'ok', rejected: 'danger', dropped:
 export const KINDS = { new: 'New student', transferee: 'Transferee', returning: 'Returning' }
 
 export const STRANDS = ['STEM', 'ABM', 'HUMSS', 'GAS', 'TVL']
+/** The strands to choose from: those the school offers, and the one a record already has. */
+export const offeredStrands = (current) => STRANDS.filter((s) => s === current || (school()?.strands ?? STRANDS).includes(s))
 
 /** "Nursery to Grade 6, Grade 11 to Grade 12" for the levels a school offers. */
 export function levelRange(levels) {

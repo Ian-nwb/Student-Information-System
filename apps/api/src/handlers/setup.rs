@@ -49,7 +49,7 @@ pub async fn set_grade_levels(
 ) -> Result<HttpResponse> {
     auth.require(MANAGE)?;
     check(&body.0)?;
-    service::set_grade_levels(&app, &auth.user, &body.offered).await?;
+    service::set_grade_levels(&app, &auth.user, body.0).await?;
     Ok(HttpResponse::NoContent().finish())
 }
 

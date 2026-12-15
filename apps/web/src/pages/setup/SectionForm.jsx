@@ -1,8 +1,7 @@
 import { createSignal, For, Show } from 'solid-js'
 import { createAction, Field, Message } from '../../components/ui'
 import { api } from '../../lib/api'
-
-const STRANDS = ['STEM', 'ABM', 'HUMSS', 'GAS', 'TVL']
+import { offeredStrands } from '../../lib/enrollment'
 
 /** Create or edit a section. School year and grade level are fixed once created. */
 export default function SectionForm(props) {
@@ -47,7 +46,7 @@ export default function SectionForm(props) {
       <Show when={grade() >= 11}>
         <Field label="Strand">
           <select class="input" name="strand" required>
-            <For each={STRANDS}>{(s) => <option selected={s === section?.strand}>{s}</option>}</For>
+            <For each={offeredStrands(section?.strand)}>{(s) => <option selected={s === section?.strand}>{s}</option>}</For>
           </select>
         </Field>
       </Show>

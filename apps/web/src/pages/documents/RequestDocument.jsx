@@ -3,6 +3,7 @@ import { FormPage } from '../../components/Front'
 import { createAction, Field, Message } from '../../components/ui'
 import { api } from '../../lib/api'
 import DocumentChoices, { chosenDocuments } from '../../components/DocumentChoices'
+import { PrivacyLink } from '../../components/PrivacyText'
 import { school } from '../../lib/session'
 import Loading from '../../components/Loading'
 
@@ -80,7 +81,7 @@ export default function RequestDocument() {
                 <input type="checkbox" name="consent" required class="mt-1 size-4 shrink-0 accent-[var(--color-accent)]" />
                 <span>
                   I am the person named above. I agree that {school().school_name} uses this information to find my school
-                  records and process this request, in line with the Data Privacy Act of 2012.
+                  records and process this request, in line with the Data Privacy Act of 2012. <PrivacyLink />
                 </span>
               </label>
               <Message tone="danger">{error()}</Message>

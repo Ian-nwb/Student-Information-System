@@ -19,8 +19,9 @@ const groups = (s) => [
     ['Address', done(s.address), 'On receipts, certificates and the first page.', '/branding'],
     ['Contact email and number', done(s.contact), 'How families reach the school.', '/branding'],
     ['Logo', done(s.logo), 'In the menu and on printed records. Needs file storage.', '/branding'],
-    ['Photo of the campus', done(s.cover, OPTIONAL), 'On the first page. Stock photos are shown without one. Needs file storage.', '/branding'],
+    ['Photos of the campus', done(s.cover, OPTIONAL), 'Shown in turn on the first page. Stock photos are shown without any. Needs file storage.', '/branding'],
     ['School head and Registrar', done(s.signatories), 'They sign Form 137 and the certificates.', '/branding'],
+    ['Privacy notice', done(s.privacy_notice, CHECK), s.privacy_notice ? 'Linked from every form that asks for consent.' : 'Families see a draft. Check it, correct it, then approve it.', '/school-settings/privacy'],
     ['DepEd School ID', done(s.deped_school_id), 'On Form 137.', '/branding'],
   ]],
   ['Payments', [

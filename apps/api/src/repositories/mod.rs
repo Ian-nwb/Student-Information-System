@@ -1,6 +1,7 @@
 pub mod academics;
 pub mod audit;
 pub mod billing;
+pub mod checklist;
 pub mod documents;
 pub mod enrollment;
 pub mod evaluation;

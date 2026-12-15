@@ -54,6 +54,7 @@ pub async fn add(app: &App) -> Result<()> {
         "documents",
         "leave",
         "preschool",
+        "checklists",
     ] {
         let done: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM audit_logs WHERE action = 'sample.added' AND detail = $1)",
@@ -73,7 +74,8 @@ pub async fn add(app: &App) -> Result<()> {
             "tickets" => tickets(app, &s).await?,
             "documents" => documents(app, &s).await?,
             "leave" => leaves(app, &s).await?,
-            _ => preschool(app, &s).await?,
+            "preschool" => preschool(app, &s).await?,
+            _ => checklists(app, &s).await?,
         }
         crate::repositories::audit::insert(&app.db, s.admin.id, "sample.added", part).await?;
     }
@@ -565,6 +567,50 @@ async fn preschool(app: &App, s: &School) -> Result<()> {
     }
     tx.commit().await?;
     students(app, s, -2..=-1, 500).await
+}
+
+/// Nursery and Kinder progress: last year and the past quarters are released. In the
+/// current quarter Nursery is submitted and Kinder 1 is half done.
+async fn checklists(app: &App, s: &School) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO checklists (section_id, period, status, submitted_at, released_at) \
+         SELECT sec.id, p, CASE WHEN q.ends < $1 THEN 'released' WHEN sec.grade_level_id = -2 THEN 'submitted' ELSE 'draft' END, \
+         CASE WHEN q.ends < $1 THEN q.ends + 3 WHEN sec.grade_level_id = -2 THEN now() END, CASE WHEN q.ends < $1 THEN q.ends + 9 END \
+         FROM sections sec JOIN school_years y ON y.id = sec.school_year_id CROSS JOIN generate_series(1, 4) p \
+         CROSS JOIN LATERAL (SELECT y.starts_on + (y.ends_on - y.starts_on) * p / 4 AS ends, \
+           y.starts_on + (y.ends_on - y.starts_on) * (p - 1) / 4 AS starts) q \
+         WHERE sec.grade_level_id <= 0 AND y.periods = 4 \
+         AND (q.ends < $1 OR (q.starts <= $1 AND sec.grade_level_id < 0)) ON CONFLICT DO NOTHING",
+    )
+    .bind(s.today)
+    .execute(&mut *tx)
+    .await?;
+    // Learners do better with each quarter. Every other one is left for the teacher in a draft.
+    sqlx::query(
+        "INSERT INTO checklist_ratings (enrollment_id, period, item_id, rating) \
+         SELECT e.id, c.period, i.id, CASE WHEN n.roll < 25 + c.period * 15 THEN 'C' WHEN n.roll < 80 + c.period * 4 THEN 'D' ELSE 'B' END \
+         FROM checklists c JOIN sections sec ON sec.id = c.section_id \
+         JOIN enrollments e ON e.section_id = sec.id AND e.status = 'enrolled' \
+         JOIN checklist_items i ON i.grade_level_id = sec.grade_level_id AND i.active \
+         CROSS JOIN LATERAL (SELECT abs(hashtext(e.id || '-' || i.id)) % 100 AS roll) n \
+         WHERE c.status <> 'draft' OR e.id % 2 = 0 ON CONFLICT DO NOTHING",
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO checklist_remarks (enrollment_id, period, remarks) \
+         SELECT e.id, c.period, (ARRAY['Enjoys story time and answers questions about the characters.', \
+           'Plays well with classmates. Practice holding a pencil at home.', 'Is more confident speaking in class this quarter.', \
+           'Needs reminders to finish a task. Short activities at home will help.', 'Counts with ease and helps classmates.']) \
+           [1 + abs(hashtext(e.id || 'r' || c.period)) % 5] \
+         FROM checklists c JOIN enrollments e ON e.section_id = c.section_id AND e.status = 'enrolled' \
+         WHERE c.status <> 'draft' OR e.id % 2 = 0 ON CONFLICT DO NOTHING",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Students brought in from the school's old list, so the classes are fuller.

@@ -24,6 +24,10 @@ export default function Grades() {
     () => yearId() && [yearId(), quarter()],
     ([y, q]) => api(`/grades/sheets?school_year_id=${y}&quarter=${q}`),
   )
+  const [checklists] = createResource(
+    () => yearId() && [yearId(), quarter()],
+    ([y, q]) => api(`/grades/checklists?school_year_id=${y}&quarter=${q}`),
+  )
   const { busy, error, run } = createAction()
   const [notice, setNotice] = createSignal('')
   const statusOf = (s) => s.status ?? 'not_started'
@@ -40,6 +44,8 @@ export default function Grades() {
   const shown = () => filtered().filter((s) => !status() || statusOf(s) === status())
   // Releasing covers the whole school, not only what the filters show.
   const locked = () => all().filter((s) => statusOf(s) === 'locked').length
+
+  const toCheck = () => (checklists.error ? [] : (checklists.latest ?? [])).filter((s) => s.status === 'submitted').length
 
   async function release() {
     if (!confirm(`Release all ${locked()} locked class records of ${period().toLowerCase()}, in every section? Students and parents are notified and can see these grades on the report card.`)) return
@@ -62,6 +68,7 @@ export default function Grades() {
       </PageHeader>
       <p class="mb-4 max-w-2xl text-sm text-muted">
         Teachers submit each class record. Check it, then lock it or return it with a reason. Releasing shows every locked grade of the period to students and parents at once.
+        <Show when={toCheck()}>{' '}<a href="#checklists" class="text-ink underline underline-offset-2">{toCheck() === 1 ? '1 preschool checklist is' : `${toCheck()} preschool checklists are`} waiting below.</a></Show>
       </p>
       <div class="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-[1fr_1fr_1fr_1fr_1.4fr]">
         <select class="input" aria-label="School year" onChange={(e) => setYear(Number(e.currentTarget.value))}>
@@ -119,6 +126,26 @@ export default function Grades() {
           />
         )}
       </Async>
+      <Show when={!checklists.error && checklists.latest?.length}>
+        <h2 id="checklists" class="mt-8 mb-1 scroll-mt-20 font-semibold">Nursery and Kinder checklists</h2>
+        <p class="mb-3 max-w-2xl text-sm text-muted">Each adviser submits one checklist for the section. Open it to check, return or release it.</p>
+        <ul class="panel divide-y divide-line">
+          <For each={checklists.latest}>
+            {(s) => (
+              <li class="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+                <span>
+                  <span class="block font-medium">{s.grade_level} {s.section}</span>
+                  <span class="text-sm text-muted tabular-nums">{s.adviser ?? 'No adviser'}, {s.rated} of {s.students} learners rated</span>
+                </span>
+                <span class="flex items-center gap-3">
+                  <Badge tone={sheetTone(s.status)}>{SHEET_STATUSES[s.status]}</Badge>
+                  <A class="btn" href={`/sections/${s.section_id}/checklist/${quarter()}`}>Open</A>
+                </span>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
     </>
   )
 }

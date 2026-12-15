@@ -3307,9 +3307,23 @@ async fn academics_flow(db: PgPool) {
         .fetch_one(&db)
         .await
         .unwrap();
+    sqlx::query(
+        "UPDATE enrollments SET guardian_email = 'grades.family@inbox.local' WHERE id = $1",
+    )
+    .bind(learner)
+    .execute(&db)
+    .await
+    .unwrap();
     let release = Some(json!({ "school_year_id": sy, "quarter": 4 }));
     let (status, body, _) = call!(srv, POST, "/api/grades/release", registrar, release.clone());
     assert_eq!((status, body["released"].as_i64()), (200, Some(1)));
+    let mail = emailed("grades.family@inbox.local").await;
+    assert!(
+        mail.len() == 1
+            && mail[0].contains("quarter 4 grades")
+            && mail[0].contains(&format!("/report-cards/{learner}")),
+        "{mail:?}"
+    );
     assert_eq!(
         call!(srv, POST, "/api/grades/release", registrar, release).0,
         400,
@@ -4795,6 +4809,241 @@ macro_rules! send_form {
     }};
 }
 
+/// A family pays several approved requests with one payment; the Cashier posts one receipt.
+#[sqlx::test]
+async fn several_documents_are_paid_at_once(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let registrar = sign_in!(srv, "liza.mendoza@example.com", PASSWORD);
+    let cashier = sign_in!(srv, "jocelyn.ramos@example.com", PASSWORD);
+    let parent = sign_in!(srv, "maricel.delacruz@example.com", PASSWORD);
+    let other: String = sqlx::query_scalar(
+        "SELECT u.email FROM users u JOIN student_guardians g ON g.user_id = u.id \
+         WHERE u.email <> 'maricel.delacruz@example.com' ORDER BY u.id LIMIT 1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let other = sign_in!(srv, other, PASSWORD);
+    let child = call!(srv, GET, "/api/my/students", parent, None::<Value>).1[0]["id"]
+        .as_i64()
+        .unwrap();
+    let offered = call!(srv, GET, "/api/public/documents", NONE, None::<Value>).1;
+    let paid: Vec<i64> = offered
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["fee_centavos"].as_i64() > Some(0))
+        .map(|t| t["id"].as_i64().unwrap())
+        .take(2)
+        .collect();
+    let ask = json!({ "document_type_ids": paid, "purpose": "Transfer to another school" });
+    let mine = format!("/api/my/students/{child}/document-requests");
+    let (status, sent, _) = call!(srv, POST, &mine, parent, Some(ask));
+    assert_eq!(status, 201, "{sent}");
+    let ids: Vec<i64> = sent["ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i.as_i64().unwrap())
+        .collect();
+    let mut total = 0;
+    for id in &ids {
+        let path = format!("/api/document-requests/{id}");
+        assert_eq!(
+            call!(
+                srv,
+                POST,
+                &format!("{path}/approve"),
+                registrar,
+                Some(json!({}))
+            )
+            .0,
+            204
+        );
+        total += call!(srv, GET, &path, registrar, None::<Value>).1["fee_centavos"]
+            .as_i64()
+            .unwrap();
+    }
+    let both = format!("{},{}", ids[0], ids[1]);
+    let pay = |requests: &str, amount: i64| {
+        [
+            ("method", "bank".to_owned()),
+            ("amount_centavos", amount.to_string()),
+            ("reference", "BDO-77120".to_owned()),
+            ("requests", requests.to_owned()),
+        ]
+        .map(|(k, v)| (k, &*v.leak()))
+    };
+    let proof: Option<&[u8]> = Some(b"%PDF-1.4 receipt");
+    for (who, fields, status) in [
+        (&parent, pay(&both, total - 100), 400),
+        (&parent, pay(&ids[0].to_string(), total), 400),
+        (&other, pay(&both, total), 404),
+    ] {
+        assert_eq!(
+            send_form!(
+                srv,
+                POST,
+                "/api/document-requests/payments",
+                who,
+                &fields,
+                proof
+            )
+            .0,
+            status
+        );
+    }
+    let (status, body) = send_form!(
+        srv,
+        POST,
+        "/api/document-requests/payments",
+        parent,
+        &pay(&both, total),
+        proof
+    );
+    assert_eq!(status, 201, "{body}");
+    let first = body["id"].as_i64().unwrap();
+    assert_eq!(
+        send_form!(
+            srv,
+            POST,
+            "/api/document-requests/payments",
+            parent,
+            &pay(&both, total),
+            proof
+        )
+        .0,
+        400,
+        "already waiting for verification"
+    );
+
+    // The Cashier sees one payment for the total, and rejects or posts it as one.
+    let queue = call!(
+        srv,
+        GET,
+        "/api/billing/payments?status=pending",
+        cashier,
+        None::<Value>
+    )
+    .1;
+    let rows: Vec<&Value> = queue["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["reference"] == "BDO-77120")
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (
+            &rows[0]["batch_size"],
+            rows[0]["batch_total_centavos"].as_i64()
+        ),
+        (&json!(2), Some(total))
+    );
+    let why = json!({ "reason": "The amount is not in the account yet." });
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("/api/payments/{first}/reject"),
+            cashier,
+            Some(why)
+        )
+        .0,
+        204
+    );
+    let r = call!(
+        srv,
+        GET,
+        &format!("/api/document-requests/{}", ids[1]),
+        registrar,
+        None::<Value>
+    )
+    .1;
+    assert_eq!(
+        (r["payment_pending"].as_bool(), r["status"].as_str()),
+        (Some(false), Some("for_payment"))
+    );
+    let again = send_form!(
+        srv,
+        POST,
+        "/api/document-requests/payments",
+        parent,
+        &pay(&both, total),
+        proof
+    )
+    .1["id"]
+        .as_i64()
+        .unwrap();
+    let (status, posted, _) = call!(
+        srv,
+        POST,
+        &format!("/api/payments/{again}/post"),
+        cashier,
+        Some(json!({}))
+    );
+    assert_eq!(status, 200, "{posted}");
+    let numbers: Vec<Option<i64>> =
+        sqlx::query_scalar("SELECT receipt_number FROM payments WHERE batch_id = $1")
+            .bind(again)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert!(
+        numbers.len() == 2 && numbers[0].is_some() && numbers[0] == numbers[1],
+        "{numbers:?}"
+    );
+    for id in &ids {
+        let r = call!(
+            srv,
+            GET,
+            &format!("/api/document-requests/{id}"),
+            registrar,
+            None::<Value>
+        )
+        .1;
+        assert_eq!(
+            (r["paid"].as_bool(), r["status"].as_str()),
+            (Some(true), Some("processing"))
+        );
+    }
+    let receipt = call!(
+        srv,
+        GET,
+        &format!("/api/payments/{again}"),
+        parent,
+        None::<Value>
+    )
+    .1;
+    assert_eq!(receipt["batch"].as_array().unwrap().len(), 2, "{receipt}");
+    // No other payment can take that receipt number.
+    let taken = sqlx::query("UPDATE payments SET receipt_number = $1 WHERE id = (SELECT min(id) FROM payments WHERE status = 'posted' AND batch_id IS NULL)")
+        .bind(numbers[0])
+        .execute(&db)
+        .await;
+    assert!(taken.is_err());
+}
+
+/// What was emailed to an "@inbox.local" address, waiting a little for emails sent after the response.
+async fn emailed(to: &str) -> Vec<String> {
+    for _ in 0..100 {
+        let got: Vec<String> = crate::services::email::INBOX
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(t, _)| t == to)
+            .map(|(_, body)| body.clone())
+            .collect();
+        if !got.is_empty() {
+            return got;
+        }
+        actix_web::rt::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Vec::new()
+}
+
 /// Class pages, announcements, the e-library and faculty evaluation, on the sample school.
 #[sqlx::test]
 async fn learning_flow(db: PgPool) {
@@ -4910,6 +5159,87 @@ async fn learning_flow(db: PgPool) {
     assert_eq!(
         call!(srv, GET, "/api/announcements", stranger, none()).1[0]["title"],
         "No classes on Friday"
+    );
+
+    // Admin can also email it to families, students or staff, by grade level.
+    let (enrollment, grade): (i64, i32) = sqlx::query_as(
+        "SELECT e.id, e.grade_level_id FROM enrollments e JOIN students s ON s.id = e.student_id \
+         JOIN school_years y ON y.id = e.school_year_id AND y.is_current \
+         WHERE s.student_number = $1 AND e.status = 'enrolled'",
+    )
+    .bind(&inside)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE enrollments SET guardian_email = 'learning.family@inbox.local' WHERE id = $1",
+    )
+    .bind(enrollment)
+    .execute(&db)
+    .await
+    .unwrap();
+    let grade = grade.to_string();
+    let mailed = |to: &'static str, grades: &str| {
+        [
+            ("title", "Family day on Saturday"),
+            ("body", "Gates open at 7:00 AM."),
+            ("email_to", to),
+            ("email_grades", grades),
+        ]
+        .map(|(k, v)| (k, v.to_owned()))
+    };
+    let form = |f: &[(&'static str, String); 4]| f.clone().map(|(k, v)| (k, v.leak() as &str));
+    for (fields, status) in [
+        (mailed("parents", ""), 400),
+        (mailed("families", "seven"), 400),
+    ] {
+        assert_eq!(
+            send_form!(srv, POST, "/api/announcements", admin, &form(&fields), None).0,
+            status
+        );
+    }
+    let in_class = form(&mailed("families", ""));
+    assert_eq!(
+        send_form!(srv, POST, &posts, teacher, &in_class, None).0,
+        400,
+        "class posts are not emailed"
+    );
+    let other_grade = if grade == "1" { "2" } else { "1" };
+    for (grades, reached) in [(other_grade, false), (grade.as_str(), true)] {
+        let fields = form(&mailed("families,staff", grades));
+        assert_eq!(
+            send_form!(srv, POST, "/api/announcements", admin, &fields, None).0,
+            201
+        );
+        let mut post = Value::Null;
+        for _ in 0..100 {
+            post = call!(srv, GET, "/api/announcements", stranger, none()).1[0].clone();
+            if post["email_done"] == true {
+                break;
+            }
+            actix_web::rt::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(post["email_done"], true, "{post}");
+        assert_eq!(post["email_to"], json!(["families", "staff"]));
+        assert!(post["email_total"].as_i64().unwrap() > 20, "{post}");
+        let got = crate::services::email::INBOX
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(to, body)| to == "learning.family@inbox.local" && body.contains("Gates open"))
+            .count();
+        assert_eq!(got, usize::from(reached), "grade {grades}");
+    }
+    let (_, body) = crate::services::email::INBOX
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(to, _)| to == "learning.family@inbox.local")
+        .cloned()
+        .unwrap();
+    assert!(
+        body.contains("Gates open at 7:00 AM.") && body.contains("/announcements"),
+        "{body}"
     );
 
     // E-library: faculty submit, Admin decides, readers see only what is published.
@@ -5512,6 +5842,45 @@ async fn school_settings_list_what_is_missing(db: PgPool) {
     let (_, s, _) = call!(srv, GET, path, admin, None::<Value>);
     assert_eq!(s["grades_without_fees"], json!(["Grade 7"]));
     assert_eq!(s["grading_rules"], false);
+
+    // Photos of the campus are removed one at a time.
+    sqlx::query(
+        "UPDATE settings SET cover_urls = '{https://example.com/a.jpg,https://example.com/b.jpg}'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let cover = "/api/settings/cover?url=https://example.com/a.jpg";
+    assert_eq!(call!(srv, DELETE, cover, registrar, None::<Value>).0, 403);
+    assert_eq!(call!(srv, DELETE, cover, admin, None::<Value>).0, 204);
+    assert_eq!(call!(srv, DELETE, cover, admin, None::<Value>).0, 404);
+    let school = call!(srv, GET, "/api/public/settings", NONE, None::<Value>).1;
+    assert_eq!(school["cover_urls"], json!(["https://example.com/b.jpg"]));
+
+    // The public sees a draft of the privacy notice until the school approves one.
+    let public = "/api/public/privacy";
+    let private = "/api/settings/privacy";
+    let notice = |text: String| Some(json!({ "notice": text }));
+    assert_eq!(s["privacy_notice"], false);
+    let (status, body, _) = call!(srv, GET, public, NONE, None::<Value>);
+    assert_eq!((status, &body["approved_on"]), (200, &Value::Null));
+    let text = "What the school keeps. ".repeat(10);
+    assert_eq!(
+        call!(srv, PUT, private, registrar, notice(text.clone())).0,
+        403
+    );
+    assert_eq!(
+        call!(srv, PUT, private, admin, notice(" ".repeat(200))).0,
+        400
+    );
+    assert_eq!(call!(srv, PUT, private, admin, notice(text.clone())).0, 204);
+    let (_, body, _) = call!(srv, GET, public, NONE, None::<Value>);
+    assert_eq!(body["notice"], text.trim());
+    assert!(body["approved_on"].is_string());
+    assert_eq!(
+        call!(srv, GET, path, admin, None::<Value>).1["privacy_notice"],
+        true
+    );
 }
 
 #[sqlx::test]
@@ -5519,9 +5888,9 @@ async fn schools_choose_their_grade_levels(db: PgPool) {
     let app = start(db.clone(), true).await;
     // Levels that are off and were never used are not offered to staff either.
     use crate::repositories::setup;
-    setup::set_offered(&db, &[7]).await.unwrap();
+    setup::set_offered(&db, &[7], None).await.unwrap();
     assert_eq!(setup::known_grade_levels(&db).await.unwrap().len(), 1);
-    setup::set_offered(&db, &(-2..=12).collect::<Vec<_>>())
+    setup::set_offered(&db, &(-2..=12).collect::<Vec<_>>(), None)
         .await
         .unwrap();
     crate::seed::run(&app, PASSWORD.into()).await.unwrap();
@@ -5618,6 +5987,36 @@ async fn schools_choose_their_grade_levels(db: PgPool) {
             .iter()
             .all(|s| s["can_enroll"]["grade_level"] != "Grade 11"),
         "{mine}"
+    );
+
+    // The strands work the same way.
+    let strands = |list: &[&str]| {
+        Some(json!({ "offered": (-2..=12).collect::<Vec<i32>>(), "strands": list }))
+    };
+    assert_eq!(call!(srv, PUT, path, admin, strands(&[])).0, 400);
+    assert_eq!(call!(srv, PUT, path, admin, strands(&["ARTS"])).0, 400);
+    assert_eq!(
+        call!(srv, PUT, path, admin, strands(&["ABM", "STEM"])).0,
+        204
+    );
+    let school = call!(srv, GET, "/api/public/settings", NONE, None::<Value>).1;
+    assert_eq!(school["strands"], json!(["STEM", "ABM"]));
+    let mut senior = apply(11);
+    senior["lrn"] = json!("");
+    senior["strand"] = json!("HUMSS");
+    let (status, body, _) = call!(
+        srv,
+        POST,
+        "/api/public/applications",
+        NONE,
+        Some(senior.clone())
+    );
+    assert_eq!(status, 400);
+    assert_eq!(body["error"], "The school does not offer this strand");
+    senior["strand"] = json!("ABM");
+    assert_eq!(
+        call!(srv, POST, "/api/public/applications", NONE, Some(senior)).0,
+        201
     );
 
     // The sample school has a full class in each preschool level, and they can be turned on again.
@@ -5781,4 +6180,219 @@ async fn printed_records_and_grading_rules(db: PgPool) {
     .await
     .unwrap();
     assert!(crate::seed::add_more(&app).await.is_err());
+}
+
+#[sqlx::test]
+async fn preschool_is_reported_on_a_checklist(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let adviser = sign_in!(srv, "luzviminda.marquez@example.com", PASSWORD);
+    let other = sign_in!(srv, "rosario.abad@example.com", PASSWORD);
+    let registrar = sign_in!(srv, "liza.mendoza@example.com", PASSWORD);
+    let admin = sign_in!(srv, "ramon.bautista@example.com", PASSWORD);
+    let none = || None::<Value>;
+    let section: i64 = sqlx::query_scalar(
+        "SELECT s.id FROM sections s JOIN school_years y ON y.id = s.school_year_id WHERE y.is_current AND s.grade_level_id = -1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    // Start from a clean quarter, whatever day the sample was made.
+    sqlx::raw_sql(
+        "DELETE FROM checklists; DELETE FROM checklist_ratings; DELETE FROM checklist_remarks",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let path = format!("/api/sections/{section}/checklist/1");
+    assert_eq!(call!(srv, GET, &path, other, none()).0, 404);
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            &format!("/api/sections/{section}/checklist/5"),
+            adviser,
+            none()
+        )
+        .0,
+        400
+    );
+    let (status, v, _) = call!(srv, GET, &path, adviser, none());
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        (&v["status"], &v["can_edit"]),
+        (&json!("not_started"), &json!(true))
+    );
+    let items: Vec<String> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].to_string())
+        .collect();
+    let learners: Vec<i64> = v["learners"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["enrollment_id"].as_i64().unwrap())
+        .collect();
+    assert!(items.len() > 10 && learners.len() > 10);
+
+    let all = |r: &str| {
+        items
+            .iter()
+            .map(|i| (i.clone(), json!(r)))
+            .collect::<serde_json::Map<_, _>>()
+    };
+    let body = |ratings: serde_json::Map<String, Value>| {
+        Some(json!({ "ratings": ratings, "remarks": "Reads well." }))
+    };
+    let one = |id: i64| format!("{path}/learners/{id}");
+    assert_eq!(
+        call!(srv, PUT, &one(learners[0]), registrar, body(all("C"))).0,
+        403
+    );
+    assert_eq!(
+        call!(srv, PUT, &one(learners[0]), adviser, body(all("A"))).0,
+        400
+    );
+    assert_eq!(call!(srv, PUT, &one(0), adviser, body(all("C"))).0, 400);
+    let mut partly = all("D");
+    partly.remove(&items[0]);
+    assert_eq!(
+        call!(srv, PUT, &one(learners[0]), adviser, body(partly)).0,
+        204
+    );
+    for id in &learners[1..] {
+        assert_eq!(call!(srv, PUT, &one(*id), adviser, body(all("C"))).0, 204);
+    }
+    let submit = format!("{path}/submit");
+    let (status, e, _) = call!(srv, POST, &submit, adviser, none());
+    assert_eq!(
+        (status, &e["error"]),
+        (400, &json!("1 learner has skills that are not rated yet"))
+    );
+    assert_eq!(
+        call!(srv, PUT, &one(learners[0]), adviser, body(all("D"))).0,
+        204
+    );
+    assert_eq!(call!(srv, POST, &submit, adviser, none()).0, 204);
+    assert_eq!(
+        call!(srv, PUT, &one(learners[0]), adviser, body(all("C"))).0,
+        400
+    );
+
+    // Families see it only after the Registrar releases it.
+    let card = format!("/api/report-cards/{}", learners[0]);
+    let parent = crate::repositories::billing::family_user_ids(&db, learners[0])
+        .await
+        .unwrap()[0];
+    let email: String = sqlx::query_scalar("SELECT coalesce(email, (SELECT student_number FROM students WHERE user_id = users.id)) FROM users WHERE id = $1")
+        .bind(parent)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE email = 'ramon.bautista@example.com') WHERE id = $1")
+        .bind(parent)
+        .execute(&db)
+        .await
+        .unwrap();
+    let family = sign_in!(srv, &email, PASSWORD);
+    assert_eq!(
+        call!(srv, GET, &card, family, none()).1["checklist"]["skills"],
+        json!([])
+    );
+    assert_eq!(
+        call!(srv, POST, &format!("{path}/release"), adviser, none()).0,
+        403
+    );
+    sqlx::query(
+        "UPDATE enrollments SET guardian_email = 'checklist.family@inbox.local' WHERE id = $1",
+    )
+    .bind(learners[0])
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        call!(srv, POST, &format!("{path}/release"), registrar, none()).0,
+        204
+    );
+    let mail = emailed("checklist.family@inbox.local").await;
+    assert!(
+        mail.len() == 1 && mail[0].contains("progress of"),
+        "{mail:?}"
+    );
+    let (_, c, _) = call!(srv, GET, &card, family, none());
+    assert_eq!(
+        c["checklist"]["skills"].as_array().unwrap().len(),
+        items.len()
+    );
+    assert_eq!(
+        c["checklist"]["skills"][0]["ratings"],
+        json!(["D", null, null, null])
+    );
+    assert_eq!(c["checklist"]["remarks"], json!([[1, "Reads well."]]));
+    let year: i64 = sqlx::query_scalar("SELECT id FROM school_years WHERE is_current")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let (_, list, _) = call!(
+        srv,
+        GET,
+        &format!("/api/grades/checklists?school_year_id={year}&quarter=1"),
+        registrar,
+        none()
+    );
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["section_id"] == section)
+        .unwrap();
+    assert_eq!(
+        (&row["status"], &row["rated"]),
+        (&json!("released"), &json!(learners.len()))
+    );
+
+    // A skill taken off the list stays where it was rated; returning hides the quarter again.
+    let keep: Vec<Value> = v["items"].as_array().unwrap()[1..]
+        .iter()
+        .map(|i| json!({ "id": i["id"], "area": i["area"], "skill": i["skill"] }))
+        .chain([json!({ "area": "Mathematics", "skill": "Counts to 12" })])
+        .collect();
+    let list = "/api/setup/checklists/-1";
+    assert_eq!(
+        call!(srv, PUT, list, registrar, Some(json!({ "items": keep }))).0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/setup/checklists/7",
+            admin,
+            Some(json!({ "items": keep }))
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        call!(srv, PUT, list, admin, Some(json!({ "items": keep }))).0,
+        204
+    );
+    let (_, c, _) = call!(srv, GET, &card, family, none());
+    assert_eq!(
+        c["checklist"]["skills"].as_array().unwrap().len(),
+        items.len() + 1
+    );
+    let back = Some(json!({ "reason": "Check the first skill" }));
+    assert_eq!(
+        call!(srv, POST, &format!("{path}/return"), registrar, back).0,
+        204
+    );
+    assert_eq!(
+        call!(srv, GET, &card, family, none()).1["checklist"]["skills"],
+        json!([])
+    );
+    assert_eq!(call!(srv, GET, &path, adviser, none()).1["can_edit"], true);
 }

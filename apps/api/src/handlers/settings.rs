@@ -1,7 +1,7 @@
 use actix_multipart::Multipart;
 use actix_web::{HttpResponse, web};
 use futures_util::{TryStreamExt, try_join};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::check;
 use crate::{
@@ -94,12 +94,21 @@ pub async fn cover(auth: Auth, app: web::Data<App>, form: Multipart) -> Result<H
     auth.require("settings.manage")?;
     let bytes = read_image(form, service::COVER_MAX_BYTES).await?;
     let url = service::upload_cover(&app, &auth.user, bytes).await?;
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "cover_url": url })))
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "url": url })))
 }
 
-pub async fn remove_cover(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
+#[derive(Deserialize)]
+pub struct Cover {
+    url: String,
+}
+
+pub async fn remove_cover(
+    auth: Auth,
+    app: web::Data<App>,
+    q: web::Query<Cover>,
+) -> Result<HttpResponse> {
     auth.require("settings.manage")?;
-    service::remove_cover(&app, &auth.user).await?;
+    service::remove_cover(&app, &auth.user, &q.url).await?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -116,6 +125,21 @@ pub async fn set_records(
     auth.require("settings.manage")?;
     check(&body.0)?;
     service::set_records(&app, &auth.user, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn privacy(app: web::Data<App>) -> Result<HttpResponse> {
+    Ok(HttpResponse::Ok().json(settings::privacy(&app.db).await?))
+}
+
+pub async fn set_privacy(
+    auth: Auth,
+    app: web::Data<App>,
+    body: web::Json<dto::PrivacyNotice>,
+) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    check(&body.0)?;
+    service::set_privacy(&app, &auth.user, body.0).await?;
     Ok(HttpResponse::NoContent().finish())
 }
 

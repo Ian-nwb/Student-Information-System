@@ -1,7 +1,7 @@
 import { For } from 'solid-js'
 import { createAction, Field, manila, Message } from '../../components/ui'
 import { api } from '../../lib/api'
-import { STRANDS } from '../../lib/enrollment'
+import { offeredStrands } from '../../lib/enrollment'
 
 /** Submits a research paper, or corrects `entry`. */
 export default function EntryForm(props) {
@@ -21,7 +21,7 @@ export default function EntryForm(props) {
       <Field label="Title"><textarea class="input py-2" name="title" rows="2" required minlength="5" maxlength="300" value={e?.title ?? ''} /></Field>
       <Field label="Student authors" hint="Separate names with commas."><textarea class="input py-2" name="authors" rows="2" required minlength="3" maxlength="500" value={e?.authors ?? ''} /></Field>
       <div class="grid grid-cols-2 gap-3">
-        <Field label="Strand"><select class="input" name="strand" required><option value="">Choose</option><For each={STRANDS}>{(s) => <option selected={s === e?.strand}>{s}</option>}</For></select></Field>
+        <Field label="Strand"><select class="input" name="strand" required><option value="">Choose</option><For each={offeredStrands(e?.strand)}>{(s) => <option selected={s === e?.strand}>{s}</option>}</For></select></Field>
         <Field label="School year"><select class="input" name="school_year" required><For each={years}>{(y) => <option selected={y === (e?.school_year ?? years[0])}>{y}</option>}</For></select></Field>
       </div>
       <Field label="Abstract"><textarea class="input py-2" name="abstract" rows="8" required minlength="50" maxlength="5000" value={e?.abstract ?? ''} /></Field>

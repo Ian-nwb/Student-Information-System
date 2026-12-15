@@ -9,7 +9,7 @@ const MAX_BYTES = 10 * 1024 * 1024
 /**
  * Family: how to pay, and the form to send proof of a QR or bank payment to `url`.
  * `due` is the suggested amount in centavos; with `fixed` it cannot be changed.
- * `slip` is what to show at the Cashier's window.
+ * `slip` is what to show at the Cashier's window. `fields` are sent along with the proof.
  */
 export default function PayForm(props) {
   const [details] = createResource(() => api('/billing/payment-details'))
@@ -28,6 +28,7 @@ export default function PayForm(props) {
     form.set('amount_centavos', amount)
     form.delete('amount')
     form.set('method', method())
+    for (const [key, value] of Object.entries(props.fields ?? {})) form.set(key, value)
     run(() => api(props.url, { method: 'POST', form })).then((ok) => ok && (setSent(true), props.onDone()))
   }
 

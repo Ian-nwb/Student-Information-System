@@ -183,6 +183,7 @@ pub async fn apply(app: &App, a: dto::Apply) -> Result<Applied> {
     let strand = blank_to_none(&a.strand);
     check_strand(a.grade_level_id, strand)?;
     let grade = setup::offered(app, a.grade_level_id).await?;
+    setup::offers_strand(app, strand).await?;
     let phone = normalize_phone(&a.guardian_phone)
         .ok_or_else(|| bad("Enter a mobile number such as 0917 123 4567"))?;
     let guardian_email = a.guardian_email.trim().to_lowercase();
@@ -1069,6 +1070,10 @@ pub async fn reenroll(app: &App, user: &User, student_id: i64, r: dto::Reenroll)
         blank_to_none(&r.strand).map(str::to_owned)
     };
     check_strand(grade, strand.as_deref())?;
+    // Grade 12 stays in the strand of Grade 11, even one turned off since.
+    if grade < 12 {
+        setup::offers_strand(app, strand.as_deref()).await?;
+    }
 
     let mut tx = app.db.begin().await?;
     let id = repo::insert_enrollment(
