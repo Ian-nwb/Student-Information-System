@@ -1435,6 +1435,7 @@ async fn employees(
                     ends_at: end.into(),
                 })
                 .collect(),
+            schedule_from: None,
         };
         let employee = dto::hr::NewEmployee {
             user_id: s.user_id,

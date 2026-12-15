@@ -29,6 +29,7 @@ Status of the build plan in the README, what waits for the school, and the nice-
 | Grading rules | Component weights and transmutation chosen per school year; the 2015 order built in, the 2026 order provisional until confirmed |
 | Printed records | Form 137 (SF10), certified copy of SF9 and the certificates of enrollment, good moral character, grades and graduation, filled in from the records; signatories and DepEd details under School branding |
 | School settings | One page that lists what the school still has to fill in, with a link to each page that sets it |
+| Schedule history | Each work schedule kept with the day it starts, so a change does not recount earlier days |
 | Screen tests | Browser tests for sign-in, sorting, the school year bar, the class record, the report card and phone widths, signed in as six roles (`npm run test:screens`) |
 | Year-end tax | Each employee's year from the approved payrolls, the tax due on the annual table and the amount to collect or refund; alphalist CSV and the figures of BIR Form 2316, also for the employee |
 | Class record by activity | Written works and performance tasks listed one column per quiz or project, with the totals and highest scores added up from them |

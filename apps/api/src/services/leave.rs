@@ -43,7 +43,7 @@ fn leave_days(
         .take_while(|d| *d <= to)
         .filter(|d| {
             let weekday = d.weekday().number_from_monday() as i16;
-            every_day || (e.shifts.iter().any(|s| s.day == weekday) && !holidays.contains(d))
+            every_day || (e.shifts_on(*d).iter().any(|s| s.day == weekday) && !holidays.contains(d))
         })
         .collect()
 }

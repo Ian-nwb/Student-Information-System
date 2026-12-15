@@ -54,6 +54,9 @@ pub struct EmployeeDetails {
     pub break_starts_at: Option<String>,
     pub break_ends_at: Option<String>,
     pub shifts: Vec<Shift>,
+    /// When a changed schedule takes effect; today if left out. Earlier days keep the old one.
+    #[serde(default)]
+    pub schedule_from: Option<NaiveDate>,
 }
 
 #[derive(Deserialize)]

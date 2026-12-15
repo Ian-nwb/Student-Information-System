@@ -3,7 +3,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::{
     dto::hr::EmployeeDetails,
-    models::hr::{Candidate, Employee, Holiday, Shift, TimeEntry},
+    models::hr::{Candidate, Employee, Holiday, Schedule, Shift, TimeEntry},
 };
 
 // Employees
@@ -22,18 +22,37 @@ pub async fn employees(db: &PgPool, id: Option<i64>) -> sqlx::Result<Vec<Employe
     .bind(id)
     .fetch_all(db)
     .await?;
-    let shifts: Vec<Shift> = sqlx::query_as(
-        "SELECT employee_id, day, starts_at, ends_at FROM employee_shifts WHERE $1 IS NULL OR employee_id = $1 ORDER BY day",
+    let schedules: Vec<(i64, NaiveDate)> = sqlx::query_as(
+        "SELECT employee_id, starts_on FROM employee_schedules WHERE $1 IS NULL OR employee_id = $1 ORDER BY starts_on",
     )
     .bind(id)
     .fetch_all(db)
     .await?;
+    let shifts: Vec<(i64, NaiveDate, i16, NaiveTime, NaiveTime)> = sqlx::query_as(
+        "SELECT employee_id, starts_on, day, starts_at, ends_at FROM employee_shifts WHERE $1 IS NULL OR employee_id = $1 ORDER BY day",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    let today = crate::services::billing::today();
     for e in &mut rows {
-        e.shifts = shifts
+        e.schedules = schedules
             .iter()
-            .filter(|s| s.employee_id == e.id)
-            .cloned()
+            .filter(|(employee, _)| *employee == e.id)
+            .map(|&(_, starts_on)| Schedule {
+                starts_on,
+                shifts: shifts
+                    .iter()
+                    .filter(|s| s.0 == e.id && s.1 == starts_on)
+                    .map(|&(_, _, day, starts_at, ends_at)| Shift {
+                        day,
+                        starts_at,
+                        ends_at,
+                    })
+                    .collect(),
+            })
             .collect();
+        e.shifts = e.shifts_on(today).to_vec();
     }
     Ok(rows)
 }
@@ -123,14 +142,28 @@ pub async fn update_employee(
     Ok(())
 }
 
-pub async fn replace_shifts(tx: &mut PgConnection, id: i64, hours: &[Hours]) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM employee_shifts WHERE employee_id = $1")
+/// Starts a schedule on `from`. Schedules that start on or after that day give way to it;
+/// earlier days keep theirs.
+pub async fn replace_shifts(
+    tx: &mut PgConnection,
+    id: i64,
+    from: NaiveDate,
+    hours: &[Hours],
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM employee_schedules WHERE employee_id = $1 AND starts_on >= $2")
         .bind(id)
+        .bind(from)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO employee_schedules (employee_id, starts_on) VALUES ($1, $2)")
+        .bind(id)
+        .bind(from)
         .execute(&mut *tx)
         .await?;
     for h in hours {
-        sqlx::query("INSERT INTO employee_shifts (employee_id, day, starts_at, ends_at) VALUES ($1, $2, $3, $4)")
+        sqlx::query("INSERT INTO employee_shifts (employee_id, starts_on, day, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5)")
             .bind(id)
+            .bind(from)
             .bind(h.day)
             .bind(h.starts_at)
             .bind(h.ends_at)

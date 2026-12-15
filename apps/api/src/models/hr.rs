@@ -28,14 +28,35 @@ pub struct Employee {
     pub separated_on: Option<NaiveDate>,
     pub break_starts_at: Option<NaiveTime>,
     pub break_ends_at: Option<NaiveTime>,
+    /// The schedule in effect today.
     #[sqlx(skip)]
     pub shifts: Vec<Shift>,
+    /// Every schedule with the day it starts, the earliest first.
+    #[sqlx(skip)]
+    pub schedules: Vec<Schedule>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Schedule {
+    pub starts_on: NaiveDate,
+    pub shifts: Vec<Shift>,
+}
+
+impl Employee {
+    /// The working hours of the schedule in effect on `day`: the latest that started by
+    /// then, or the first one for days before it.
+    pub fn shifts_on(&self, day: NaiveDate) -> &[Shift] {
+        self.schedules
+            .iter()
+            .rev()
+            .find(|s| s.starts_on <= day)
+            .or(self.schedules.first())
+            .map_or(&self.shifts, |s| &s.shifts)
+    }
 }
 
 #[derive(sqlx::FromRow, Serialize, Clone)]
 pub struct Shift {
-    #[serde(skip)]
-    pub employee_id: i64,
     /// 1 is Monday, 7 is Sunday.
     pub day: i16,
     pub starts_at: NaiveTime,

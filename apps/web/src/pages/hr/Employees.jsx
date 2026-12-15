@@ -1,7 +1,7 @@
 import { A } from '@solidjs/router'
 import { Plus } from 'lucide-solid'
 import { createResource, createSignal, For, Index, Show } from 'solid-js'
-import { Async, Badge, createAction, DataTable, DAYS, Drawer, Field, hhmm, manila, Message, PageHeader, peso, toCentavos } from '../../components/ui'
+import { Async, Badge, createAction, DataTable, DAYS, Drawer, Field, formatDate, hhmm, manila, Message, PageHeader, peso, toCentavos } from '../../components/ui'
 import { api } from '../../lib/api'
 import { me } from '../../lib/session'
 
@@ -11,6 +11,19 @@ const WEEK = [...DAYS, 'Sunday']
 const NUMBERS = [['sss_number', 'SSS number'], ['philhealth_number', 'PhilHealth number'], ['pagibig_number', 'Pag-IBIG number'], ['tin', 'TIN'], ['bank_account', 'Bank account for payroll']]
 const rate = (e) => `${peso(e.rate_centavos)} ${e.pay_basis === 'hourly' ? 'per hour' : 'per month'}`
 const amount = (centavos) => (centavos == null ? '' : (centavos / 100).toFixed(2))
+/** "Mon to Fri 08:00 to 17:00", one part for each set of days with the same hours. */
+function hoursText(shifts) {
+  if (!shifts.length) return 'Rest days only'
+  const groups = []
+  for (const s of [...shifts].sort((a, b) => a.day - b.day)) {
+    const time = `${hhmm(s.starts_at)} to ${hhmm(s.ends_at)}`
+    const last = groups.at(-1)
+    if (last && last.time === time && last.to === s.day - 1) last.to = s.day
+    else groups.push({ from: s.day, to: s.day, time })
+  }
+  const day = (d) => WEEK[d - 1].slice(0, 3)
+  return groups.map((g) => `${day(g.from)}${g.to > g.from ? ` to ${day(g.to)}` : ''} ${g.time}`).join(', ')
+}
 
 function Section(props) {
   return (
@@ -55,6 +68,7 @@ function EmployeeForm(props) {
       break_starts_at: f.break_starts_at || null,
       break_ends_at: f.break_ends_at || null,
       shifts: WEEK.map((_, i) => ({ day: i + 1, starts_at: starts[i], ends_at: ends[i] })).filter((s) => s.starts_at),
+      schedule_from: f.schedule_from || null,
     }
     run(() => (e ? api(`/hr/employees/${e.id}`, { method: 'PUT', body }) : api('/hr/employees', { method: 'POST', body: { ...body, user_id: Number(f.user_id) } }))).then((ok) => ok && props.onSaved())
   }
@@ -89,7 +103,7 @@ function EmployeeForm(props) {
         </div>
 
         <Section title="Work schedule">
-          <p class="text-sm text-muted">Leave both times blank on a rest day. An end earlier than the start is the next morning, as for a night guard on 22:00 to 06:00; the shift belongs to the day it starts. A change also recounts lates and absences already recorded.</p>
+          <p class="text-sm text-muted">Leave both times blank on a rest day. An end earlier than the start is the next morning, as for a night guard on 22:00 to 06:00; the shift belongs to the day it starts.</p>
           <div class="space-y-2">
             <Index each={WEEK}>
               {(name, i) => (
@@ -106,6 +120,19 @@ function EmployeeForm(props) {
               <input class="input" type="time" name="break_ends_at" aria-label="Break end" value={e ? (e.break_ends_at ? hhmm(e.break_ends_at) : '') : '13:00'} />
             </div>
           </div>
+          <Show when={e}>
+            <Field label="A changed schedule takes effect on" hint="Days before keep the earlier schedule, so their lates and absences stay as they were. To correct a mistake from the start, choose the hiring date.">
+              <input class="input sm:w-48" type="date" name="schedule_from" value={manila()} />
+            </Field>
+            <Show when={e.schedules?.length > 1}>
+              <div class="text-sm">
+                <h4 class="mb-1 font-medium">Schedules</h4>
+                <ul class="space-y-1 text-muted">
+                  <For each={[...e.schedules].reverse()}>{(s) => <li><span class="text-ink">From {formatDate(s.starts_on)}:</span> {hoursText(s.shifts)}</li>}</For>
+                </ul>
+              </div>
+            </Show>
+          </Show>
         </Section>
 
         <Section title="Pay">

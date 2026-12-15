@@ -95,7 +95,7 @@ pub async fn create_employee(app: &App, actor: &User, e: dto::NewEmployee) -> Re
     }
     let mut tx = app.db.begin().await?;
     let id = repo::insert_employee(&mut tx, e.user_id, &e.details, meal).await?;
-    repo::replace_shifts(&mut tx, id, &hours).await?;
+    repo::replace_shifts(&mut tx, id, e.details.hired_on, &hours).await?;
     tx.commit().await?;
     audit::insert(
         &app.db,
@@ -107,7 +107,6 @@ pub async fn create_employee(app: &App, actor: &User, e: dto::NewEmployee) -> Re
     Ok(id)
 }
 
-// shortcut: a new schedule also recounts past days, keep schedule history if schools change hours mid-cutoff often.
 pub async fn update_employee(
     app: &App,
     actor: &User,
@@ -117,9 +116,27 @@ pub async fn update_employee(
     let before = employee(app, id).await?;
     guard_self(actor, before.user_id)?;
     let (meal, hours) = check_details(&d)?;
+    // A changed schedule starts on the day chosen; the days before keep the old one.
+    let key = |list: Vec<(i16, NaiveTime, NaiveTime)>| {
+        let mut list = list;
+        list.sort();
+        list
+    };
+    let changed = key(hours
+        .iter()
+        .map(|h| (h.day, h.starts_at, h.ends_at))
+        .collect())
+        != key(before
+            .shifts
+            .iter()
+            .map(|s| (s.day, s.starts_at, s.ends_at))
+            .collect());
     let mut tx = app.db.begin().await?;
     repo::update_employee(&mut tx, id, &d, meal).await?;
-    repo::replace_shifts(&mut tx, id, &hours).await?;
+    if changed {
+        let from = d.schedule_from.unwrap_or_else(super::billing::today);
+        repo::replace_shifts(&mut tx, id, from, &hours).await?;
+    }
     tx.commit().await?;
     // The audit log is open to the Superadmin, who may not see pay, so amounts stay out of it.
     let pay_changed = before.rate_centavos != d.rate_centavos
@@ -219,7 +236,7 @@ fn day_record(
 ) -> Day {
     let employed = day >= e.hired_on && e.separated_on.is_none_or(|s| day <= s);
     let shift = e
-        .shifts
+        .shifts_on(day)
         .iter()
         .find(|s| s.day == day.weekday().number_from_monday() as i16)
         .filter(|_| employed && holiday.is_none());

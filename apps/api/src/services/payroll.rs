@@ -64,9 +64,22 @@ fn overtime_rate(monthly: bool, workday: bool, holiday: Option<bool>) -> (&'stat
     }
 }
 
-/// Minutes of a full scheduled day, without the break.
+/// Minutes of a full day of the schedule in effect today, without the break.
 fn shift_minutes(e: &Employee, weekday: i16) -> Option<i32> {
-    let shift = e.shifts.iter().find(|s| s.day == weekday)?;
+    minutes_of(e, &e.shifts, weekday)
+}
+
+/// Minutes of a full scheduled working day on `day`, by the schedule in effect then.
+fn shift_minutes_on(e: &Employee, day: NaiveDate) -> Option<i32> {
+    minutes_of(
+        e,
+        e.shifts_on(day),
+        day.weekday().number_from_monday() as i16,
+    )
+}
+
+fn minutes_of(e: &Employee, shifts: &[crate::models::hr::Shift], weekday: i16) -> Option<i32> {
+    let shift = shifts.iter().find(|s| s.day == weekday)?;
     let hours = span(shift.starts_at, shift.ends_at);
     let meal: i32 = meals(e).iter().map(|m| overlap(hours, *m)).sum();
     Some(hours.1 - hours.0 - meal)
@@ -92,7 +105,7 @@ fn night_minutes(e: &Employee, d: &Day, within: Span) -> i32 {
 fn work(e: &Employee, days: &[Day], regular: &HashMap<NaiveDate, bool>) -> Work {
     let mut w = Work::default();
     for d in days {
-        let minutes = shift_minutes(e, d.day.weekday().number_from_monday() as i16);
+        let minutes = shift_minutes_on(e, d.day);
         let employed = d.day >= e.hired_on && e.separated_on.is_none_or(|s| d.day <= s);
         if minutes.is_some() {
             w.scheduled += 1.0;
@@ -1074,12 +1087,12 @@ mod tests {
             break_ends_at: Some(at(13)),
             shifts: (1..=days)
                 .map(|day| Shift {
-                    employee_id: 1,
                     day,
                     starts_at: at(8),
                     ends_at: at(17),
                 })
                 .collect(),
+            schedules: Vec::new(),
         }
     }
 

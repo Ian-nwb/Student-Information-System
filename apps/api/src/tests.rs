@@ -3809,6 +3809,109 @@ async fn registrar_can_be_given_schedules(db: PgPool) {
     );
 }
 
+/// A new work schedule starts on a date; the days before keep the old one.
+#[sqlx::test]
+async fn schedule_history(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let hr = sign_in!(srv, "arnel.pascual@example.com", PASSWORD);
+    let (_, list, _) = call!(srv, GET, "/api/hr/employees", hr, None::<Value>);
+    let e = list["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["email"] == "jose.morales@example.com")
+        .unwrap()
+        .clone();
+    let id = e["id"].as_i64().unwrap();
+    let old_start = e["shifts"][0]["starts_at"].as_str().unwrap().to_string();
+    assert_ne!(old_start, "10:00:00");
+    let today = crate::services::billing::today();
+    let from = today - chrono::Duration::days(10);
+    let body = |from: chrono::NaiveDate, start: &str| {
+        let mut b =
+            json!({ "schedule_from": from, "break_starts_at": null, "break_ends_at": null });
+        for k in [
+            "employee_number",
+            "position",
+            "department",
+            "employment_type",
+            "pay_basis",
+            "rate_centavos",
+            "allowance_centavos",
+            "rice_centavos",
+            "clothing_centavos",
+            "laundry_centavos",
+            "medical_centavos",
+            "sss_number",
+            "philhealth_number",
+            "pagibig_number",
+            "tin",
+            "bank_account",
+            "hired_on",
+            "separated_on",
+        ] {
+            b[k] = e[k].clone();
+        }
+        b["shifts"] = json!(
+            (1..=7)
+                .map(|day| json!({ "day": day, "starts_at": start, "ends_at": "19:00" }))
+                .collect::<Vec<_>>()
+        );
+        Some(b)
+    };
+    let url = format!("/api/hr/employees/{id}");
+    let (status, err, _) = call!(srv, PUT, &url, hr, body(from, "10:00"));
+    assert_eq!(status, 204, "{err}");
+    let range = format!(
+        "/api/hr/employees/{id}/time-record?from={}&to={}",
+        today - chrono::Duration::days(24),
+        today - chrono::Duration::days(1)
+    );
+    let (_, record, _) = call!(srv, GET, &range, hr, None::<Value>);
+    let starts: Vec<(String, String)> = record["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| !d["starts_at"].is_null())
+        .map(|d| {
+            (
+                d["day"].as_str().unwrap().to_string(),
+                d["starts_at"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let (before, after): (Vec<_>, Vec<_>) = starts
+        .iter()
+        .partition(|(day, _)| day.as_str() < from.to_string().as_str());
+    assert!(!before.is_empty() && !after.is_empty(), "{starts:?}");
+    assert!(before.iter().all(|(_, s)| *s == old_start), "{before:?}");
+    assert!(after.iter().all(|(_, s)| s == "10:00:00"), "{after:?}");
+    let (_, list, _) = call!(srv, GET, "/api/hr/employees", hr, None::<Value>);
+    let saved = list["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id)
+        .unwrap()
+        .clone();
+    assert_eq!(saved["schedules"].as_array().unwrap().len(), 2);
+    // Correcting from the hiring date replaces every schedule.
+    let hired: chrono::NaiveDate = serde_json::from_value(e["hired_on"].clone()).unwrap();
+    assert_eq!(call!(srv, PUT, &url, hr, body(hired, "09:00")).0, 204);
+    let (_, list, _) = call!(srv, GET, "/api/hr/employees", hr, None::<Value>);
+    let saved = list["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id)
+        .unwrap()
+        .clone();
+    assert_eq!(saved["schedules"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["shifts"][0]["starts_at"], "09:00:00");
+}
+
 /// Year-end figures for Form 2316 and the alphalist, from approved payrolls only.
 #[sqlx::test]
 async fn year_end_tax(db: PgPool) {
@@ -4747,8 +4850,9 @@ async fn half_days_proof_and_carry_over(db: PgPool) {
     }
     // Works every day, so the dates do not depend on when the test runs.
     sqlx::query(
-        "INSERT INTO employee_shifts (employee_id, day, starts_at, ends_at) \
-         SELECT id, d, '07:00', '16:00' FROM employees, generate_series(1, 7) d ON CONFLICT DO NOTHING",
+        "INSERT INTO employee_shifts (employee_id, starts_on, day, starts_at, ends_at) \
+         SELECT e.id, s.starts_on, d, '07:00', '16:00' FROM employees e JOIN employee_schedules s ON s.employee_id = e.id, \
+         generate_series(1, 7) d ON CONFLICT DO NOTHING",
     )
     .execute(&db)
     .await
