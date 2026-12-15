@@ -127,12 +127,8 @@ pub async fn put(app: &App, bytes: Vec<u8>, allowed: &[&str]) -> Result<i64> {
                 })?;
             (Some(public_id), None)
         }
-        None if app.config.development => (None, Some(bytes)),
-        None => {
-            return Err(AppError::BadRequest(
-                "File storage is not configured. Add the Cloudinary keys.".into(),
-            ));
-        }
+        // Without Cloudinary the file is kept in the database.
+        None => (None, Some(bytes)),
     };
     Ok(sqlx::query_scalar(
         "INSERT INTO files (content_type, size_bytes, cloudinary_public_id, data) VALUES ($1, $2, $3, $4) RETURNING id",

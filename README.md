@@ -193,7 +193,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - **Students:** daily attendance per section (present, absent, late, excused). The adviser either marks it in the app or imports a CSV or Excel (.xlsx) file. Monthly summary visible to the student and parents.
 - **Employees (daily time record):** every employee (everyone except students) clocks in and out in the app, on their phone or on a shared tablet at the entrance. The browser camera takes a photo at each time in and time out. The time comes from the server (Manila time), not the device clock.
   - No facial recognition and no biometric device. The photo is only a record HR can look at to discourage buddy punching.
-  - Photos are stored in Cloudinary as private files, like payment receipts. Only HR and the employee can open them, and they are deleted after a retention period HR sets (Data Privacy Act).
+  - Photos are stored as private files, like payment receipts. Only HR and the employee can open them, and they are deleted after a retention period HR sets (Data Privacy Act).
   - If the camera is blocked or the phone has no camera, the employee cannot clock in. HR adds the entry by hand with a reason, which is logged.
   - The system computes absences, late minutes, undertime, and overtime against each employee's schedule. HR reviews each cutoff, with the photos beside each entry, and can correct, add or remove entries with a reason the employee sees. Nobody in HR can change their own time record or employee record; another HR user or the Owner does. Approved leave fills in automatically. Employees see their own record.
   - The Admin, HR or the Owner keeps the list of holidays under School setup. Nobody is absent on them, and work on a holiday or rest day counts as overtime.
@@ -358,7 +358,7 @@ The interface should read like a mature business tool, not a template.
 | Auth | JWT in an HttpOnly cookie, bcrypt password hashing, permission checks in middleware |
 | Email | Gmail SMTP with an app password, sent through `lettre` |
 | Export | CSV made in the browser from the tables and on the server for payroll files; PDF through the browser's print dialog |
-| File storage | Cloudinary. Uploads pass through the backend for validation (type and 10 MB size limit). Private files (enrollment documents, payment receipts, payslips) are stored as private assets; the backend checks access, fetches them with a signed request, and streams them back without caching. |
+| File storage | Cloudinary, or the database when its keys are not set. Uploads pass through the backend for validation (type and 10 MB size limit). Private files (enrollment documents, payment receipts, payslips) are stored as private assets; the backend checks access, fetches them with a signed request, and streams them back without caching. |
 | Hosting | Render: one Docker web service (API plus built frontend). Hosted PostgreSQL, best in the same region as the app. One deployment per school. |
 | Local dev | Docker Compose (PostgreSQL), `cargo run`, `npm run dev` |
 
@@ -457,7 +457,7 @@ erDiagram
   users ||--o{ audit_logs : acts
 ```
 
-`settings` (school name, logo, accent color, payment details, maintenance mode) and `files` (Cloudinary references for uploads) stand alone.
+`settings` (school name, logo, accent color, payment details, maintenance mode) and `files` (uploads, or their Cloudinary references) stand alone.
 
 ---
 
@@ -468,7 +468,7 @@ The steps for a new school, and how to back up, restore and update one, are in `
 - **App:** Render web service built from `infra/docker/Dockerfile`, in Singapore. Choose **Deploy to Render** at the top of this page, or create a Blueprint from this repository in Render; both read `render.yaml`. Render then asks for the variables below that it cannot fill in. `JWT_SECRET` is made for you.
 - On Render's free plan the app sleeps after about 15 minutes without visits and takes up to a minute to wake. Render may also block outgoing email on free services; if password and notice emails do not arrive, move to a paid plan.
 - **Database:** hosted PostgreSQL such as Neon or Aiven (connection string with `sslmode=require`).
-- **Files:** Cloudinary. Without it the logo and campus photos are kept in the database and served at `/api/public/images/{id}`; photos are made smaller in the browser first, to 1920 pixels wide. Enrollment documents, receipts and other private files still need Cloudinary in production.
+- **Files:** Cloudinary when its keys are set. Without them every upload is kept in the database instead: the logo and campus photos are served at `/api/public/images/{id}`, and photos are made smaller in the browser first, to 1920 pixels wide. Enrollment documents, receipts and other private files go in the `files` table and are opened through the same access checks. The database then grows with each upload, so watch its size on a small plan. Files already in Cloudinary still need its keys to be opened.
 - **Email:** Gmail SMTP using an app password.
 - Migrations run on startup, and the first Superadmin is created from the `SEED_SUPERADMIN_*` variables if none exists.
 - Environment variables (see `apps/api/.env.example`):

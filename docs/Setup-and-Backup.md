@@ -11,7 +11,7 @@ The database steps below were tried on PostgreSQL 16, on a copy of the sample sc
 | Service | What to create | What to keep |
 |---------|----------------|--------------|
 | PostgreSQL host (Aiven, Neon or similar) | An empty database in the region nearest the app | The connection string, with `sslmode=require` |
-| Cloudinary | One account or product environment for the school | Cloud name, API key, API secret |
+| Cloudinary (optional) | One account or product environment for the school. Without it, uploads are kept in the database | Cloud name, API key, API secret |
 | Gmail | An account for the school, with two-step verification and an app password | Address and app password |
 | Render | A web service from this repository | The public address |
 
@@ -61,7 +61,7 @@ It checks that the copy can be read, then deletes copies older than 30 days. `KE
 where `school.env` has the one line `export DATABASE_URL='postgres://...'`.
 
 - **The files hold personal information** of students and employees. Keep them on an encrypted disk, never in the repository or a shared folder.
-- **Uploaded files are not in the database.** Enrollment documents, receipts, photos and the logo are in Cloudinary. The database only knows where each one is, so restore it with the same Cloudinary account.
+- **Where the uploaded files are.** With Cloudinary, enrollment documents, receipts, photos and the logo are there, and the database only knows where each one is, so restore it with the same Cloudinary account. Without Cloudinary they are in the database and come back with the backup.
 - **Keep the variables too**, in a password manager. A restored database without them cannot send email or open files.
 
 ## Restore

@@ -44,7 +44,7 @@ const groups = (s) => [
   ]],
   ['Connected services', [
     ['Email', done(s.email), s.email ? 'The SMTP settings are filled in. To test them, ask for a new password with your own email.' : 'Password links and notices are not sent. IT adds the SMTP settings on the server.'],
-    ['File storage', done(s.file_storage), s.file_storage ? 'The Cloudinary keys are filled in. To test them, upload the logo.' : 'The logo and campus photos are kept in the database. Documents and other files cannot be uploaded until IT adds the Cloudinary keys on the server.'],
+    ['File storage', done(s.file_storage, OPTIONAL), s.file_storage ? 'The Cloudinary keys are filled in. To test them, upload the logo.' : 'Uploads are kept in the database, which then grows with every document and photo. IT can add the Cloudinary keys on the server to keep new files there instead.'],
   ]],
 ]
 

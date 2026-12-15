@@ -3809,6 +3809,19 @@ async fn registrar_can_be_given_schedules(db: PgPool) {
     );
 }
 
+/// Without Cloudinary, even in production, private files are kept in the database.
+#[sqlx::test]
+async fn files_without_cloudinary(db: PgPool) {
+    let app = start(db, false).await;
+    let pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n".to_vec();
+    let id = crate::services::storage::put(&app, pdf.clone(), &["application/pdf"])
+        .await
+        .unwrap();
+    let file = crate::services::storage::get(&app, id).await.unwrap();
+    assert_eq!(file.content_type, "application/pdf");
+    assert_eq!(file.bytes, pdf);
+}
+
 /// Without Cloudinary, even in production, the logo and campus photos are kept in the
 /// database; the owner orders and removes the photos.
 #[sqlx::test]
