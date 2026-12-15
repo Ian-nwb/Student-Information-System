@@ -18,6 +18,9 @@ pub struct SchoolYear {
     pub periods: i16,
     #[serde(default = "rules_of_2015")]
     pub grading_rules_id: i32,
+    /// The day each period after the first starts. Left empty, the year is split evenly.
+    #[serde(default)]
+    pub period_starts: Vec<NaiveDate>,
 }
 
 fn quarters() -> i16 {
@@ -61,6 +64,9 @@ pub struct Subject {
     /// Left out, it is the core group of the grade level.
     #[serde(default)]
     pub grading_group: String,
+    /// Graded as a part of this subject, such as Music of MAPEH.
+    #[serde(default)]
+    pub part_of: Option<i64>,
 }
 
 /// The ids of every grade level the school offers, and its Senior High strands.

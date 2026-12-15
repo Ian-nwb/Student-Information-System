@@ -62,6 +62,7 @@ export default function Runs() {
       <div class="mb-3 flex flex-wrap gap-2">
         <A class="btn" href="/payroll/loans">Loans and deductions</A>
         <A class="btn" href="/payroll/rates">Contribution and tax tables</A>
+        <A class="btn" href="/payroll/year-end">Year-end tax</A>
       </div>
       <Async resource={runs} refetch={refetch} empty="No payroll prepared yet.">
         {(rows) => (

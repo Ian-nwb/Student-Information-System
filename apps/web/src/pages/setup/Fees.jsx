@@ -3,6 +3,7 @@ import { Plus } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { Async, createAction, DataTable, Drawer, Field, Message, PageHeader, peso, toCentavos } from '../../components/ui'
 import { api } from '../../lib/api'
+import { pickYear, yearIn } from '../../lib/year'
 import { can } from '../../lib/session'
 
 function FeeForm(props) {
@@ -46,8 +47,8 @@ function FeeForm(props) {
 
 export default function Fees() {
   const [lookups] = createResource(() => api('/setup/lookups'))
-  const [picked, setPicked] = createSignal({ year: null, grade: null })
-  const year = () => lookups.latest?.school_years.find((y) => (picked().year ? y.id === picked().year : y.is_current))
+  const [picked, setPicked] = createSignal({ grade: null })
+  const year = () => yearIn(lookups.latest?.school_years)
   const grade = () => picked().grade ?? lookups.latest?.grade_levels[0]?.id
   const [fees, { refetch }] = createResource(
     () => year() && { year: year().id, grade: grade() },
@@ -69,7 +70,7 @@ export default function Fees() {
         fallback={<p class="panel p-4">Create a school year first. <A href="/setup/school-years" class="underline">Go to school years</A></p>}
       >
         <div class="mb-3 grid gap-2 sm:grid-cols-2 lg:w-2/3">
-          <select class="input" aria-label="School year" onChange={(e) => setPicked({ ...picked(), year: Number(e.currentTarget.value) })}>
+          <select class="input" aria-label="School year" onChange={(e) => pickYear(lookups.latest?.school_years, Number(e.currentTarget.value))}>
             <For each={lookups.latest?.school_years}>{(y) => <option value={y.id} selected={y.id === year()?.id}>{y.name}{y.is_current ? ' (current)' : ''}</option>}</For>
           </select>
           <select class="input" aria-label="Grade level" onChange={(e) => setPicked({ ...picked(), grade: Number(e.currentTarget.value) })}>

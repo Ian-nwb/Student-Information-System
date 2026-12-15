@@ -43,6 +43,9 @@ pub struct PaymentDetails {
 
 #[derive(Deserialize)]
 pub struct PaymentFilter {
+    /// A column to sort by, with "-" in front for the other way.
+    #[serde(default)]
+    pub sort: String,
     #[serde(default)]
     pub status: String,
     pub page: Option<i64>,
@@ -50,6 +53,9 @@ pub struct PaymentFilter {
 
 #[derive(Deserialize)]
 pub struct StatementFilter {
+    /// A column to sort by, with "-" in front for the other way.
+    #[serde(default)]
+    pub sort: String,
     pub school_year_id: Option<i64>,
     #[serde(default)]
     pub q: String,

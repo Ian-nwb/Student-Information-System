@@ -14,6 +14,15 @@ use crate::{
 const VIEW: &str = "setup.view";
 const MANAGE: &str = "setup.manage";
 
+/// Subjects, rooms, teaching loads and class schedules: school setup, or the narrower
+/// permission the school can give the Registrar.
+fn schedules(auth: &Auth) -> Result<()> {
+    if auth.can(MANAGE) {
+        return Ok(());
+    }
+    auth.require("setup.schedule")
+}
+
 fn created(id: i64) -> HttpResponse {
     HttpResponse::Created().json(json!({ "id": id }))
 }
@@ -113,7 +122,7 @@ pub async fn create_subject(
     app: web::Data<App>,
     body: web::Json<dto::Subject>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    schedules(&auth)?;
     check(&body.0)?;
     Ok(created(
         service::save_subject(&app, &auth.user, None, body.0).await?,
@@ -126,7 +135,7 @@ pub async fn update_subject(
     id: web::Path<i64>,
     body: web::Json<dto::Subject>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    schedules(&auth)?;
     check(&body.0)?;
     service::save_subject(&app, &auth.user, Some(*id), body.0).await?;
     Ok(HttpResponse::NoContent().finish())
@@ -137,7 +146,7 @@ pub async fn create_room(
     app: web::Data<App>,
     body: web::Json<dto::Room>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    schedules(&auth)?;
     check(&body.0)?;
     Ok(created(
         service::save_room(&app, &auth.user, None, body.0).await?,
@@ -150,7 +159,7 @@ pub async fn update_room(
     id: web::Path<i64>,
     body: web::Json<dto::Room>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    schedules(&auth)?;
     check(&body.0)?;
     service::save_room(&app, &auth.user, Some(*id), body.0).await?;
     Ok(HttpResponse::NoContent().finish())
@@ -213,7 +222,7 @@ pub async fn create_offering(
     app: web::Data<App>,
     body: web::Json<dto::NewOffering>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    schedules(&auth)?;
     Ok(created(
         service::create_offering(&app, &auth.user, body.0).await?,
     ))
@@ -225,7 +234,7 @@ pub async fn update_offering(
     id: web::Path<i64>,
     body: web::Json<dto::OfferingDetails>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    schedules(&auth)?;
     service::update_offering(&app, &auth.user, *id, body.0).await?;
     Ok(HttpResponse::NoContent().finish())
 }
@@ -236,7 +245,7 @@ pub async fn add_slot(
     offering: web::Path<i64>,
     body: web::Json<dto::Slot>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
+    schedules(&auth)?;
     check(&body.0)?;
     Ok(created(
         service::add_slot(&app, &auth.user, *offering, body.0).await?,
@@ -282,7 +291,6 @@ pub async fn remove(
     app: web::Data<App>,
     path: web::Path<(String, i64)>,
 ) -> Result<HttpResponse> {
-    auth.require(MANAGE)?;
     let (kind, id) = path.into_inner();
     let table = match kind.as_str() {
         "subjects" => Table::Subject,
@@ -293,6 +301,10 @@ pub async fn remove(
         "fees" => Table::Fee,
         _ => return Err(AppError::NotFound),
     };
+    match table {
+        Table::Subject | Table::Room | Table::Offering | Table::Slot => schedules(&auth)?,
+        _ => auth.require(MANAGE)?,
+    }
     service::delete(&app, &auth.user, table, id).await?;
     Ok(HttpResponse::NoContent().finish())
 }

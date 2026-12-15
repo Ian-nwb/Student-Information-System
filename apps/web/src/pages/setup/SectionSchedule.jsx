@@ -107,6 +107,8 @@ export default function SectionSchedule() {
   const params = useParams()
   const navigate = useNavigate()
   const manage = can('setup.manage')
+  // Subjects, teachers and class times; the Registrar may be given these alone.
+  const schedules = manage || can('setup.schedule')
   const [section, { refetch: refetchSection }] = createResource(() => params.id, (id) => api(`/setup/sections/${id}`))
   const [offerings, { refetch }] = createResource(() => params.id, (id) => api(`/setup/sections/${id}/offerings`))
   const [lookups] = createResource(() => api('/setup/lookups'))
@@ -144,6 +146,8 @@ export default function SectionSchedule() {
         <A href={`/sections/${params.id}/class-list`} class="btn">Class list</A>
         <Show when={manage && section.latest}>
           <button class="btn" onClick={() => setDrawer({ kind: 'section' })}><Pencil size={16} /> Edit section</button>
+        </Show>
+        <Show when={schedules && section.latest}>
           <button class="btn btn-primary" onClick={() => setDrawer({ kind: 'offering' })}><Plus size={16} /> Add subject</button>
         </Show>
       </PageHeader>
@@ -166,7 +170,7 @@ export default function SectionSchedule() {
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
                       <Show when={o.semester}><Badge>{partName(periods(), o.semester)}</Badge></Show>
-                      <Show when={manage}>
+                      <Show when={schedules}>
                         <button class="btn" onClick={() => setDrawer({ kind: 'offering', offering: o })}>Edit</button>
                         <button class="btn" onClick={() => setDrawer({ kind: 'slot', offering: o })}><Plus size={16} /> Time</button>
                       </Show>
@@ -182,7 +186,7 @@ export default function SectionSchedule() {
                               <span class="font-mono tabular-nums">{hhmm(slot.starts_at)}-{hhmm(slot.ends_at)}</span>
                               <span class="text-muted">{slot.room ? `, ${slot.room}` : ''}</span>
                             </span>
-                            <Show when={manage}>
+                            <Show when={schedules}>
                               <button class="btn border-0 btn-danger" aria-label={`Remove ${DAYS[slot.day - 1]} ${hhmm(slot.starts_at)}`} onClick={() => removeSlot(slot)}>
                                 Remove
                               </button>

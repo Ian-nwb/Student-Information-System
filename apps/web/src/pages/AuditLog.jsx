@@ -26,7 +26,7 @@ const AREAS = [
 
 /** Who did what and when. Sign-ins are apart, because there are many of them. */
 export default function AuditLog() {
-  const [filter, setFilter] = createSignal({ area: 'changes', q: '', from: '', to: '' })
+  const [filter, setFilter] = createSignal({ area: 'changes', q: '', from: '', to: '', sort: '' })
   const [page, setPage] = createSignal(1)
   const load = (p) => api(`/audit-logs?${new URLSearchParams(Object.entries({ ...filter(), page: p }).filter(([k, v]) => v || k === 'area'))}`)
   const [log, { refetch }] = createResource(() => [page(), filter()], ([p]) => load(p))
@@ -53,11 +53,13 @@ export default function AuditLog() {
             <DataTable
               csv="audit-log"
               load={load}
+              sort={filter().sort}
+              onSort={(sort) => { setPage(1); setFilter({ ...filter(), sort }) }}
               rows={rows()}
               columns={[
-                { label: 'When', cell: (r) => <span class="whitespace-nowrap">{when(r.created_at)}</span> },
-                { label: 'Who', cell: (r) => r.actor ?? 'System' },
-                { label: 'Action', cell: (r) => <span class="font-mono">{r.action}</span> },
+                { label: 'When', sort: 'when', cell: (r) => <span class="whitespace-nowrap">{when(r.created_at)}</span> },
+                { label: 'Who', sort: 'who', cell: (r) => r.actor ?? 'System' },
+                { label: 'Action', sort: 'action', cell: (r) => <span class="font-mono">{r.action}</span> },
                 { label: 'Detail', cell: (r) => <span class="wrap-anywhere">{r.detail}</span> },
               ]}
               mobile={(r) => (

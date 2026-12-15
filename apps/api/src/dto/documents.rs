@@ -54,10 +54,16 @@ pub struct Cash {
     #[validate(length(max = 60, message = "The note is too long"))]
     #[serde(default)]
     pub reference: String,
+    /// Other requests of the same student paid with this one.
+    #[serde(default)]
+    pub with: Vec<i64>,
 }
 
 #[derive(Deserialize)]
 pub struct Filter {
+    /// A column to sort by, with "-" in front for the other way.
+    #[serde(default)]
+    pub sort: String,
     #[serde(default)]
     pub status: String,
     #[serde(default)]

@@ -439,6 +439,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
         downpayment_centavos: 500_000,
         periods: 4,
         grading_rules_id: 1,
+        period_starts: Vec::new(),
     };
     setup::create_school_year(app, &admin, previous).await?;
     let starts_on = date(y, 6, 15);
@@ -449,6 +450,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
         downpayment_centavos: 500_000,
         periods: 4,
         grading_rules_id: 1,
+        period_starts: vec![date(y, 8, 24), date(y, 11, 2), date(y + 1, 1, 25)],
     };
     let sy = setup::create_school_year(app, &admin, year).await?;
     setup::set_current_school_year(app, &admin, sy).await?;
@@ -635,6 +637,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
                     code: code.clone(),
                     name: name.into(),
                     grading_group: grading_group(grade, &code).into(),
+                    part_of: None,
                 },
             )
             .await?;
@@ -1130,6 +1133,7 @@ pub async fn run(app: &App, password: String) -> Result<()> {
                 downpayment_centavos: 500_000,
                 periods: 4,
                 grading_rules_id: 1,
+                period_starts: Vec::new(),
             },
         )
         .await?;

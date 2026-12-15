@@ -33,7 +33,7 @@ function RoomForm(props) {
 export default function Rooms() {
   const [data, { refetch }] = createResource(() => api('/setup/lookups'))
   const [editing, setEditing] = createSignal(null)
-  const manage = can('setup.manage')
+  const manage = can('setup.manage') || can('setup.schedule')
   return (
     <>
       <PageHeader title="Rooms">

@@ -54,6 +54,24 @@ fn check_dates(y: &dto::SchoolYear) -> Result<()> {
     if y.ends_on <= y.starts_on {
         return Err(bad("The end date must be after the start date"));
     }
+    let starts = &y.period_starts;
+    if starts.is_empty() {
+        return Ok(());
+    }
+    if starts.len() != usize::try_from(y.periods - 1).unwrap_or(0) {
+        return Err(bad(
+            "Enter the start of every grading period after the first, or none",
+        ));
+    }
+    let mut before = y.starts_on;
+    for &day in starts {
+        if day <= before || day > y.ends_on {
+            return Err(bad(
+                "Each grading period must start after the one before it and within the school year",
+            ));
+        }
+        before = day;
+    }
     Ok(())
 }
 
@@ -168,6 +186,28 @@ pub async fn save_subject(
             }));
         }
         _ => {}
+    }
+    if let Some(whole) = s.part_of {
+        let whole = repo::subject(&app.db, whole)
+            .await?
+            .ok_or_else(|| bad("Choose the subject this is a part of"))?;
+        if Some(whole.id) == id || whole.grade_level_id != s.grade_level_id {
+            return Err(bad(
+                "A part belongs to another subject of the same grade level",
+            ));
+        }
+        if whole.part_of.is_some() {
+            return Err(bad(
+                "That subject is itself a part. Choose the whole subject, such as MAPEH",
+            ));
+        }
+        if let Some(id) = id
+            && repo::has_parts(&app.db, id).await?
+        {
+            return Err(bad(
+                "This subject has parts of its own, so it cannot be a part",
+            ));
+        }
     }
     let id = match id {
         Some(id) => {

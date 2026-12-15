@@ -74,17 +74,41 @@ function RejectForm(props) {
   )
 }
 
-/** Cashier: the fee paid in cash. Always the full amount. */
+/** Cashier: the fee paid in cash, always in full, with any other unpaid requests of the student ticked. */
 function CashForm(props) {
   const { busy, error, run } = createAction()
+  const [with_, setWith] = createSignal([])
+  const others = () => props.request.payable_with ?? []
+  const total = () => props.request.fee_centavos + others().filter((o) => with_().includes(o.id)).reduce((n, o) => n + o.fee_centavos, 0)
+  const toggle = (id, on) => setWith(on ? [...with_(), id] : with_().filter((w) => w !== id))
   function submit(e) {
     e.preventDefault()
     const reference = new FormData(e.currentTarget).get('reference')
-    run(() => api(`/document-requests/${props.request.id}/onsite`, { method: 'POST', body: { reference } })).then((ok) => ok && props.onDone())
+    run(() => api(`/document-requests/${props.request.id}/onsite`, { method: 'POST', body: { reference, with: with_() } })).then((ok) => ok && props.onDone())
   }
   return (
     <form class="space-y-4" onSubmit={submit}>
-      <p class="text-sm">Collect <span class="font-semibold tabular-nums">{peso(props.request.fee_centavos)}</span> for {props.request.document}. An official receipt is issued at once.</p>
+      <p class="text-sm">{props.request.document}: <span class="tabular-nums">{peso(props.request.fee_centavos)}</span></p>
+      <Show when={others().length}>
+        <fieldset>
+          <legend class="mb-1 text-sm font-medium">Other unpaid requests of {props.request.student_name} (optional)</legend>
+          <ul class="divide-y divide-line rounded-md border border-line text-sm">
+            <For each={others()}>
+              {(o) => (
+                <li>
+                  <label class="flex min-h-11 items-center gap-3 px-3 py-2">
+                    <input type="checkbox" class="size-4 shrink-0 accent-accent" onChange={(e) => toggle(o.id, e.currentTarget.checked)} />
+                    <span class="flex-1">{o.document}<span class="block font-mono text-xs text-muted">{docRef(o.id)}</span></span>
+                    <span class="tabular-nums">{peso(o.fee_centavos)}</span>
+                  </label>
+                </li>
+              )}
+            </For>
+          </ul>
+          <p class="mt-1 text-sm text-muted">Ticked requests are paid with this one, under one official receipt.</p>
+        </fieldset>
+      </Show>
+      <p class="text-sm">Collect <span class="font-semibold tabular-nums">{peso(total())}</span>. An official receipt is issued at once.</p>
       <Message tone="danger">{error()}</Message>
       <Field label="Note" hint="Optional."><input class="input" name="reference" maxlength="60" /></Field>
       <button class="btn btn-primary" disabled={busy()}>Post payment</button>

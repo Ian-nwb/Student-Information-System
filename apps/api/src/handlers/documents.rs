@@ -119,7 +119,8 @@ pub async fn list(
 ) -> Result<HttpResponse> {
     auth.require(VIEW)?;
     let offset = (q.page.unwrap_or(1).clamp(1, 100_000) - 1) * PAGE;
-    let (rows, total) = repo::requests(&app.db, &q.status, q.q.trim(), PAGE, offset).await?;
+    let (rows, total) =
+        repo::requests(&app.db, &q.status, q.q.trim(), &q.sort, PAGE, offset).await?;
     Ok(HttpResponse::Ok().json(json!({ "rows": rows, "total": total, "page_size": PAGE })))
 }
 
@@ -170,7 +171,11 @@ pub async fn cash(
 ) -> Result<HttpResponse> {
     auth.require("billing.manage")?;
     check(&body.0)?;
-    let (payment, receipt) = service::record_cash(&app, &auth.user, *id, &body.reference).await?;
+    let ids: Vec<i64> = std::iter::once(*id)
+        .chain(body.with.iter().copied())
+        .collect();
+    let (payment, receipt) =
+        service::record_cash_together(&app, &auth.user, &ids, &body.reference).await?;
     Ok(HttpResponse::Created().json(json!({ "id": payment, "receipt_number": receipt })))
 }
 

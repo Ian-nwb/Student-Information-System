@@ -143,16 +143,7 @@ pub async fn list(
         },
     };
     let offset = (q.page.unwrap_or(1).clamp(1, 100_000) - 1) * PAGE;
-    let (rows, total) = repo::list(
-        &app.db,
-        year,
-        &q.status,
-        q.grade_level_id,
-        q.q.trim(),
-        PAGE,
-        offset,
-    )
-    .await?;
+    let (rows, total) = repo::list(&app.db, year, &q, PAGE, offset).await?;
     Ok(HttpResponse::Ok()
         .json(json!({ "rows": rows, "total": total, "page_size": PAGE, "school_year_id": year })))
 }

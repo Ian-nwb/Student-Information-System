@@ -3,15 +3,15 @@ import { createResource, createSignal, For, Show } from 'solid-js'
 import { Async, Badge, createAction, DataTable, manila, Message, PageHeader, when } from '../../components/ui'
 import { api } from '../../lib/api'
 import { periodList, periodName, periodOn, SHEET_STATUSES, sheetTone } from '../../lib/academics'
+import { pickYear, yearIn } from '../../lib/year'
 import { can } from '../../lib/session'
 
 /** The Registrar's view of every class record for a quarter: lock, return and release. */
 export default function Grades() {
   const [lookups] = createResource(() => api('/setup/lookups'))
-  const [year, setYear] = createSignal(null)
   const [picked, setPicked] = createSignal(null)
   const [status, setStatus] = createSignal('')
-  const yearId = () => year() ?? lookups.latest?.school_years.find((y) => y.is_current)?.id
+  const yearId = () => yearIn(lookups.latest?.school_years)?.id
   const schoolYear = () => lookups.latest?.school_years.find((y) => y.id === yearId())
   const periods = () => schoolYear()?.periods ?? 4
   // Opens on the period in progress, whatever the year.
@@ -71,7 +71,7 @@ export default function Grades() {
         <Show when={toCheck()}>{' '}<a href="#checklists" class="text-ink underline underline-offset-2">{toCheck() === 1 ? '1 preschool checklist is' : `${toCheck()} preschool checklists are`} waiting below.</a></Show>
       </p>
       <div class="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-[1fr_1fr_1fr_1fr_1.4fr]">
-        <select class="input" aria-label="School year" onChange={(e) => setYear(Number(e.currentTarget.value))}>
+        <select class="input" aria-label="School year" onChange={(e) => { setPicked(null); pickYear(lookups.latest?.school_years, Number(e.currentTarget.value)) }}>
           <For each={lookups.latest?.school_years}>{(y) => <option value={y.id} selected={y.id === yearId()}>{y.name}</option>}</For>
         </select>
         <select class="input" aria-label="Grading period" onChange={(e) => setPicked(Number(e.currentTarget.value))}>

@@ -6,6 +6,7 @@ import ChildSwitcher from './ChildSwitcher'
 import DevSwitcher from './DevSwitcher'
 import School from './School'
 import { Drawer } from './ui'
+import { clearYear, otherYear } from '../lib/year'
 
 const NAV = [
   { group: 'General', href: '/', label: 'Home', icon: House, tab: true },
@@ -121,6 +122,12 @@ export default function Shell(props) {
           </div>
         </header>
         <ChildSwitcher />
+        <Show when={otherYear()}>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-warn/10 px-4 py-2 text-sm lg:px-6 print:hidden" role="status">
+            <span>Showing school year <span class="font-medium">{otherYear().name}</span> on every page that lists school years.</span>
+            <button class="underline underline-offset-2" onClick={clearYear}>Back to the current year</button>
+          </div>
+        </Show>
         <main class="mx-auto max-w-5xl p-4 lg:p-6" classList={{ 'pb-24 lg:pb-6': tabs() }}>
           {props.children}
         </main>

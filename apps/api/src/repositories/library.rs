@@ -24,8 +24,19 @@ pub async fn list(
     .bind(&q)
     .fetch_one(db)
     .await?;
+    let order = super::order_by(
+        &f.sort,
+        &[
+            ("title", "l.title"),
+            ("strand", "l.strand"),
+            ("school_year", "l.school_year"),
+            ("status", "l.status"),
+        ],
+        "l.school_year DESC, l.title",
+        "l.id",
+    );
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{ENTRY} WHERE {MATCHES} ORDER BY l.school_year DESC, l.title LIMIT $5 OFFSET $6"
+        "{ENTRY} WHERE {MATCHES} ORDER BY {order} LIMIT $5 OFFSET $6"
     )))
     .bind(&f.status)
     .bind(&f.strand)

@@ -158,12 +158,27 @@ pub async fn statements(
     school_year_id: i64,
     q: &str,
     unpaid: bool,
+    sort: &str,
     limit: i64,
     offset: i64,
 ) -> sqlx::Result<(Vec<StatementRow>, i64)> {
+    let order = super::order_by(
+        sort,
+        &[
+            ("student", "last_name; first_name"),
+            ("number", "student_number"),
+            ("grade", "grade_level_id; section"),
+            ("status", "status"),
+            ("total", "total_centavos"),
+            ("paid", "paid_centavos"),
+            ("balance", "total_centavos - paid_centavos"),
+        ],
+        "last_name, first_name, enrollment_id",
+        "enrollment_id",
+    );
     let inner = format!(
         "SELECT e.id AS enrollment_id, {NAME} AS student_name, s.student_number, g.name AS grade_level, \
-         sec.name AS section, e.status, {TOTALS}, s.last_name, s.first_name \
+         sec.name AS section, e.status, {TOTALS}, s.last_name, s.first_name, e.grade_level_id \
          FROM enrollments e JOIN students s ON s.id = e.student_id JOIN grade_levels g ON g.id = e.grade_level_id \
          LEFT JOIN sections sec ON sec.id = e.section_id \
          WHERE e.school_year_id = $1 AND e.status IN ('registered', 'enrolled') \
@@ -171,7 +186,7 @@ pub async fn statements(
     );
     let filter = "WHERE NOT $3 OR paid_centavos < total_centavos";
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT * FROM ({inner}) t {filter} ORDER BY last_name, first_name LIMIT $4 OFFSET $5"
+        "SELECT * FROM ({inner}) t {filter} ORDER BY {order} LIMIT $4 OFFSET $5"
     )))
     .bind(school_year_id)
     .bind(q)
@@ -233,15 +248,33 @@ pub async fn request_payments(db: &PgPool, request_id: i64) -> sqlx::Result<Vec<
 pub async fn payments(
     db: &PgPool,
     status: &str,
+    sort: &str,
     limit: i64,
     offset: i64,
 ) -> sqlx::Result<(Vec<Payment>, i64)> {
     // Oldest first while waiting, so the queue is worked in order; newest first otherwise.
-    let order = if status == "pending" {
+    let default = if status == "pending" {
         "p.submitted_at, p.id"
     } else {
         "coalesce(p.decided_at, p.submitted_at) DESC, p.id DESC"
     };
+    let order = super::order_by(
+        sort,
+        &[
+            ("sent", "p.submitted_at"),
+            ("student", "s.last_name; s.first_name"),
+            ("method", "p.method"),
+            ("reference", "p.reference"),
+            (
+                "amount",
+                "coalesce((SELECT sum(b.amount_centavos) FROM payments b WHERE b.batch_key = p.batch_key), p.amount_centavos)",
+            ),
+            ("status", "p.status"),
+            ("receipt", "p.receipt_number"),
+        ],
+        default,
+        "p.id DESC",
+    );
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{PAYMENT} WHERE ($1 = '' OR p.status = $1) AND p.batch_key = p.id ORDER BY {order} LIMIT $2 OFFSET $3"
     )))

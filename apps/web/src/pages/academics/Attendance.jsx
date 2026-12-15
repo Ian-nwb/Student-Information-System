@@ -4,7 +4,8 @@ import { createEffect, createResource, createSignal, For, Show } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { createAction, Drawer, Field, manila, Message, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
-import { ATTENDANCE, parseCsv } from '../../lib/academics'
+import { ATTENDANCE } from '../../lib/academics'
+import { readRows } from '../../lib/sheet'
 import { can } from '../../lib/session'
 import Loading from '../../components/Loading'
 
@@ -37,7 +38,12 @@ function ImportForm(props) {
     const file = e.currentTarget.files[0]
     setResult(null)
     if (!file) return setRows(null)
-    const parsed = parseCsv((await file.text()).replace(/^﻿/, ''))
+    let parsed
+    try {
+      parsed = await readRows(file)
+    } catch (err) {
+      return run(() => Promise.reject(err))
+    }
     if (parsed.length < 2) return setRows([]), undefined
     setRows(parsed)
     const saved = props.mapping ?? {}
@@ -67,12 +73,12 @@ function ImportForm(props) {
   return (
     <form class="space-y-4" onSubmit={submit}>
       <p class="text-sm text-muted">
-        Use the template, or a CSV file from a biometric or RFID device. Each row needs the learner's student number or LRN, a date such as 2026-12-11 or 12/11/2026, and a status: P, A, L or E, or the full word. In Excel, choose Save As and then CSV.
+        Use the template, or a CSV file from a biometric or RFID device. Each row needs the learner's student number or LRN, a date such as 2026-12-11 or 12/11/2026, and a status: P, A, L or E, or the full word. A CSV or Excel (.xlsx) file works; only its first sheet is read.
       </p>
       <button type="button" class="btn" onClick={() => downloadTemplate(props.day)}><Download size={16} /> Download template</button>
       <Message tone="danger">{error()}</Message>
-      <Field label="CSV file">
-        <input class="input py-2" type="file" accept=".csv,text/csv" required onChange={pick} />
+      <Field label="CSV or Excel file">
+        <input class="input py-2" type="file" accept=".csv,text/csv,.xlsx,.xls" required onChange={pick} />
       </Field>
       <Show when={rows() && rows().length === 0}>
         <Message tone="danger">The file has no rows below the header.</Message>

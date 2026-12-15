@@ -163,22 +163,36 @@ const LIST_FILTER: &str = "WHERE e.school_year_id = $1 AND ($2 = '' OR e.status 
      AND ($3::int IS NULL OR e.grade_level_id = $3) \
      AND ($4 = '' OR s.last_name || ' ' || s.first_name ILIKE '%' || $4 || '%' OR s.lrn = $4 OR s.student_number = $4)";
 
+/// The applications of a school year that match the filter (status, grade level, search, order).
 pub async fn list(
     db: &PgPool,
     school_year_id: i64,
-    status: &str,
-    grade_level_id: Option<i32>,
-    q: &str,
+    f: &crate::dto::enrollment::Filter,
     limit: i64,
     offset: i64,
 ) -> sqlx::Result<(Vec<ApplicationRow>, i64)> {
+    let (status, grade_level_id, q) = (&f.status, f.grade_level_id, f.q.trim());
+    let order = super::order_by(
+        &f.sort,
+        &[
+            ("ref", "e.id"),
+            ("student", "s.last_name; s.first_name"),
+            ("grade", "e.grade_level_id; e.strand"),
+            ("type", "e.kind"),
+            ("section", "sec.name"),
+            ("status", "e.status"),
+            ("submitted", "e.submitted_at"),
+        ],
+        "e.submitted_at DESC, e.id DESC",
+        "e.id DESC",
+    );
     let from = "FROM enrollments e JOIN students s ON s.id = e.student_id \
          JOIN school_years y ON y.id = e.school_year_id JOIN grade_levels g ON g.id = e.grade_level_id \
          LEFT JOIN sections sec ON sec.id = e.section_id";
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT e.id, y.name AS school_year, {NAME} AS student_name, s.lrn, g.name AS grade_level, e.strand, \
          e.kind, e.status, sec.name AS section, e.submitted_at {from} {LIST_FILTER} \
-         ORDER BY e.submitted_at DESC, e.id DESC LIMIT $5 OFFSET $6"
+         ORDER BY {order} LIMIT $5 OFFSET $6"
     )))
     .bind(school_year_id)
     .bind(status)

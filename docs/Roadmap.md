@@ -23,14 +23,22 @@ Status of the build plan in the README, what waits for the school, and the nice-
 | Preschool checklist | Nursery and Kinder rated on skills each quarter in place of grades, with remarks; submitted by the adviser, released by the Registrar, printed on the report card; the school edits the skills |
 | Privacy notice | A public page linked from every consent box; a draft the school corrects and approves |
 | Backup and new schools | `docs/Setup-and-Backup.md` and `infra/backup.sh`, with backup and restore tried on the sample school |
-| Document requests | Several documents in one form, each tracked as its own request with its fee and release date; several approved requests paid with one payment and one official receipt |
+| Document requests | Several documents in one form, each tracked as its own request with its fee and release date; several approved requests paid with one payment and one official receipt, online or in cash at the window |
 | Email to families | School announcements emailed to families, students or staff, by grade level, with a count of addresses reached; an email to families when grades or a preschool checklist are released |
-| Grading periods | Four quarters, three terms or two semesters, chosen for each school year; Grades page filtered by grade level, section, subject or teacher |
+| Grading periods | Four quarters, three terms or two semesters, chosen for each school year, with the date each one starts; Grades page filtered by grade level, section, subject or teacher |
 | Grading rules | Component weights and transmutation chosen per school year; the 2015 order built in, the 2026 order provisional until confirmed |
 | Printed records | Form 137 (SF10), certified copy of SF9 and the certificates of enrollment, good moral character, grades and graduation, filled in from the records; signatories and DepEd details under School branding |
 | School settings | One page that lists what the school still has to fill in, with a link to each page that sets it |
+| Screen tests | Browser tests for sign-in, sorting, the school year bar, the class record, the report card and phone widths, signed in as six roles (`npm run test:screens`) |
+| Year-end tax | Each employee's year from the approved payrolls, the tax due on the annual table and the amount to collect or refund; alphalist CSV and the figures of BIR Form 2316, also for the employee |
+| Class record by activity | Written works and performance tasks listed one column per quiz or project, with the totals and highest scores added up from them |
+| MAPEH by part | A subject can be graded by its parts, as MAPEH is by Music, Arts, PE and Health: each part has a class record, the report card and Form 137 list them under the subject, and its grade is their average |
+| Earlier school years | Final grades from before this system, often from another school, typed in by the Registrar and printed on Form 137 ahead of the years kept here |
+| Imports | Excel (.xlsx) files as well as CSV for the attendance import and the student import |
+| Night shifts | Shifts and time entries that run past midnight, with night differential and overtime counted into the next morning |
+| Schedules | A switch under School settings that lets the Registrar edit subjects, rooms and class schedules |
 | Audit log | Tickets and sign-ins added, with filters by area, person and date |
-| Look and phones | Front page with sign-in, live enrollment dates; document fees in the request form; campus photos in a carousel, seal and two school colors; staff start page with the work waiting; Grades and Bills in the phone bar; sortable tables; every page checked at 360px |
+| Look and phones | Front page with sign-in, live enrollment dates; document fees in the request form; campus photos in a carousel, seal and two school colors; staff start page with the work waiting; Grades and Bills in the phone bar; sortable tables, including lists split into pages; one school year kept across pages until sign-out; every page checked at 360px |
 
 ## Needs the school or an account
 
@@ -42,26 +50,4 @@ Status of the build plan in the README, what waits for the school, and the nice-
 
 ## Nice to have
 
-**For families**
-
-- Cash for several document requests at the Cashier's window under one receipt. Families can already pay several online with one payment.
-
-**Grades and classes**
-
-- Dates for each quarter, term or semester. The current one is found by dividing the school year into equal parts.
-- MAPEH graded by component (Music, Arts, PE, Health) on the SF9.
-- Class record with one column per activity, next to the summary of totals.
-- Excel (.xlsx) upload for the attendance import. It takes CSV today.
-- School years from before this system on Form 137. They are attached on paper today.
-
-**Staff and payroll**
-
-- BIR year-end forms (2316 and alphalist).
-- Payroll for shifts that run past midnight.
-- An option for the Registrar, or an academic coordinator role, to edit subjects and class schedules.
-
-**Across the system**
-
-- Tests for the screens. The automated tests cover the API only.
-- One school year switcher for every page, in place of one on each.
-- Sorting by heading in lists that are split into pages.
+Every item on the earlier list is built. New requests from the school go here.

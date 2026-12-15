@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use sqlx::{PgConnection, PgPool};
 
-use crate::models::academics::*;
+use crate::{dto::academics as dto, models::academics::*};
 
 const NAME: &str = "s.last_name || ', ' || s.first_name || CASE WHEN s.middle_name = '' THEN '' ELSE ' ' || s.middle_name END \
      || CASE WHEN s.suffix = '' THEN '' ELSE ' ' || s.suffix END";
@@ -86,6 +86,73 @@ pub async fn enrolled_ids(db: &PgPool, section_id: i64) -> sqlx::Result<Vec<i64>
         .bind(section_id)
         .fetch_all(db)
         .await
+}
+
+/// The activities of a class record with their scores, in order.
+pub async fn activities(db: &PgPool, sheet_id: i64) -> sqlx::Result<Vec<dto::Activity>> {
+    let rows: Vec<(i64, String, String, i32)> = sqlx::query_as(
+        "SELECT id, component, title, max_score FROM grade_activities WHERE sheet_id = $1 ORDER BY component DESC, position",
+    )
+    .bind(sheet_id)
+    .fetch_all(db)
+    .await?;
+    let scores: Vec<dto::ActivityScore> = sqlx::query_as(
+        "SELECT s.activity_id, s.enrollment_id, s.score FROM activity_scores s \
+         JOIN grade_activities a ON a.id = s.activity_id WHERE a.sheet_id = $1",
+    )
+    .bind(sheet_id)
+    .fetch_all(db)
+    .await?;
+    let mut by_activity: std::collections::HashMap<i64, Vec<dto::ActivityScore>> =
+        Default::default();
+    for s in scores {
+        by_activity.entry(s.activity_id).or_default().push(s);
+    }
+    Ok(rows
+        .into_iter()
+        .map(|(id, component, title, max_score)| dto::Activity {
+            component,
+            title,
+            max_score,
+            scores: by_activity.remove(&id).unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// Replaces the activities of a class record and their scores.
+pub async fn replace_activities(
+    tx: &mut PgConnection,
+    sheet_id: i64,
+    activities: &[dto::Activity],
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM grade_activities WHERE sheet_id = $1")
+        .bind(sheet_id)
+        .execute(&mut *tx)
+        .await?;
+    for (position, a) in activities.iter().enumerate() {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO grade_activities (sheet_id, component, position, title, max_score) \
+             VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        )
+        .bind(sheet_id)
+        .bind(&a.component)
+        .bind(position as i16)
+        .bind(a.title.trim())
+        .bind(a.max_score)
+        .fetch_one(&mut *tx)
+        .await?;
+        let (learners, scores): (Vec<i64>, Vec<i32>) =
+            a.scores.iter().map(|s| (s.enrollment_id, s.score)).unzip();
+        sqlx::query(
+            "INSERT INTO activity_scores (activity_id, enrollment_id, score) SELECT $1, * FROM unnest($2::bigint[], $3::int[])",
+        )
+        .bind(id)
+        .bind(learners)
+        .bind(scores)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn upsert_sheet(
@@ -388,8 +455,10 @@ pub async fn grades(
     statuses: &[&str],
 ) -> sqlx::Result<Vec<GradeRow>> {
     sqlx::query_as(
-        "SELECT o.id AS offering_id, sub.code AS subject_code, sub.name AS subject_name, o.semester, \
+        "SELECT o.id AS offering_id, sub.id AS subject_id, w.id AS whole_id, w.code AS whole_code, w.name AS whole_name, \
+         sub.code AS subject_code, sub.name AS subject_name, o.semester, \
          q.quarter, q.grade FROM class_offerings o JOIN subjects sub ON sub.id = o.subject_id \
+         LEFT JOIN subjects w ON w.id = sub.part_of \
          LEFT JOIN LATERAL (SELECT DISTINCT ON (gs.quarter) gs.quarter, ge.grade FROM grade_entries ge \
           JOIN grade_sheets gs ON gs.id = ge.sheet_id JOIN class_offerings x ON x.id = gs.offering_id \
           WHERE ge.enrollment_id = $1 AND ge.grade IS NOT NULL AND gs.status = ANY($3) \

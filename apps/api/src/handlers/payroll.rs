@@ -8,7 +8,7 @@ use crate::{
     error::{AppError, Result},
     middleware::Auth,
     repositories::payroll as repo,
-    services::payroll as service,
+    services::{payroll as service, year_end},
 };
 
 const MANAGE: &str = "hr.manage";
@@ -204,6 +204,65 @@ pub async fn payslip(auth: Auth, app: web::Data<App>, id: web::Path<i64>) -> Res
     Ok(HttpResponse::Ok().json(slip))
 }
 
+#[derive(serde::Deserialize)]
+pub struct TaxYear {
+    pub year: i32,
+}
+
+fn tax_year(year: i32) -> Result<i32> {
+    if (2000..=2100).contains(&year) {
+        Ok(year)
+    } else {
+        Err(AppError::BadRequest("Choose a year".into()))
+    }
+}
+
+/// HR: every employee's year, for Form 2316 and the alphalist.
+pub async fn year_end(
+    auth: Auth,
+    app: web::Data<App>,
+    q: web::Query<TaxYear>,
+) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    Ok(HttpResponse::Ok().json(year_end::year(&app, tax_year(q.year)?, None).await?))
+}
+
+pub async fn alphalist(
+    auth: Auth,
+    app: web::Data<App>,
+    q: web::Query<TaxYear>,
+) -> Result<HttpResponse> {
+    auth.require(MANAGE)?;
+    Ok(csv_response(
+        year_end::alphalist_csv(&app, tax_year(q.year)?).await?,
+    ))
+}
+
+/// One employee's Form 2316 figures: HR, or the employee.
+pub async fn certificate(
+    auth: Auth,
+    app: web::Data<App>,
+    employee: web::Path<i64>,
+    q: web::Query<TaxYear>,
+) -> Result<HttpResponse> {
+    if !auth.can(MANAGE) && repo::employee_of(&app.db, auth.user.id).await? != Some(*employee) {
+        return Err(AppError::NotFound);
+    }
+    let data = year_end::year(&app, tax_year(q.year)?, Some(*employee)).await?;
+    if data.rows.is_empty() {
+        return Err(AppError::BadRequest(
+            "There is no approved payroll for this employee in that year".into(),
+        ));
+    }
+    Ok(HttpResponse::Ok().json(data))
+}
+
+/// The employee's own record id, for the link to their certificate.
+pub async fn my_employee(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
+    Ok(HttpResponse::Ok()
+        .json(json!({ "employee_id": repo::employee_of(&app.db, auth.user.id).await? })))
+}
+
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/payroll/runs", web::get().to(runs))
         .route("/payroll/runs", web::post().to(create))
@@ -227,5 +286,9 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/payroll/rates", web::put().to(set_rates))
         .route("/hr/employees/{id}/overtime", web::put().to(overtime))
         .route("/my/payslips", web::get().to(mine))
+        .route("/my/employee", web::get().to(my_employee))
+        .route("/payroll/year-end", web::get().to(year_end))
+        .route("/payroll/year-end/alphalist.csv", web::get().to(alphalist))
+        .route("/payroll/year-end/{employee}", web::get().to(certificate))
         .route("/payslips/{id}", web::get().to(payslip));
 }

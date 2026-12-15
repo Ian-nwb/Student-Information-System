@@ -7,7 +7,7 @@ import TicketTable from './TicketTable'
 /** The tickets of the departments the user works for, most urgent first. */
 export default function Queue() {
   const both = myDepartments().length > 1
-  const [filter, setFilter] = createSignal({ department: '', status: 'active', q: '', page: 1 })
+  const [filter, setFilter] = createSignal({ department: '', status: 'active', q: '', sort: '', page: 1 })
   const load = (f) => api(`/tickets?${new URLSearchParams(f)}`)
   const [list, { refetch }] = createResource(filter, load)
   const set = (patch) => setFilter({ ...filter(), page: 1, ...patch })
@@ -30,7 +30,7 @@ export default function Queue() {
       <Async resource={list} refetch={refetch} rows={(l) => l.rows} empty="No tickets here.">
         {(rows) => (
           <>
-            <TicketTable rows={rows()} load={(page) => load({ ...filter(), page })} department={both} queue />
+            <TicketTable rows={rows()} load={(page) => load({ ...filter(), page })} sort={filter().sort} onSort={(sort) => set({ sort })} department={both} queue />
             <Pager total={list.latest.total} size={list.latest.page_size} page={filter().page} onPage={(page) => setFilter({ ...filter(), page })} />
           </>
         )}

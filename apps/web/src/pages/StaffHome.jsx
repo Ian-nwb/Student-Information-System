@@ -4,7 +4,7 @@ import { createResource, For, Show } from 'solid-js'
 import { DAYS, hhmm, manila } from '../components/ui'
 import { partName } from '../lib/academics'
 import { api } from '../lib/api'
-import { clockTime } from '../lib/hr'
+import { dayBefore, entryText, todaysEntries } from '../lib/hr'
 import { can, hasRole, me, school } from '../lib/session'
 import Loading from '../components/Loading'
 
@@ -43,9 +43,10 @@ function Queue(props) {
 }
 
 function TimeToday() {
-  const [record] = createResource(() => api(`/my/time-record?from=${manila()}&to=${manila()}`))
-  const entries = () => (record.error ? [] : record.latest?.record?.days[0]?.entries ?? []).filter((t) => !t.void)
-  const open = () => entries().find((t) => !t.time_out)
+  const [record] = createResource(() => api(`/my/time-record?from=${dayBefore(manila())}&to=${manila()}`))
+  const today = () => todaysEntries(record.error ? [] : record.latest?.record?.days ?? [])
+  const entries = () => today().entries
+  const open = () => today().open
   return (
     <Panel title="Your time today">
       <div class="px-4 py-3">
@@ -53,7 +54,7 @@ function TimeToday() {
           <Show when={record.latest} fallback={<Loading small />}>
             <Show when={record.latest.record} fallback={<p class="text-sm text-muted">HR has not added your employee record yet.</p>}>
               <Show when={entries().length} fallback={<p>Not timed in yet.</p>}>
-                <For each={entries()}>{(t) => <p class="tabular-nums">In {clockTime(t.time_in)}{t.time_out ? `, out ${clockTime(t.time_out)}` : ''}</p>}</For>
+                <For each={entries()}>{(t) => <p class="tabular-nums">{entryText(t)}</p>}</For>
               </Show>
               <A href="/my/time-record" class="btn btn-primary mt-3 w-full sm:w-auto">{open() ? 'Go to time out' : 'Go to time in'}</A>
             </Show>

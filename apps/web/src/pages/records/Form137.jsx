@@ -22,7 +22,7 @@ function Line(props) {
 function Year(props) {
   const l = () => props.card.learner
   const averages = () => props.card.general_averages.filter(([, grade]) => grade != null)
-  const failed = () => props.card.subjects.filter((s) => s.final_grade != null && s.final_grade < 75)
+  const failed = () => props.card.subjects.filter((s) => !s.part && s.final_grade != null && s.final_grade < 75)
   const subjects = () => props.card.subjects
   return (
     <section class="mb-5 break-inside-avoid border border-ink text-xs">
@@ -52,7 +52,7 @@ function Year(props) {
               <For each={subjects()}>
                 {(s) => (
                   <tr class="border-b border-line">
-                    <td class="px-2 py-0.5">{s.subject_name}{s.semester ? <span class="text-muted"> ({l().periods === 3 ? 'term' : 'semester'} {s.semester})</span> : ''}</td>
+                    <td class="px-2 py-0.5"><span classList={{ 'inline-block pl-4': s.part }}>{s.subject_name}</span>{s.semester ? <span class="text-muted"> ({l().periods === 3 ? 'term' : 'semester'} {s.semester})</span> : ''}</td>
                     <For each={periodList(l().periods)}>{(n) => <td class="border-l border-line px-1 py-0.5 text-center tabular-nums">{s.quarters[n - 1] ?? ''}</td>}</For>
                     <td class="border-l border-line px-1 py-0.5 text-center font-medium tabular-nums">{s.final_grade ?? ''}</td>
                     <td class="border-l border-line px-2 py-0.5">{s.final_grade == null ? '' : s.final_grade >= 75 ? 'Passed' : 'Failed'}</td>
@@ -79,10 +79,57 @@ function Year(props) {
   )
 }
 
-/** The learner's permanent academic record, one part for each stage the student attended here. */
+/** A school year from before this system: the school, the final grades and the average. */
+function PriorYear(props) {
+  const p = () => props.record
+  return (
+    <section class="mb-5 break-inside-avoid border border-ink text-xs">
+      <div class="flex flex-wrap gap-x-5 gap-y-1 border-b border-ink px-2 py-1.5">
+        <Line label="School" value={p().school_name} />
+        <Line label="School ID" value={p().deped_school_id} />
+        <Line label="Grade" value={p().grade_level} />
+        <Line label="School year" value={p().school_year} />
+      </div>
+      <table class="w-full">
+        <thead>
+          <tr class="border-b border-ink text-left">
+            <th class="px-2 py-1 font-semibold">Learning area</th>
+            <th class="w-14 border-l border-line px-1 py-1 text-center font-semibold">Final</th>
+            <th class="w-20 border-l border-line px-2 py-1 font-semibold">Remarks</th>
+          </tr>
+        </thead>
+        <tbody>
+          <For each={p().subjects}>
+            {(s) => (
+              <tr class="border-b border-line">
+                <td class="px-2 py-0.5">{s.subject_name}</td>
+                <td class="border-l border-line px-1 py-0.5 text-center font-medium tabular-nums">{s.final_grade ?? ''}</td>
+                <td class="border-l border-line px-2 py-0.5">{s.final_grade == null ? '' : s.final_grade >= 75 ? 'Passed' : 'Failed'}</td>
+              </tr>
+            )}
+          </For>
+          <tr class="font-semibold">
+            <td class="px-2 py-1">General average</td>
+            <td class="border-l border-line px-1 py-1 text-center tabular-nums">{p().general_average ?? ''}</td>
+            <td class="border-l border-line px-2 py-1">{p().remarks}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="border-t border-line px-2 py-1 text-muted">Copied from the records of {p().school_name}.</p>
+    </section>
+  )
+}
+
+/** The learner's permanent academic record, one part for each stage, earlier school years first. */
 export default function Form137(props) {
   const s = () => props.records.student
-  const parts = () => STAGES.map(([name, code, fits]) => ({ name, code, years: props.records.years.filter((y) => fits(y.learner.grade_level_id)) })).filter((p) => p.years.length)
+  const parts = () =>
+    STAGES.map(([name, code, fits]) => ({
+      name,
+      code,
+      prior: (props.records.prior ?? []).filter((p) => fits(p.grade_level_id)),
+      years: props.records.years.filter((y) => fits(y.learner.grade_level_id)),
+    })).filter((p) => p.years.length || p.prior.length)
   return (
     <For each={parts()}>
       {(part, i) => (
@@ -108,6 +155,7 @@ export default function Form137(props) {
             <Line label="Student number" value={s().student_number} />
             <Line label="Previous school" value={s().previous_school} />
           </section>
+          <For each={part.prior}>{(record) => <PriorYear record={record} />}</For>
           <For each={part.years}>{(card) => <Year card={card} settings={props.records.school} />}</For>
           <section class="break-inside-avoid">
             <p class="mb-8">

@@ -35,8 +35,18 @@ pub async fn page(
          AND ($2 = '' OR position(lower($2) IN lower(coalesce(u.full_name, 'System') || ' ' || a.action || ' ' || a.detail)) > 0) \
          AND ($3::date IS NULL OR a.created_at >= $3::date::timestamp AT TIME ZONE 'Asia/Manila') \
          AND ($4::date IS NULL OR a.created_at < ($4::date + 1)::timestamp AT TIME ZONE 'Asia/Manila')";
+    let order = super::order_by(
+        &q.sort,
+        &[
+            ("when", "a.id"),
+            ("who", "coalesce(u.full_name, 'System')"),
+            ("action", "a.action"),
+        ],
+        "a.id DESC",
+        "a.id DESC",
+    );
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT a.id, u.full_name AS actor, a.action, a.detail, a.created_at {MATCHING} ORDER BY a.id DESC LIMIT $5 OFFSET $6"
+        "SELECT a.id, u.full_name AS actor, a.action, a.detail, a.created_at {MATCHING} ORDER BY {order} LIMIT $5 OFFSET $6"
     )))
     .bind(&q.area)
     .bind(q.q.trim())

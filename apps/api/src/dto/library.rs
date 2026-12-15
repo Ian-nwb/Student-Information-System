@@ -24,6 +24,9 @@ pub struct Entry {
 
 #[derive(Deserialize)]
 pub struct Filter {
+    /// A column to sort by, with "-" in front for the other way.
+    #[serde(default)]
+    pub sort: String,
     #[serde(default)]
     pub q: String,
     #[serde(default)]

@@ -193,7 +193,28 @@ pub async fn open_entry(
     .await
 }
 
-/// Whether another entry covers part of this time. One without a time out runs to the end of the day.
+/// The latest entry without a time out whose time in is after `since`.
+pub async fn open_since(
+    db: impl sqlx::PgExecutor<'_>,
+    employee_id: i64,
+    since: chrono::NaiveDateTime,
+) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT id FROM time_entries WHERE employee_id = $1 AND time_out IS NULL AND NOT void \
+         AND day >= $2::date AND day + time_in > $2 ORDER BY day DESC, time_in DESC LIMIT 1",
+    )
+    .bind(employee_id)
+    .bind(since)
+    .fetch_optional(db)
+    .await
+}
+
+/// When an entry starts and ends. A time out at or before the time in is the next day, and
+/// one without a time out runs for the longest time an entry can still be closed.
+const ENTRY_RANGE: &str = "tsrange(day + time_in, CASE WHEN time_out IS NULL THEN day + time_in + interval '16 hours' \
+     WHEN time_out > time_in THEN day + time_out ELSE day + 1 + time_out END)";
+
+/// Whether another entry covers part of this time, on this day or the days next to it.
 pub async fn overlaps(
     tx: &mut PgConnection,
     employee_id: i64,
@@ -202,16 +223,23 @@ pub async fn overlaps(
     time_out: Option<NaiveTime>,
     except: Option<i64>,
 ) -> sqlx::Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM time_entries WHERE employee_id = $1 AND day = $2 AND NOT void \
-         AND id IS DISTINCT FROM $5 AND time_in < coalesce($4, time '24:00') AND coalesce(time_out, time '24:00') > $3)",
-    )
+    let starts = day.and_time(time_in);
+    let ends = match time_out {
+        None => starts + chrono::Duration::hours(crate::services::hr::LONGEST_ENTRY_HOURS),
+        Some(out) if out > time_in => day.and_time(out),
+        Some(out) => (day + chrono::Duration::days(1)).and_time(out),
+    };
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM time_entries WHERE employee_id = $1 AND NOT void AND id IS DISTINCT FROM $4 \
+         AND day BETWEEN $2::date - 1 AND $2::date + 1 AND {ENTRY_RANGE} && tsrange($5, $6))"
+    )))
     .bind(employee_id)
     .bind(day)
-    .bind(time_in)
     .bind(time_out)
     .bind(except)
-    .fetch_one(tx)
+    .bind(starts)
+    .bind(ends)
+    .fetch_one(&mut *tx)
     .await
 }
 

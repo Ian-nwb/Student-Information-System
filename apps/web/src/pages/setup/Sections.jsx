@@ -4,13 +4,14 @@ import { createResource, createSignal, For, Show } from 'solid-js'
 import { Async, DataTable, Drawer, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
 import { can } from '../../lib/session'
+import { pickYear, yearIn } from '../../lib/year'
 import SectionForm from './SectionForm'
 
 export default function Sections() {
   const navigate = useNavigate()
   const [lookups] = createResource(() => api('/setup/lookups'))
-  const [filter, setFilter] = createSignal({ year: null, grade: '' })
-  const year = () => filter().year ?? lookups.latest?.school_years.find((y) => y.is_current)?.id
+  const [filter, setFilter] = createSignal({ grade: '' })
+  const year = () => yearIn(lookups.latest?.school_years)?.id
   const [sections, { refetch }] = createResource(
     () => year() && { ...filter(), year: year() },
     (f) => api(`/setup/sections?school_year_id=${f.year}${f.grade === '' ? '' : `&grade_level_id=${f.grade}`}`),
@@ -31,7 +32,7 @@ export default function Sections() {
         fallback={<p class="panel p-4">Create a school year first. <A href="/setup/school-years" class="underline">Go to school years</A></p>}
       >
         <div class="mb-3 grid gap-2 sm:grid-cols-2 lg:w-2/3">
-          <select class="input" aria-label="School year" onChange={(e) => setFilter({ ...filter(), year: Number(e.currentTarget.value) })}>
+          <select class="input" aria-label="School year" onChange={(e) => pickYear(lookups.latest?.school_years, Number(e.currentTarget.value))}>
             <For each={lookups.latest?.school_years}>{(y) => <option value={y.id} selected={y.id === year()}>{y.name}{y.is_current ? ' (current)' : ''}</option>}</For>
           </select>
           <select class="input" aria-label="Grade level" onChange={(e) => setFilter({ ...filter(), grade: e.currentTarget.value })}>

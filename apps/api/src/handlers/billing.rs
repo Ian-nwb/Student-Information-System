@@ -128,8 +128,16 @@ pub async fn statements(
             }
         },
     };
-    let (rows, total) =
-        repo::statements(&app.db, year, q.q.trim(), q.unpaid, PAGE, offset(q.page)).await?;
+    let (rows, total) = repo::statements(
+        &app.db,
+        year,
+        q.q.trim(),
+        q.unpaid,
+        &q.sort,
+        PAGE,
+        offset(q.page),
+    )
+    .await?;
     Ok(HttpResponse::Ok()
         .json(json!({ "rows": rows, "total": total, "page_size": PAGE, "school_year_id": year })))
 }
@@ -151,7 +159,7 @@ pub async fn payments(
     q: web::Query<dto::PaymentFilter>,
 ) -> Result<HttpResponse> {
     auth.require(VIEW)?;
-    let (rows, total) = repo::payments(&app.db, &q.status, PAGE, offset(q.page)).await?;
+    let (rows, total) = repo::payments(&app.db, &q.status, &q.sort, PAGE, offset(q.page)).await?;
     Ok(HttpResponse::Ok().json(json!({ "rows": rows, "total": total, "page_size": PAGE })))
 }
 

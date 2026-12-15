@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-solid'
 import { For, Show } from 'solid-js'
 import { Badge, DataTable, formatDate, manila } from '../../components/ui'
-import { clockTime, cutoffText, dayStatus, duration, moveCutoff, photoUrl } from '../../lib/hr'
+import { clockTime, cutoffText, dayStatus, duration, moveCutoff, nextDay, photoUrl } from '../../lib/hr'
 
 export function CutoffPicker(props) {
   return (
@@ -99,7 +99,7 @@ export function Days(props) {
               {status(d)}
             </span>
             <For each={counted(d)}>
-              {(t) => <span class="block text-sm tabular-nums">{clockTime(t.time_in)} to {t.time_out ? clockTime(t.time_out) : 'no time out yet'}</span>}
+              {(t) => <span class="block text-sm tabular-nums">{clockTime(t.time_in)} to {t.time_out ? `${clockTime(t.time_out)}${nextDay(t)}` : 'no time out yet'}</span>}
             </For>
             <Show when={d.late || d.undertime || d.overtime}>
               <span class="block text-sm text-muted">
@@ -119,7 +119,7 @@ export function EntryDetail(props) {
   return (
     <div class="text-sm">
       <p class="mb-2 font-medium tabular-nums" classList={{ 'text-muted line-through': t.void }}>
-        {clockTime(t.time_in)} to {t.time_out ? clockTime(t.time_out) : 'no time out'}
+        {clockTime(t.time_in)} to {t.time_out ? `${clockTime(t.time_out)}${nextDay(t)}` : 'no time out'}
       </p>
       <div class="grid grid-cols-2 gap-3">
         <div><p class="mb-1 text-xs text-muted">Time in</p><Photo entry={t} side="in" large /></div>

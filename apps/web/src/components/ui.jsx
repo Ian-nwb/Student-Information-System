@@ -111,14 +111,28 @@ function compare(a, b) {
  * A table from tablet width up and on paper, a tappable list on phones.
  * `csv` names the download of these rows. A paged list also gives `load(page)`,
  * so the file has every page of the current filters. Lists shown whole sort by
- * a click on a heading; a paged one keeps its order, since only one page is here.
+ * a click on a heading. A paged one sorts on the server: columns with a `sort` key
+ * can be clicked, `sort` is the current order ("name" or "-name"), and `onSort`
+ * gets the new one, or '' for the list's own order.
  */
 export function DataTable(props) {
   const owner = getOwner()
   const [order, setOrder] = createSignal(null) // { label, down }
-  const sortable = (c) => !props.load && typeof c.label === 'string' && c.label !== '' && props.rows.length > 1
+  const paged = () => !!props.load
+  const sortable = (c) => (paged() ? !!(c.sort && props.onSort) : typeof c.label === 'string' && c.label !== '' && props.rows.length > 1)
+  const current = () => {
+    if (!paged()) return order()
+    const key = (props.sort ?? '').replace(/^-/, '')
+    const column = key && props.columns.find((c) => c.sort === key)
+    return column ? { label: column.label, down: props.sort.startsWith('-') } : null
+  }
   // Up, down, then back to the order the list came in.
-  const next = (label) => setOrder((o) => (o?.label !== label ? { label, down: false } : o.down ? null : { label, down: true }))
+  const after = (o, label) => (o?.label !== label ? { label, down: false } : o.down ? null : { label, down: true })
+  const next = (label) => {
+    if (!paged()) return setOrder((o) => after(o, label))
+    const o = after(current(), label)
+    props.onSort(o ? `${o.down ? '-' : ''}${props.columns.find((c) => c.label === label).sort}` : '')
+  }
   const rows = createMemo(() => {
     const column = order() && props.columns.find((c) => c.label === order().label)
     if (!column || props.load) return props.rows
@@ -132,14 +146,14 @@ export function DataTable(props) {
       <button class="-mx-1 inline-flex items-center gap-1 rounded px-1 text-left hover:text-ink" onClick={() => next(p.column.label)}>
         {p.column.label}
         <span class="print:hidden" aria-hidden="true">
-          <Show when={order()?.label === p.column.label} fallback={<ChevronsUpDown size={14} class="opacity-40" />}>
-            {order().down ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+          <Show when={current()?.label === p.column.label} fallback={<ChevronsUpDown size={14} class="opacity-40" />}>
+            {current().down ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
           </Show>
         </span>
       </button>
     </Show>
   )
-  const direction = (c) => (order()?.label === c.label ? (order().down ? 'descending' : 'ascending') : undefined)
+  const direction = (c) => (current()?.label === c.label ? (current().down ? 'descending' : 'ascending') : undefined)
   return (
     <>
       <ul class="panel divide-y divide-line md:hidden print:hidden">

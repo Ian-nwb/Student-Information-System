@@ -54,3 +54,24 @@ export const creditsLeft = (c) => Math.max(0, c.days + c.carried - c.used)
 
 /** "5 days, 2 without pay". Pay is settled on approval, so a pending request shows only its days. */
 export const leaveLength = (r) => (r.half ? `Half day, ${r.half}` : daysText(r.days)) + (r.status === 'approved' && r.paid_days < r.days ? (r.half ? ', without pay' : `, ${r.days - r.paid_days} without pay`) : '')
+
+/** The day before an ISO date. */
+export const dayBefore = (iso) => new Date(Date.parse(`${iso}T00:00:00Z`) - 86400000).toISOString().slice(0, 10)
+
+/**
+ * Entries to show for today, from the record of yesterday and today: today's, and last
+ * night's if it is still open, as for a shift past midnight. An entry can be closed up to
+ * 16 hours after its time in; `open` is the one a time out would close.
+ */
+export function todaysEntries(days) {
+  const since = Date.now() - 16 * 3600 * 1000
+  const today = days.at(-1)
+  const lastNight = days.length > 1 ? days[0].entries.filter((t) => !t.void && !t.time_out && Date.parse(`${days[0].day}T${t.time_in}+08:00`) > since) : []
+  const entries = [...lastNight.map((t) => ({ ...t, yesterday: true })), ...(today?.entries ?? []).filter((t) => !t.void)]
+  return { entries, open: entries.find((t) => !t.time_out && (t.yesterday || Date.parse(`${today.day}T${t.time_in}+08:00`) > since)) }
+}
+
+export const entryText = (t) => `In ${clockTime(t.time_in)}${t.yesterday ? ' yesterday' : ''}${t.time_out ? `, out ${clockTime(t.time_out)}${t.time_out < t.time_in ? ' the next day' : ''}` : ''}`
+
+/** Marks a time out on the morning after the time in. */
+export const nextDay = (t) => (t.time_out && t.time_out < t.time_in ? ' the next day' : '')

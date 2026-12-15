@@ -1,14 +1,14 @@
-import { createResource, createSignal, For } from 'solid-js'
+import { createResource, For } from 'solid-js'
 import { Async, DataTable } from '../../components/ui'
 import { api } from '../../lib/api'
+import { pickYear, yearIn } from '../../lib/year'
 import Report, { Figures } from './Report'
 
 const sum = (rows, key) => rows.reduce((n, r) => n + r[key], 0)
 
 export default function EnrollmentSummary() {
   const [years] = createResource(() => api('/enrollment/periods'))
-  const [picked, setPicked] = createSignal(null)
-  const year = () => years.latest?.find((y) => (picked() ? y.id === picked() : y.is_current)) ?? years.latest?.[0]
+  const year = () => yearIn(years.latest)
   const [rows, { refetch }] = createResource(() => year()?.id, (id) => api(`/reports/enrollment?school_year_id=${id}`))
   const name = (r) => `${r.grade_level}${r.strand ? ` ${r.strand}` : ''}`
   return (
@@ -16,7 +16,7 @@ export default function EnrollmentSummary() {
       title="Enrollment summary"
       covers={`School year ${year()?.name ?? ''}`}
       filters={
-        <select class="input max-w-xs" aria-label="School year" onChange={(e) => setPicked(Number(e.currentTarget.value))}>
+        <select class="input max-w-xs" aria-label="School year" onChange={(e) => pickYear(years.latest, Number(e.currentTarget.value))}>
           <For each={years.latest}>{(y) => <option value={y.id} selected={y.id === year()?.id}>{y.name}</option>}</For>
         </select>
       }

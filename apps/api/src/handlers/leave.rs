@@ -95,7 +95,8 @@ pub async fn list(
 ) -> Result<HttpResponse> {
     auth.require(MANAGE)?;
     let offset = (q.page.unwrap_or(1).clamp(1, 100_000) - 1) * PAGE;
-    let (rows, total) = repo::requests(&app.db, &q.status, q.q.trim(), PAGE, offset).await?;
+    let (rows, total) =
+        repo::requests(&app.db, &q.status, q.q.trim(), &q.sort, PAGE, offset).await?;
     Ok(HttpResponse::Ok().json(json!({ "rows": rows, "total": total, "page_size": PAGE })))
 }
 

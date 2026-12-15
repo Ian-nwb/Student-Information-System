@@ -9,6 +9,7 @@ import { docRef } from '../../lib/documents'
 import { can, school } from '../../lib/session'
 import ReportCard from '../academics/ReportCard'
 import Form137 from './Form137'
+import PriorRecords from './PriorRecords'
 
 const KINDS = {
   form137: 'Form 137 (SF10)',
@@ -41,7 +42,7 @@ function Signature(props) {
 export default function PrintRecord() {
   const params = useParams()
   const [search] = useSearchParams()
-  const [records] = createResource(() => params.student, (id) => api(`/students/${id}/records`))
+  const [records, { refetch }] = createResource(() => params.student, (id) => api(`/students/${id}/records`))
   const [request] = createResource(() => search.request, (id) => api(`/document-requests/${id}`))
   const [picked, setPicked] = createSignal(null)
   const today = manila()
@@ -64,7 +65,7 @@ export default function PrintRecord() {
     const out = []
     if (!r().school.head_name) out.push('The school head has no name yet. Add it under School branding, Printed records.')
     if (params.kind === 'good_moral') out.push('The system keeps no record of conduct. Ask the adviser or the guidance office before this is signed.')
-    if (params.kind === 'form137' && s().previous_school) out.push(`Only school years in this system are listed. Attach the records from ${s().previous_school}.`)
+    if (params.kind === 'form137' && s().previous_school && !r().prior.length) out.push(`The student came from ${s().previous_school}. Add those school years under Earlier school years, or attach the old records.`)
     if (params.kind === 'form137' && !r().school.deped_school_id) out.push('The DepEd School ID is blank. Add it under School branding, Printed records.')
     if (params.kind === 'graduation' && !stage()) out.push(`${l().grade_level} does not complete a stage of basic education, so there is nothing to certify.`)
     if (params.kind === 'graduation' && stage() && !passed()) out.push(`The final grades of ${l().grade_level} are not complete, or one is below 75. This should not be signed yet.`)
@@ -115,6 +116,9 @@ export default function PrintRecord() {
               <For each={years()}>{(y) => <option value={y.learner.enrollment_id} selected={y === card()}>{y.learner.school_year}, {y.learner.grade_level}</option>}</For>
             </select>
           </Show>
+          <Show when={params.kind === 'form137' && can('documents.manage')}>
+            <PriorRecords student={params.student} records={r().prior} previousSchool={s().previous_school} onChange={refetch} />
+          </Show>
           <Show when={years().length}>
             <div class="mb-4 space-y-2"><For each={cautions()}>{(text) => <Message><span class="text-warn">{text}</span></Message>}</For></div>
           </Show>
@@ -159,7 +163,7 @@ export default function PrintRecord() {
                           const given = x.quarters.filter((g) => g != null)
                           return (
                             <tr class="border-b border-line">
-                              <td class="py-1.5">{x.subject_name}</td>
+                              <td class="py-1.5"><span classList={{ 'inline-block pl-4': x.part }}>{x.subject_name}</span></td>
                               <td class="py-1.5 text-right tabular-nums">{x.final_grade ?? (given.length ? `${given.join(', ')} so far` : '')}</td>
                               <td class="py-1.5 pl-6">{x.final_grade == null ? 'In progress' : x.final_grade >= 75 ? 'Passed' : 'Failed'}</td>
                             </tr>

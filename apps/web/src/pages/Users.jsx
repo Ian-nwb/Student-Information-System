@@ -117,7 +117,7 @@ function UserForm(props) {
 }
 
 export default function UsersPage() {
-  const [query, setQuery] = createSignal({ q: '', role: '', page: 1 })
+  const [query, setQuery] = createSignal({ q: '', role: '', sort: '', page: 1 })
   const load = (p) => api(`/users?${new URLSearchParams(p)}`)
   const [users, { refetch }] = createResource(query, load)
   const [roles] = createResource(() => api('/roles'))
@@ -153,13 +153,15 @@ export default function UsersPage() {
             <DataTable
               csv="users"
               load={(page) => load({ ...query(), page })}
+              sort={query().sort}
+              onSort={(sort) => setQuery({ ...query(), sort, page: 1 })}
               rows={rows()}
               onSelect={(user) => setEditing({ user })}
               columns={[
-                { label: 'Name', cell: (u) => u.full_name },
-                { label: 'Email', cell: (u) => u.email ?? <span class="text-muted">None</span> },
+                { label: 'Name', sort: 'name', cell: (u) => u.full_name },
+                { label: 'Email', sort: 'email', cell: (u) => u.email ?? <span class="text-muted">None</span> },
                 { label: 'Roles', cell: roleList },
-                { label: 'Status', cell: status },
+                { label: 'Status', sort: 'status', cell: status },
               ]}
               mobile={(u) => (
                 <>

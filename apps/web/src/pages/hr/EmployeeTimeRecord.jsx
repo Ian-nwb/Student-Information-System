@@ -26,7 +26,7 @@ function EntryForm(props) {
       <Message tone="danger">{error()}</Message>
       <div class="grid grid-cols-2 gap-3">
         <Field label="Time in"><input class="input" type="time" name="time_in" required value={t ? hhmm(t.time_in) : ''} /></Field>
-        <Field label="Time out"><input class="input" type="time" name="time_out" value={t?.time_out ? hhmm(t.time_out) : ''} /></Field>
+        <Field label="Time out" hint="Earlier than the time in means the next morning."><input class="input" type="time" name="time_out" value={t?.time_out ? hhmm(t.time_out) : ''} /></Field>
       </div>
       <Field label="Reason" hint="Sent to the employee and kept in the audit log.">
         <input class="input" name="reason" required minlength="5" maxlength="300" />

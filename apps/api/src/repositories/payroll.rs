@@ -543,3 +543,46 @@ pub async fn remittance(
     .fetch_all(db)
     .await
 }
+
+/// The school as employer: name, address and TIN.
+pub async fn employer(db: &PgPool) -> sqlx::Result<(String, String, String)> {
+    sqlx::query_as("SELECT school_name, address, receipt_tin FROM settings")
+        .fetch_one(db)
+        .await
+}
+
+/// Each employee's totals from the approved and released payrolls whose cutoff ends in `year`.
+pub async fn year_end(
+    db: &PgPool,
+    year: i32,
+    employee_id: Option<i64>,
+) -> sqlx::Result<Vec<crate::services::year_end::Year>> {
+    sqlx::query_as(
+        "SELECT e.id AS employee_id, e.employee_number, u.full_name, e.tin, e.position, e.hired_on, e.separated_on, \
+         count(DISTINCT p.run_id) AS cutoffs, \
+         (coalesce(sum(l.amount_centavos) FILTER (WHERE l.kind = 'earning'), 0) \
+          - coalesce(sum(l.amount_centavos) FILTER (WHERE l.kind = 'time'), 0))::bigint AS gross, \
+         coalesce(sum(l.amount_centavos) FILTER (WHERE l.kind = 'earning' AND l.code IN ('thirteenth', 'bonus')), 0)::bigint AS benefits, \
+         coalesce(sum(l.amount_centavos) FILTER (WHERE l.kind = 'earning' AND NOT l.taxable \
+          AND l.code NOT IN ('thirteenth', 'bonus')), 0)::bigint AS allowances, \
+         coalesce(sum(l.amount_centavos) FILTER (WHERE l.kind = 'deduction' AND l.code IN ('sss', 'philhealth', 'pagibig')), 0)::bigint AS contributions, \
+         coalesce(sum(l.amount_centavos) FILTER (WHERE l.kind = 'deduction' AND l.code = 'tax'), 0)::bigint AS withheld \
+         FROM payslips p JOIN payroll_runs r ON r.id = p.run_id JOIN payslip_lines l ON l.payslip_id = p.id \
+         JOIN employees e ON e.id = p.employee_id JOIN users u ON u.id = e.user_id \
+         WHERE r.status IN ('approved', 'released') AND extract(year FROM r.ends_on) = $1 \
+         AND ($2::bigint IS NULL OR e.id = $2) \
+         GROUP BY e.id, u.full_name ORDER BY u.full_name, e.id",
+    )
+    .bind(year)
+    .bind(employee_id)
+    .fetch_all(db)
+    .await
+}
+
+/// The employee record of a user, if any.
+pub async fn employee_of(db: &PgPool, user_id: i64) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar("SELECT id FROM employees WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_optional(db)
+        .await
+}

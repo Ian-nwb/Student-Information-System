@@ -30,6 +30,7 @@ pub async fn list(
         &app.db,
         query.q.trim(),
         &query.role,
+        &query.sort,
         PAGE,
         offset(query.page),
     )

@@ -58,12 +58,23 @@ pub async fn search(
     db: &PgPool,
     q: &str,
     role: &str,
+    sort: &str,
     limit: i64,
     offset: i64,
 ) -> sqlx::Result<(Vec<User>, i64)> {
+    let order = super::order_by(
+        sort,
+        &[
+            ("name", "u.full_name"),
+            ("email", "u.email"),
+            ("status", "u.active"),
+        ],
+        "u.full_name, u.id",
+        "u.id",
+    );
     // Both statements are built from constants only; user input is always bound.
     let list = format!(
-        "{} {FILTER} ORDER BY u.full_name, u.id LIMIT $3 OFFSET $4",
+        "{} {FILTER} ORDER BY {order} LIMIT $3 OFFSET $4",
         select_user!("")
     );
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(list))

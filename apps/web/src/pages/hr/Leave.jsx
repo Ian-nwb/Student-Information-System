@@ -80,8 +80,8 @@ function CarryOver(props) {
 
 /** HR and the Owner: everyone's leave requests. */
 export default function Leave() {
-  const [filter, setFilter] = createSignal({ status: 'pending', q: '', page: 1 })
-  const load = (f) => api(`/hr/leave?status=${f.status}&q=${encodeURIComponent(f.q)}&page=${f.page}`)
+  const [filter, setFilter] = createSignal({ status: 'pending', q: '', sort: '', page: 1 })
+  const load = (f) => api(`/hr/leave?status=${f.status}&q=${encodeURIComponent(f.q)}&sort=${f.sort}&page=${f.page}`)
   const [list, { refetch }] = createResource(filter, load)
   const [drawer, setDrawer] = createSignal(null) // 'types' | 'carry' | a request
   const set = (patch) => setFilter({ ...filter(), page: 1, ...patch })
@@ -107,16 +107,18 @@ export default function Leave() {
             <DataTable
               csv="leave-requests"
               load={(page) => load({ ...filter(), page })}
+              sort={filter().sort}
+              onSort={(sort) => set({ sort })}
               rows={rows()}
               onSelect={setDrawer}
               selectLabel="Review"
               columns={[
-                { label: 'Employee', cell: (r) => <><span class="font-medium">{r.full_name}</span><span class="block font-mono text-xs text-muted">{r.employee_number}</span></> },
-                { label: 'Leave', cell: (r) => r.type_name },
-                { label: 'Dates', cell: leaveDates },
-                { label: 'Length', cell: leaveLength },
-                { label: 'Filed', cell: (r) => when(r.filed_at) },
-                { label: 'Status', cell: (r) => <LeaveStatus status={r.status} /> },
+                { label: 'Employee', sort: 'employee', cell: (r) => <><span class="font-medium">{r.full_name}</span><span class="block font-mono text-xs text-muted">{r.employee_number}</span></> },
+                { label: 'Leave', sort: 'leave', cell: (r) => r.type_name },
+                { label: 'Dates', sort: 'dates', cell: leaveDates },
+                { label: 'Length', sort: 'length', cell: leaveLength },
+                { label: 'Filed', sort: 'filed', cell: (r) => when(r.filed_at) },
+                { label: 'Status', sort: 'status', cell: (r) => <LeaveStatus status={r.status} /> },
               ]}
               mobile={(r) => (
                 <>

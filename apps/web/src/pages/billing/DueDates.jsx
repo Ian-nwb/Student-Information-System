@@ -1,13 +1,13 @@
-import { createResource, createSignal, For, Show } from 'solid-js'
+import { createResource, For, Show } from 'solid-js'
 import { createAction, Field, formatDate, Message, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
+import { pickYear, yearIn } from '../../lib/year'
 import Loading from '../../components/Loading'
 
 /** School-wide installment due dates. Every statement for the year follows them. */
 export default function DueDates() {
   const [lookups] = createResource(() => api('/setup/lookups'))
-  const [picked, setPicked] = createSignal(null)
-  const year = () => lookups.latest?.school_years.find((y) => (picked() ? y.id === picked() : y.is_current))
+  const year = () => yearIn(lookups.latest?.school_years)
   const [dates, { refetch }] = createResource(() => year()?.id, (id) => api(`/billing/due-dates?school_year_id=${id}`))
   const { busy, error, run } = createAction()
   const done = (ok) => ok && refetch()
@@ -27,7 +27,7 @@ export default function DueDates() {
       <p class="mb-4 max-w-2xl text-sm text-muted">
         After the downpayment, each student's balance is split evenly across these dates. Changes apply to every statement in the school year right away. Families get a reminder 3 days before each date and a notice the day after if it is still unpaid.
       </p>
-      <select class="input mb-4 sm:w-64" aria-label="School year" onChange={(e) => setPicked(Number(e.currentTarget.value))}>
+      <select class="input mb-4 sm:w-64" aria-label="School year" onChange={(e) => pickYear(lookups.latest?.school_years, Number(e.currentTarget.value))}>
         <For each={lookups.latest?.school_years}>{(y) => <option value={y.id} selected={y.id === year()?.id}>{y.name}</option>}</For>
       </select>
       <Message tone="danger">{error()}</Message>

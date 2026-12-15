@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
-use crate::models::documents::{Candidate, DocumentRequest, DocumentType};
+use crate::models::documents::{Candidate, DocumentRequest, DocumentType, Payable};
 
 // Document types
 
@@ -41,6 +41,22 @@ const REQUEST: &str = "SELECT r.id, t.name AS document, t.key AS document_key, r
      LEFT JOIN students s ON s.id = r.student_id LEFT JOIN users u ON u.id = r.requested_by \
      LEFT JOIN users rb ON rb.id = r.released_by";
 
+/// Requests of the student, other than `except`, that wait for a fee with no payment pending.
+pub async fn payable(db: &PgPool, student_id: i64, except: i64) -> sqlx::Result<Vec<Payable>> {
+    sqlx::query_as(
+        "SELECT r.id, t.name AS document, r.fee_centavos FROM document_requests r \
+         JOIN document_types t ON t.id = r.document_type_id \
+         WHERE r.student_id = $1 AND r.id <> $2 AND r.fee_centavos > 0 \
+         AND r.status IN ('for_payment', 'verified', 'processing', 'ready') \
+         AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.document_request_id = r.id AND p.status IN ('posted', 'pending')) \
+         ORDER BY r.id",
+    )
+    .bind(student_id)
+    .bind(except)
+    .fetch_all(db)
+    .await
+}
+
 pub async fn request(db: impl PgExecutor<'_>, id: i64) -> sqlx::Result<Option<DocumentRequest>> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("{REQUEST} WHERE r.id = $1")))
         .bind(id)
@@ -73,6 +89,7 @@ pub async fn requests(
     db: &PgPool,
     status: &str,
     q: &str,
+    sort: &str,
     limit: i64,
     offset: i64,
 ) -> sqlx::Result<(Vec<DocumentRequest>, i64)> {
@@ -84,13 +101,31 @@ pub async fn requests(
         .strip_prefix("DOC-")
         .and_then(|n| n.parse::<i64>().ok());
     // Oldest first while there is work to do, newest first otherwise.
-    let order = if ["", "released", "rejected"].contains(&status) {
-        "DESC"
+    let default = if ["", "released", "rejected"].contains(&status) {
+        "r.id DESC"
     } else {
-        "ASC"
+        "r.id ASC"
     };
+    let order = super::order_by(
+        sort,
+        &[
+            ("ref", "r.id"),
+            (
+                "student",
+                "coalesce(s.last_name, r.graduate_name); s.first_name",
+            ),
+            ("document", "t.name"),
+            ("from", "r.requested_by IS NULL"),
+            ("fee", "r.fee_centavos"),
+            ("status", "r.status"),
+            ("expected", "r.ready_on"),
+            ("requested", "r.requested_at"),
+        ],
+        default,
+        "r.id",
+    );
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{REQUEST} WHERE {filter} ORDER BY r.id {order} LIMIT $4 OFFSET $5"
+        "{REQUEST} WHERE {filter} ORDER BY {order} LIMIT $4 OFFSET $5"
     )))
     .bind(status)
     .bind(q)

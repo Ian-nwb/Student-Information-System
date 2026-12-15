@@ -1,7 +1,7 @@
 import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { createAction, Drawer, formatDate, manila, Message, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
-import { clockTime, cutoffOf } from '../../lib/hr'
+import { cutoffOf, dayBefore, entryText, todaysEntries } from '../../lib/hr'
 import { CutoffPicker, Days, EntryDetail, Totals } from './TimeRecord'
 import Loading from '../../components/Loading'
 
@@ -71,7 +71,8 @@ export default function MyTimeRecord() {
   const [data, { refetch }] = createResource(
     () => ({ day: day(), ...cutoff() }),
     async (r) => {
-      const [now, shown] = await Promise.all([load(r.day, r.day), load(r.from, r.to)])
+      // From yesterday, for a shift that started before midnight.
+      const [now, shown] = await Promise.all([load(dayBefore(r.day), r.day), load(r.from, r.to)])
       return { today: now.today, photoDays: now.photo_days, now: now.record, shown: shown.record }
     },
   )
@@ -84,8 +85,9 @@ export default function MyTimeRecord() {
       setCutoff(cutoffOf(today))
     }
   })
-  const entries = () => data.latest.now.days[0].entries.filter((t) => !t.void)
-  const open = () => entries().find((t) => !t.time_out)
+  const today = () => todaysEntries(data.latest.now.days)
+  const entries = () => today().entries
+  const open = () => today().open
   const done = () => { setDrawer(null); refetch() }
 
   return (
@@ -99,7 +101,7 @@ export default function MyTimeRecord() {
                 <h2 class="font-semibold">Today, {formatDate(day())}</h2>
                 <Show when={entries().length} fallback={<p class="text-sm text-muted">Not timed in yet.</p>}>
                   <For each={entries()}>
-                    {(t) => <p class="text-sm tabular-nums">In {clockTime(t.time_in)}{t.time_out ? `, out ${clockTime(t.time_out)}` : ''}</p>}
+                    {(t) => <p class="text-sm tabular-nums">{entryText(t)}</p>}
                   </For>
                 </Show>
               </div>

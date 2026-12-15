@@ -1,6 +1,6 @@
 import { A, useNavigate, useParams } from '@solidjs/router'
-import { ChevronLeft } from 'lucide-solid'
-import { createComputed, createResource, createSignal, For, Show } from 'solid-js'
+import { ChevronLeft, Plus, X } from 'lucide-solid'
+import { createComputed, createMemo, createResource, createSignal, For, Show, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { CsvButton, Badge, createAction, Drawer, Field, Message, PageHeader, when } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -15,8 +15,18 @@ const COMPONENTS = [
 ]
 
 const toScore = (v) => (v === '' || v == null ? null : Number(v))
+const digits = (v) => v.replace(/\D/g, '')
+/** Activities can be listed for these two; the quarterly assessment is one score. */
+const LISTED = [
+  ['ww', 'Written works', 'Quiz'],
+  ['pt', 'Performance tasks', 'Task'],
+]
 
-/** DepEd summary class record: raw totals per component against the highest possible score. */
+/**
+ * DepEd class record: raw totals per component against the highest possible score. Written
+ * works and performance tasks can also be kept one column per activity; their totals and
+ * highest scores are then the sums.
+ */
 export default function ClassRecord() {
   const params = useParams()
   const navigate = useNavigate()
@@ -24,6 +34,8 @@ export default function ClassRecord() {
   const [view, { mutate, refetch }] = createResource(path, (p) => api(p))
   const [max, setMax] = createStore({ ww: '', pt: '', qa: '' })
   const [scores, setScores] = createStore({})
+  // [{ component, title, max_score, scores: { [enrollment_id]: '' } }]
+  const [acts, setActs] = createStore([])
   const [dirty, setDirty] = createSignal(false)
   const [returning, setReturning] = createSignal(false)
   const { busy, error, run } = createAction()
@@ -34,19 +46,31 @@ export default function ClassRecord() {
     if (!v) return
     setMax(reconcile({ ww: v.sheet?.ww_max || '', pt: v.sheet?.pt_max || '', qa: v.sheet?.qa_max || '' }))
     setScores(reconcile(Object.fromEntries(v.rows.map((r) => [r.enrollment_id, { ww: r.ww ?? '', pt: r.pt ?? '', qa: r.qa ?? '' }]))))
+    setActs(reconcile((v.activities ?? []).map((a) => ({ ...a, max_score: String(a.max_score), scores: Object.fromEntries(a.scores.map((s) => [s.enrollment_id, String(s.score)])) }))))
     setDirty(false)
   })
 
   const v = () => view.latest
   const status = () => v()?.sheet?.status ?? 'not_started'
-  const maxima = () => COMPONENTS.map(([k]) => Number(max[k]) || 0)
-  const over = (k, value) => value !== '' && (Number(value) < 0 || Number(value) > (Number(max[k]) || 0))
+  const listed = (k) => acts.map((a, i) => [a, i]).filter(([a]) => a.component === k)
+  /** The highest possible score: the sum of the activities when there are some. */
+  const maxOf = (k) => (listed(k).length ? listed(k).reduce((sum, [a]) => sum + (Number(a.max_score) || 0), 0) : Number(max[k]) || 0)
+  /** A learner's total: the sum of their activity scores, blank until they have one. */
+  function scoreOf(id, k) {
+    if (!listed(k).length) return scores[id]?.[k] ?? ''
+    const given = listed(k).map(([a]) => a.scores[id] ?? '').filter((x) => x !== '')
+    return given.length ? String(given.reduce((sum, x) => sum + Number(x), 0)) : ''
+  }
+  const maxima = () => COMPONENTS.map(([k]) => maxOf(k))
+  const over = (k, value) => value !== '' && (Number(value) < 0 || Number(value) > maxOf(k))
+  const overActivity = (a, value) => value !== '' && Number(value) > (Number(a.max_score) || 0)
+  const anyOver = (id) => acts.some((a) => overActivity(a, a.scores[id] ?? ''))
   /** Initial grade in hundredths and the quarterly grade, or null until all three scores are in. */
   function computed(id) {
     const s = scores[id]
     if (!s || maxima().includes(0)) return null
-    const values = COMPONENTS.map(([k]) => s[k])
-    if (values.some((x) => x === '') || COMPONENTS.some(([k]) => over(k, s[k]))) return null
+    const values = COMPONENTS.map(([k]) => scoreOf(id, k))
+    if (values.some((x) => x === '') || COMPONENTS.some(([k], i) => over(k, values[i])) || anyOver(id)) return null
     const ig = initialGrade(values.map(Number), maxima(), v().weights)
     return [ig, transmute(ig, v().class.passing_initial)]
   }
@@ -55,11 +79,30 @@ export default function ClassRecord() {
   const missing = () => v()?.rows.filter((r) => gradeOf(r) == null).length ?? 0
 
   const body = () => ({
-    ww_max: Number(max.ww) || 0,
-    pt_max: Number(max.pt) || 0,
-    qa_max: Number(max.qa) || 0,
-    entries: v().rows.map((r) => ({ enrollment_id: r.enrollment_id, ...Object.fromEntries(COMPONENTS.map(([k]) => [k, toScore(scores[r.enrollment_id][k])])) })),
+    ww_max: maxOf('ww'),
+    pt_max: maxOf('pt'),
+    qa_max: maxOf('qa'),
+    entries: v().rows.map((r) => ({ enrollment_id: r.enrollment_id, ...Object.fromEntries(COMPONENTS.map(([k]) => [k, toScore(scoreOf(r.enrollment_id, k))])) })),
+    activities: acts.map((a) => ({
+      component: a.component,
+      title: a.title.trim(),
+      max_score: Number(a.max_score) || 0,
+      scores: Object.entries(a.scores).filter(([, x]) => x !== '').map(([id, x]) => ({ enrollment_id: Number(id), score: Number(x) })),
+    })),
   })
+  const change = (fn) => (fn(), setDirty(true))
+  const addActivity = (k, word) => change(() => setActs(acts.length, { component: k, title: `${word} ${listed(k).length + 1}`, max_score: '', scores: {} }))
+  const removeActivity = (i) => (acts[i].scores && Object.values(acts[i].scores).every((x) => x === '') || confirm(`Remove ${acts[i].title} and its scores?`)) && change(() => setActs(acts.filter((_, j) => j !== i)))
+  // Rebuilt only when an activity is added or removed, so typing keeps the focus.
+  const shape = createMemo(() => acts.map((a) => a.component).join())
+  const groups = createMemo(() => (shape(), untrack(() => Object.fromEntries(LISTED.map(([k]) => [k, listed(k)])))))
+  /** Columns of the table: each activity, then the total, or one input per component. */
+  const columns = createMemo(() =>
+    COMPONENTS.flatMap(([k, label]) => {
+      const list = groups()[k] ?? []
+      return list.length ? [...list.map(([a, i]) => ({ k, a, i })), { k, total: true, label }] : [{ k, label }]
+    }),
+  )
   const save = () => run(async () => mutate(await api(path(), { method: 'PUT', body: body() })))
   async function submit() {
     if (!confirm('Submit this class record to the Registrar? You cannot change it after submitting unless the Registrar returns it.')) return
@@ -84,7 +127,17 @@ export default function ClassRecord() {
       inputmode="numeric"
       aria-label={COMPONENTS.find(([c]) => c === k)[1]}
       value={scores[id][k]}
-      onInput={(e) => (setScores(id, k, e.currentTarget.value.replace(/\D/g, '')), setDirty(true))}
+      onInput={(e) => (setScores(id, k, digits(e.currentTarget.value)), setDirty(true))}
+    />
+  )
+  const activityInput = (id, a, i) => (
+    <input
+      class="input w-14 px-2 text-right tabular-nums md:w-16"
+      classList={{ 'border-danger text-danger': overActivity(a, a.scores[id] ?? '') }}
+      inputmode="numeric"
+      aria-label={a.title}
+      value={a.scores[id] ?? ''}
+      onInput={(e) => change(() => setActs(i, 'scores', id, digits(e.currentTarget.value)))}
     />
   )
 
@@ -136,13 +189,13 @@ export default function ClassRecord() {
             <div class="grid gap-3 sm:grid-cols-3">
               <For each={COMPONENTS}>
                 {([k, label], i) => (
-                  <Field label={`${label}, ${v().weights[i()]}%`}>
+                  <Field label={`${label}, ${v().weights[i()]}%`} hint={listed(k).length ? `The sum of ${listed(k).length} ${listed(k).length === 1 ? 'activity' : 'activities'}.` : undefined}>
                     <input
                       class="input tabular-nums"
                       inputmode="numeric"
-                      disabled={!v().can_edit}
-                      value={max[k]}
-                      onInput={(e) => (setMax(k, e.currentTarget.value.replace(/\D/g, '')), setDirty(true))}
+                      disabled={!v().can_edit || listed(k).length > 0}
+                      value={listed(k).length ? maxOf(k) : max[k]}
+                      onInput={(e) => (setMax(k, digits(e.currentTarget.value)), setDirty(true))}
                     />
                   </Field>
                 )}
@@ -150,15 +203,56 @@ export default function ClassRecord() {
             </div>
           </section>
 
+          <Show when={v().can_edit || acts.length}>
+            <section class="panel mb-4 p-4">
+              <h2 class="text-sm font-medium">Activities</h2>
+              <p class="mb-3 max-w-2xl text-sm text-muted">
+                Optional. List each quiz, seatwork or project to enter its scores in its own column. A learner's total is the sum of their scores; a blank counts as zero once they have any score in that component.
+              </p>
+              <div class="grid gap-4 md:grid-cols-2">
+                <For each={LISTED}>
+                  {([k, label, word]) => (
+                    <div>
+                      <h3 class="mb-2 text-sm text-muted">{label}</h3>
+                      <ul class="space-y-2">
+                        <For each={groups()[k]}>
+                          {([a, i]) => (
+                            <li class="flex items-center gap-2">
+                              <input class="input min-w-0 flex-1" aria-label="Activity" maxlength="60" disabled={!v().can_edit} value={a.title} onInput={(e) => change(() => setActs(i, 'title', e.currentTarget.value))} />
+                              <input class="input w-20 tabular-nums" aria-label={`Highest score of ${a.title}`} placeholder="Score" inputmode="numeric" disabled={!v().can_edit} value={a.max_score} onInput={(e) => change(() => setActs(i, 'max_score', digits(e.currentTarget.value)))} />
+                              <Show when={v().can_edit}>
+                                <button type="button" class="btn px-2" aria-label={`Remove ${a.title}`} onClick={() => removeActivity(i)}><X size={16} /></button>
+                              </Show>
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                      <Show when={v().can_edit}>
+                        <button type="button" class="btn mt-2" onClick={() => addActivity(k, word)}><Plus size={16} /> Add {word.toLowerCase()}</button>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </section>
+          </Show>
+
           <Show when={v().rows.length} fallback={<p class="panel p-4 text-muted">No learners are enrolled in this class yet.</p>}>
             <div class="panel overflow-x-auto">
               <table class="w-full text-left text-sm">
                 <thead class="border-b border-line text-muted">
                   <tr>
                     <th class="sticky left-0 bg-surface px-3 py-2 font-medium">Learner</th>
-                    <th class="px-2 py-2 text-right font-medium" title="Written works">WW</th>
-                    <th class="px-2 py-2 text-right font-medium" title="Performance tasks">PT</th>
-                    <th class="px-2 py-2 text-right font-medium" title="Quarterly assessment">QA</th>
+                    <For each={columns()}>
+                      {(c) => (
+                        <th class="px-2 py-2 text-right align-bottom font-medium" title={c.a ? c.a.title : c.label}>
+                          <Show when={c.a} fallback={<>{c.k.toUpperCase()}<Show when={c.total}><span class="block text-xs font-normal">total</span></Show></>}>
+                            <span class="block max-w-20 truncate">{c.a.title}</span>
+                            <span class="block text-xs font-normal">of {c.a.max_score || 0}</span>
+                          </Show>
+                        </th>
+                      )}
+                    </For>
                     <th class="px-2 py-2 text-right font-medium">Initial</th>
                     <th class="px-3 py-2 text-right font-medium">Grade</th>
                   </tr>
@@ -168,7 +262,7 @@ export default function ClassRecord() {
                     {(r, i) => (
                       <>
                         <Show when={i() === 0 || v().rows[i() - 1].sex !== r.sex}>
-                          <tr class="bg-canvas"><td colspan="6" class="px-3 py-1 text-xs font-medium text-muted">{r.sex === 'female' ? 'Female' : 'Male'}</td></tr>
+                          <tr class="bg-canvas"><td colspan={columns().length + 3} class="px-3 py-1 text-xs font-medium text-muted">{r.sex === 'female' ? 'Female' : 'Male'}</td></tr>
                         </Show>
                         <tr>
                           <td class="sticky left-0 max-w-44 bg-surface px-3 py-1.5">
@@ -176,11 +270,13 @@ export default function ClassRecord() {
                             <span class="block font-mono text-xs text-muted">{r.student_number}</span>
                             <Show when={r.carried_grade != null}><span class="block text-xs text-muted">Grade from {r.carried_from}</span></Show>
                           </td>
-                          <For each={COMPONENTS}>
-                            {([k]) => (
-                              <td class="px-2 py-1.5 text-right tabular-nums">
-                                <Show when={v().can_edit && r.carried_grade == null} fallback={scores[r.enrollment_id]?.[k] === '' ? '' : scores[r.enrollment_id]?.[k]}>
-                                  {input(r.enrollment_id, k)}
+                          <For each={columns()}>
+                            {(c) => (
+                              <td class="px-2 py-1.5 text-right tabular-nums" classList={{ 'font-medium': c.total, 'text-danger': c.total && over(c.k, scoreOf(r.enrollment_id, c.k)) }}>
+                                <Show when={!c.total} fallback={scoreOf(r.enrollment_id, c.k)}>
+                                  <Show when={v().can_edit && r.carried_grade == null} fallback={c.a ? c.a.scores[r.enrollment_id] ?? '' : scores[r.enrollment_id]?.[c.k] ?? ''}>
+                                    {c.a ? activityInput(r.enrollment_id, c.a, c.i) : input(r.enrollment_id, c.k)}
+                                  </Show>
                                 </Show>
                               </td>
                             )}
@@ -203,7 +299,8 @@ export default function ClassRecord() {
                 { label: 'Student no.', cell: (r) => r.student_number },
                 { label: 'Learner', cell: (r) => r.name },
                 { label: 'Sex', cell: (r) => (r.sex === 'female' ? 'Female' : 'Male') },
-                ...COMPONENTS.map(([k, label]) => ({ label: `${label} (of ${max[k]})`, cell: (r) => scores[r.enrollment_id]?.[k] })),
+                ...acts.map((a) => ({ label: `${a.title} (of ${a.max_score})`, cell: (r) => a.scores[r.enrollment_id] ?? '' })),
+                ...COMPONENTS.map(([k, label]) => ({ label: `${label} (of ${maxOf(k)})`, cell: (r) => scoreOf(r.enrollment_id, k) })),
                 { label: 'Initial grade', cell: (r) => (computed(r.enrollment_id) ? hundredths(computed(r.enrollment_id)[0]) : '') },
                 { label: 'Grade', cell: gradeOf },
               ]}

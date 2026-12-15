@@ -135,7 +135,12 @@ pub async fn sheet_view(
     )
     .await?;
     let can_edit = teacher && sheet.as_ref().is_none_or(|s| s.status == "draft");
+    let activities = match &sheet {
+        Some(s) => repo::activities(&app.db, s.id).await?,
+        None => Vec::new(),
+    };
     Ok(SheetView {
+        activities,
         weights: class.weights(),
         quarters: quarters(class.semester, class.periods),
         quarter,
@@ -164,8 +169,8 @@ pub async fn save_sheet(
     }
     check_quarter(&class, quarter)?;
     let w = class.weights();
-    let max = [d.ww_max, d.pt_max, d.qa_max];
     let enrolled = repo::enrolled_ids(&app.db, class.section_id).await?;
+    let (max, totals) = activity_totals(&d, &enrolled)?;
 
     let mut tx = app.db.begin().await?;
     if repo::lock_sheet(&mut tx, offering_id, quarter)
@@ -183,7 +188,10 @@ pub async fn save_sheet(
                 "A learner on the list is no longer enrolled in this class. Reload the page.",
             ));
         }
-        let scores = [e.ww, e.pt, e.qa];
+        let mut scores = [e.ww, e.pt, e.qa];
+        for (k, total) in &totals {
+            scores[*k] = total.get(&e.enrollment_id).copied();
+        }
         for (score, top) in scores.iter().zip(max) {
             if score.is_some_and(|s| s < 0 || s > top) {
                 return Err(bad(
@@ -200,8 +208,64 @@ pub async fn save_sheet(
         };
         repo::upsert_entry(&mut tx, sheet_id, e.enrollment_id, scores, computed).await?;
     }
+    repo::replace_activities(&mut tx, sheet_id, &d.activities).await?;
     tx.commit().await?;
     sheet_view(app, auth, offering_id, quarter).await
+}
+
+/// Learner totals by component index (0 written works, 1 performance tasks).
+type Totals = Vec<(usize, HashMap<i64, i32>)>;
+
+/// The highest possible scores, with those of a component that has activities replaced by
+/// their sum, and each learner's total in such a component: the sum of their scores, or
+/// none until they have a score in it.
+fn activity_totals(d: &dto::SaveSheet, enrolled: &[i64]) -> Result<([i32; 3], Totals)> {
+    let mut max = [d.ww_max, d.pt_max, d.qa_max];
+    let mut totals = Vec::new();
+    if d.activities
+        .iter()
+        .any(|a| !["ww", "pt"].contains(&a.component.as_str()))
+    {
+        return Err(bad(
+            "Activities are for written works and performance tasks",
+        ));
+    }
+    for (k, component) in [(0, "ww"), (1, "pt")] {
+        let activities: Vec<_> = d
+            .activities
+            .iter()
+            .filter(|a| a.component == component)
+            .collect();
+        if activities.is_empty() {
+            continue;
+        }
+        max[k] = activities.iter().map(|a| a.max_score).sum();
+        if max[k] > 10_000 {
+            return Err(bad(
+                "The highest scores of the activities add up to more than 10000",
+            ));
+        }
+        let mut total: HashMap<i64, i32> = HashMap::new();
+        for a in &activities {
+            for s in &a.scores {
+                if !enrolled.contains(&s.enrollment_id) {
+                    return Err(bad(
+                        "A learner on the list is no longer enrolled in this class. Reload the page.",
+                    ));
+                }
+                if s.score < 0 || s.score > a.max_score {
+                    return Err(bad(format!(
+                        "A score in {} is above its highest score of {}, or below zero",
+                        a.title.trim(),
+                        a.max_score
+                    )));
+                }
+                *total.entry(s.enrollment_id).or_default() += s.score;
+            }
+        }
+        totals.push((k, total));
+    }
+    Ok((max, totals))
 }
 
 fn label(class: &Class, quarter: i16) -> String {
@@ -435,7 +499,7 @@ pub async fn my_classes(app: &App, user: &User) -> Result<serde_json::Value> {
         .collect();
     let advisory = repo::advisory(&app.db, user.id, year.id).await?;
     Ok(
-        json!({ "school_year": year.name, "periods": year.periods, "starts_on": year.starts_on, "ends_on": year.ends_on, "classes": classes, "advisory": advisory }),
+        json!({ "school_year": year.name, "periods": year.periods, "starts_on": year.starts_on, "ends_on": year.ends_on, "period_starts": year.period_starts, "classes": classes, "advisory": advisory }),
     )
 }
 
@@ -612,6 +676,75 @@ pub async fn mapping(app: &App) -> Result<Option<serde_json::Value>> {
 
 // Report card
 
+/// One class of the report card, before parts are put under their subject.
+pub struct Graded {
+    pub subject_id: i64,
+    /// The subject this is a part of: id, code and name.
+    pub whole: Option<(i64, String, String)>,
+    pub grades: SubjectGrades,
+}
+
+/// Puts each part (Music, Arts, PE, Health) right under its subject (MAPEH), adding the
+/// subject when the section has no class of its own for it. The subject's grade for a
+/// period is the average of its parts, once every part has one.
+pub fn with_parts(classes: Vec<Graded>) -> Vec<SubjectGrades> {
+    /// A subject and semester that has parts.
+    type Whole = Option<(i64, Option<i16>)>;
+    // A subject with its parts, or a class on its own.
+    let mut out: Vec<(Whole, SubjectGrades, Vec<SubjectGrades>)> = Vec::new();
+    let wholes: Vec<(i64, Option<i16>)> = classes
+        .iter()
+        .filter_map(|c| c.whole.as_ref().map(|w| (w.0, c.grades.semester)))
+        .collect();
+    for c in classes {
+        let semester = c.grades.semester;
+        if let Some((id, code, name)) = c.whole {
+            let key = Some((id, semester));
+            let mut part = c.grades;
+            part.part = true;
+            match out.iter_mut().find(|(k, ..)| *k == key) {
+                Some((_, _, parts)) => parts.push(part),
+                None => out.push((
+                    key,
+                    SubjectGrades {
+                        subject_code: code,
+                        subject_name: name,
+                        semester,
+                        quarters: [None; 4],
+                        final_grade: None,
+                        part: false,
+                    },
+                    vec![part],
+                )),
+            }
+        } else if wholes.contains(&(c.subject_id, semester)) {
+            let key = Some((c.subject_id, semester));
+            match out.iter_mut().find(|(k, ..)| *k == key) {
+                // Listed first by a part: keep the place, take the subject's own details.
+                Some((_, whole, _)) => {
+                    whole.subject_code = c.grades.subject_code;
+                    whole.subject_name = c.grades.subject_name;
+                }
+                None => out.push((key, c.grades, Vec::new())),
+            }
+        } else {
+            out.push((None, c.grades, Vec::new()));
+        }
+    }
+    let mut list = Vec::new();
+    for (key, mut whole, parts) in out {
+        if key.is_some() {
+            for q in 0..4 {
+                let given: Option<Vec<i16>> = parts.iter().map(|p| p.quarters[q]).collect();
+                whole.quarters[q] = given.map(|g| average(&g));
+            }
+        }
+        list.push(whole);
+        list.extend(parts);
+    }
+    list
+}
+
 pub async fn report_card(app: &App, auth: &Auth, enrollment_id: i64) -> Result<ReportCard> {
     let learner = repo::learner(&app.db, enrollment_id)
         .await?
@@ -630,29 +763,38 @@ pub async fn report_card(app: &App, auth: &Auth, enrollment_id: i64) -> Result<R
     } else {
         &["released"]
     };
-    let mut subjects: Vec<(i64, SubjectGrades)> = Vec::new();
+    let mut subjects: Vec<(i64, Graded)> = Vec::new();
     let (grades, attendance) = try_join!(
         repo::grades(&app.db, enrollment_id, section_id, statuses),
         repo::attendance_months(&app.db, enrollment_id, section_id)
     )?;
     for row in grades {
         if subjects.last().is_none_or(|(id, _)| *id != row.offering_id) {
+            let whole = match (row.whole_id, row.whole_code, row.whole_name) {
+                (Some(id), Some(code), Some(name)) => Some((id, code, name)),
+                _ => None,
+            };
             subjects.push((
                 row.offering_id,
-                SubjectGrades {
-                    subject_code: row.subject_code,
-                    subject_name: row.subject_name,
-                    semester: row.semester,
-                    quarters: [None; 4],
-                    final_grade: None,
+                Graded {
+                    subject_id: row.subject_id,
+                    whole,
+                    grades: SubjectGrades {
+                        subject_code: row.subject_code,
+                        subject_name: row.subject_name,
+                        semester: row.semester,
+                        quarters: [None; 4],
+                        final_grade: None,
+                        part: false,
+                    },
                 },
             ));
         }
         if let (Some(q), Some(grade)) = (row.quarter, row.grade) {
-            subjects.last_mut().unwrap().1.quarters[(q - 1) as usize] = Some(grade);
+            subjects.last_mut().unwrap().1.grades.quarters[(q - 1) as usize] = Some(grade);
         }
     }
-    let mut subjects: Vec<SubjectGrades> = subjects.into_iter().map(|(_, s)| s).collect();
+    let mut subjects = with_parts(subjects.into_iter().map(|(_, s)| s).collect());
     for s in &mut subjects {
         let graded: Option<Vec<i16>> = quarters(s.semester, learner.periods)
             .iter()
@@ -663,7 +805,7 @@ pub async fn report_card(app: &App, auth: &Auth, enrollment_id: i64) -> Result<R
     let general = |semester: Option<i16>| {
         let finals: Option<Vec<i16>> = subjects
             .iter()
-            .filter(|s| semester.is_none() || s.semester == semester)
+            .filter(|s| !s.part && (semester.is_none() || s.semester == semester))
             .map(|s| s.final_grade)
             .collect();
         (
@@ -708,6 +850,7 @@ pub async fn records(app: &App, auth: &Auth, student_id: i64) -> Result<Records>
         student,
         school,
         years,
+        prior: crate::repositories::prior::list(&app.db, student_id).await?,
     })
 }
 
@@ -773,6 +916,58 @@ mod unit {
         ] {
             assert_eq!(transmute(initial, passing), grade);
         }
+    }
+
+    #[test]
+    fn mapeh_is_the_average_of_its_parts() {
+        let class = |id: i64, whole: Option<i64>, code: &str, quarters: [Option<i16>; 4]| Graded {
+            subject_id: id,
+            whole: whole.map(|w| (w, "MAPEH".to_string(), "MAPEH".to_string())),
+            grades: SubjectGrades {
+                subject_code: code.into(),
+                subject_name: code.into(),
+                semester: None,
+                quarters,
+                final_grade: None,
+                part: false,
+            },
+        };
+        let card = with_parts(vec![
+            class(1, None, "FIL", [Some(90), None, None, None]),
+            class(2, Some(9), "MUS", [Some(88), Some(90), None, None]),
+            class(3, Some(9), "ARTS", [Some(91), Some(85), None, None]),
+            class(4, None, "MATH", [Some(80), None, None, None]),
+            class(5, Some(9), "PE", [Some(92), None, None, None]),
+            class(6, Some(9), "HEALTH", [Some(89), Some(87), None, None]),
+        ]);
+        let rows: Vec<(&str, bool, [Option<i16>; 4])> = card
+            .iter()
+            .map(|s| (s.subject_code.as_str(), s.part, s.quarters))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("FIL", false, [Some(90), None, None, None]),
+                // (88 + 91 + 92 + 89) / 4 = 90; quarter 2 waits for PE.
+                ("MAPEH", false, [Some(90), None, None, None]),
+                ("MUS", true, [Some(88), Some(90), None, None]),
+                ("ARTS", true, [Some(91), Some(85), None, None]),
+                ("PE", true, [Some(92), None, None, None]),
+                ("HEALTH", true, [Some(89), Some(87), None, None]),
+                ("MATH", false, [Some(80), None, None, None]),
+            ]
+        );
+        // A section that also has a MAPEH class keeps it in its place, graded by the parts.
+        let card = with_parts(vec![
+            class(9, None, "MAPEH 7", [Some(75), None, None, None]),
+            class(2, Some(9), "MUS", [Some(80), None, None, None]),
+            class(3, Some(9), "ARTS", [Some(81), None, None, None]),
+        ]);
+        assert_eq!(card.len(), 3);
+        assert_eq!(
+            (card[0].subject_code.as_str(), card[0].quarters[0]),
+            ("MAPEH 7", Some(81))
+        );
     }
 
     #[test]

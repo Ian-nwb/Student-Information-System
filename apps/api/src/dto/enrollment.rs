@@ -132,6 +132,9 @@ pub struct CompleteDocument {
 
 #[derive(Deserialize)]
 pub struct Filter {
+    /// A column to sort by, with "-" in front for the other way.
+    #[serde(default)]
+    pub sort: String,
     pub school_year_id: Option<i64>,
     #[serde(default)]
     pub status: String,

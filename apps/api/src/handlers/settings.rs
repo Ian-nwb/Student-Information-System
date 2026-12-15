@@ -39,6 +39,8 @@ struct Status {
     setup: SetupStatus,
     email: bool,
     file_storage: bool,
+    /// Whether the Registrar edits subjects, rooms, teaching loads and class schedules.
+    registrar_schedules: bool,
 }
 
 /// What is still missing before the school can use the system.
@@ -48,6 +50,7 @@ pub async fn status(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
         setup: settings::status(&app.db).await?,
         email: email::enabled(&app),
         file_storage: app.config.cloudinary.is_some(),
+        registrar_schedules: settings::registrar_schedules(&app.db).await?,
     }))
 }
 
@@ -140,6 +143,25 @@ pub async fn set_privacy(
     auth.require("settings.manage")?;
     check(&body.0)?;
     service::set_privacy(&app, &auth.user, body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+#[derive(Deserialize)]
+pub struct Switch {
+    on: bool,
+}
+
+/// Gives the Registrar subjects, rooms, teaching loads and class schedules, or takes them back.
+pub async fn set_registrar_schedules(
+    auth: Auth,
+    app: web::Data<App>,
+    body: web::Json<Switch>,
+) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    settings::set_registrar_schedules(&app.db, body.on).await?;
+    let what = if body.on { "on" } else { "off" };
+    crate::repositories::audit::insert(&app.db, auth.user.id, "settings.registrar_schedules", what)
+        .await?;
     Ok(HttpResponse::NoContent().finish())
 }
 

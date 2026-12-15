@@ -15,14 +15,16 @@ function Entries(props) {
     <DataTable
       csv="e-library"
       load={props.load}
+      sort={props.sort}
+      onSort={props.onSort}
       rows={props.rows}
       onSelect={(e) => navigate(`/library/${e.id}`)}
       selectLabel="Open"
       columns={[
-        { label: 'Title', cell: (e) => <><span class="font-medium">{e.title}</span><span class="block text-muted">{e.authors}</span></> },
-        { label: 'Strand', cell: (e) => e.strand },
-        { label: 'School year', cell: (e) => <span class="whitespace-nowrap">{e.school_year}</span> },
-        ...(props.status ? [{ label: 'Status', cell: status }] : []),
+        { label: 'Title', sort: 'title', cell: (e) => <><span class="font-medium">{e.title}</span><span class="block text-muted">{e.authors}</span></> },
+        { label: 'Strand', sort: 'strand', cell: (e) => e.strand },
+        { label: 'School year', sort: 'school_year', cell: (e) => <span class="whitespace-nowrap">{e.school_year}</span> },
+        ...(props.status ? [{ label: 'Status', sort: 'status', cell: status }] : []),
       ]}
       mobile={(e) => (
         <>
@@ -37,7 +39,7 @@ function Entries(props) {
 
 export default function Library() {
   const manages = can('library.manage')
-  const [filter, setFilter] = createSignal({ q: '', strand: '', school_year: '', status: '', page: 1 })
+  const [filter, setFilter] = createSignal({ q: '', strand: '', school_year: '', status: '', sort: '', page: 1 })
   const load = (f) => api(`/library?${new URLSearchParams(f)}`)
   const [list, { refetch }] = createResource(filter, load)
   const [mine, { refetch: refetchMine }] = createResource(() => can('library.submit'), () => api('/library/mine'))
@@ -66,7 +68,7 @@ export default function Library() {
       <Async resource={list} refetch={refetch} rows={(l) => l.rows} empty="No research matches.">
         {(rows) => (
           <>
-            <Entries rows={rows()} load={(page) => load({ ...filter(), page })} status={manages} />
+            <Entries rows={rows()} load={(page) => load({ ...filter(), page })} sort={filter().sort} onSort={(sort) => set({ sort })} status={manages} />
             <Pager total={list.latest.total} size={list.latest.page_size} page={filter().page} onPage={(page) => setFilter({ ...filter(), page })} />
           </>
         )}

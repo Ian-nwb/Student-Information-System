@@ -30,9 +30,13 @@ export const periodList = (periods) => Array.from({ length: periods }, (_, i) =>
 export const partName = (periods, n) => `${periods === 3 ? 'Term' : 'Semester'} ${n}`
 export const partList = (periods) => (periods === 3 ? [1, 2, 3] : [1, 2])
 
-// shortcut: the periods are taken as equal parts of the school year; add their dates to school years when schools need them.
-/** The grading period a date falls in, or the nearest one outside the school year. */
+/**
+ * The grading period a date falls in, or the nearest one outside the school year. Uses the
+ * start days the school set, or else equal parts of the year.
+ */
 export function periodOn(year, today) {
+  const starts = year.period_starts ?? []
+  if (starts.length === year.periods - 1) return 1 + starts.filter((d) => d <= today).length
   const at = (d) => Date.parse(`${d}T00:00:00Z`)
   const part = (at(today) - at(year.starts_on)) / (at(year.ends_on) - at(year.starts_on))
   return Math.min(year.periods, Math.max(1, Math.floor(part * year.periods) + 1))

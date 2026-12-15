@@ -79,6 +79,8 @@ pub struct SheetView {
     pub can_edit: bool,
     pub can_manage: bool,
     pub rows: Vec<SheetRow>,
+    /// The activities behind the written works and performance tasks, if the teacher uses them.
+    pub activities: Vec<crate::dto::academics::Activity>,
 }
 
 /// The Registrar's list: one row per class and quarter.
@@ -204,6 +206,11 @@ pub struct Learner {
 #[derive(sqlx::FromRow)]
 pub struct GradeRow {
     pub offering_id: i64,
+    pub subject_id: i64,
+    /// The whole subject when this one is a part: its id, code and name.
+    pub whole_id: Option<i64>,
+    pub whole_code: Option<String>,
+    pub whole_name: Option<String>,
     pub subject_code: String,
     pub subject_name: String,
     pub semester: Option<i16>,
@@ -219,6 +226,8 @@ pub struct SubjectGrades {
     /// Indexed by quarter 1 to 4.
     pub quarters: [Option<i16>; 4],
     pub final_grade: Option<i16>,
+    /// A part of the subject above it, such as Music under MAPEH; not in the general average.
+    pub part: bool,
 }
 
 #[derive(sqlx::FromRow, Serialize)]
@@ -266,4 +275,6 @@ pub struct Records {
     pub school: super::RecordSettings,
     /// One report card for each school year here, the earliest first.
     pub years: Vec<ReportCard>,
+    /// School years from before this system, typed in by the Registrar.
+    pub prior: Vec<super::prior::PriorRecord>,
 }

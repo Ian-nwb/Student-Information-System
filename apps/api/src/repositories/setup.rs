@@ -11,7 +11,7 @@ use crate::{
 
 // School years
 
-const SCHOOL_YEAR: &str = "SELECT id, name, starts_on, ends_on, is_current, downpayment_centavos, periods, grading_rules_id FROM school_years";
+const SCHOOL_YEAR: &str = "SELECT id, name, starts_on, ends_on, is_current, downpayment_centavos, periods, grading_rules_id, period_starts FROM school_years";
 
 pub async fn school_years(db: &PgPool) -> sqlx::Result<Vec<SchoolYear>> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -31,8 +31,8 @@ pub async fn current_school_year(db: &PgPool) -> sqlx::Result<Option<SchoolYear>
 
 pub async fn insert_school_year(db: &PgPool, y: &dto::SchoolYear) -> sqlx::Result<i64> {
     sqlx::query_scalar(
-        "INSERT INTO school_years (name, starts_on, ends_on, downpayment_centavos, periods, grading_rules_id, is_current) \
-         VALUES ($1, $2, $3, $4, $5, $6, NOT EXISTS (SELECT 1 FROM school_years WHERE is_current)) RETURNING id",
+        "INSERT INTO school_years (name, starts_on, ends_on, downpayment_centavos, periods, grading_rules_id, period_starts, is_current) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, NOT EXISTS (SELECT 1 FROM school_years WHERE is_current)) RETURNING id",
     )
     .bind(y.name.trim())
     .bind(y.starts_on)
@@ -40,13 +40,15 @@ pub async fn insert_school_year(db: &PgPool, y: &dto::SchoolYear) -> sqlx::Resul
     .bind(y.downpayment_centavos)
     .bind(y.periods)
     .bind(y.grading_rules_id)
+    .bind(&y.period_starts)
     .fetch_one(db)
     .await
 }
 
 pub async fn update_school_year(db: &PgPool, id: i64, y: &dto::SchoolYear) -> sqlx::Result<u64> {
     let done = sqlx::query(
-        "UPDATE school_years SET name = $2, starts_on = $3, ends_on = $4, downpayment_centavos = $5, periods = $6, grading_rules_id = $7 WHERE id = $1",
+        "UPDATE school_years SET name = $2, starts_on = $3, ends_on = $4, downpayment_centavos = $5, periods = $6, \
+         grading_rules_id = $7, period_starts = $8 WHERE id = $1",
     )
     .bind(id)
     .bind(y.name.trim())
@@ -55,6 +57,7 @@ pub async fn update_school_year(db: &PgPool, id: i64, y: &dto::SchoolYear) -> sq
     .bind(y.downpayment_centavos)
     .bind(y.periods)
     .bind(y.grading_rules_id)
+    .bind(&y.period_starts)
     .execute(db)
     .await?;
     Ok(done.rows_affected())
@@ -202,7 +205,7 @@ pub async fn set_offered(db: &PgPool, ids: &[i32], strands: Option<&[String]>) -
 
 pub async fn subjects(db: &PgPool, grade_level_id: Option<i32>) -> sqlx::Result<Vec<Subject>> {
     sqlx::query_as(
-        "SELECT id, grade_level_id, code, name, grading_group FROM subjects WHERE $1::int IS NULL OR grade_level_id = $1 \
+        "SELECT id, grade_level_id, code, name, grading_group, part_of FROM subjects WHERE $1::int IS NULL OR grade_level_id = $1 \
          ORDER BY grade_level_id, code",
     )
     .bind(grade_level_id)
@@ -212,7 +215,7 @@ pub async fn subjects(db: &PgPool, grade_level_id: Option<i32>) -> sqlx::Result<
 
 pub async fn subject(db: &PgPool, id: i64) -> sqlx::Result<Option<Subject>> {
     sqlx::query_as(
-        "SELECT id, grade_level_id, code, name, grading_group FROM subjects WHERE id = $1",
+        "SELECT id, grade_level_id, code, name, grading_group, part_of FROM subjects WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(db)
@@ -221,27 +224,37 @@ pub async fn subject(db: &PgPool, id: i64) -> sqlx::Result<Option<Subject>> {
 
 pub async fn insert_subject(db: &PgPool, s: &dto::Subject) -> sqlx::Result<i64> {
     sqlx::query_scalar(
-        "INSERT INTO subjects (grade_level_id, code, name, grading_group) VALUES ($1, $2, $3, $4) RETURNING id",
+        "INSERT INTO subjects (grade_level_id, code, name, grading_group, part_of) VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
     .bind(s.grade_level_id)
     .bind(s.code.trim().to_uppercase())
     .bind(s.name.trim())
     .bind(&s.grading_group)
+    .bind(s.part_of)
     .fetch_one(db)
     .await
 }
 
 pub async fn update_subject(db: &PgPool, id: i64, s: &dto::Subject) -> sqlx::Result<u64> {
     let done =
-        sqlx::query("UPDATE subjects SET grade_level_id = $2, code = $3, name = $4, grading_group = $5 WHERE id = $1")
+        sqlx::query("UPDATE subjects SET grade_level_id = $2, code = $3, name = $4, grading_group = $5, part_of = $6 WHERE id = $1")
             .bind(id)
             .bind(s.grade_level_id)
             .bind(s.code.trim().to_uppercase())
             .bind(s.name.trim())
             .bind(&s.grading_group)
+            .bind(s.part_of)
             .execute(db)
             .await?;
     Ok(done.rows_affected())
+}
+
+/// Whether any subject is a part of `id`.
+pub async fn has_parts(db: &PgPool, id: i64) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM subjects WHERE part_of = $1)")
+        .bind(id)
+        .fetch_one(db)
+        .await
 }
 
 pub async fn rooms(db: &PgPool) -> sqlx::Result<Vec<Room>> {

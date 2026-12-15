@@ -74,8 +74,9 @@ fn check_details(d: &dto::EmployeeDetails) -> Result<Checked> {
         if !(1..=7).contains(&h.day) || hours.iter().any(|other| other.day == h.day) {
             return Err(bad("Give each working day one start and end time"));
         }
-        if h.ends_at <= h.starts_at {
-            return Err(bad("The end of the working day must be after its start"));
+        // An end before the start is the next morning, as for a night guard.
+        if h.ends_at == h.starts_at {
+            return Err(bad("The end of the working day must differ from its start"));
         }
         hours.push(h);
     }
@@ -148,6 +149,27 @@ pub(super) fn minute(t: NaiveTime) -> i32 {
     (t.hour() * 60 + t.minute()) as i32
 }
 
+/// A start and an end time as minutes from the midnight before the start. An end at or before
+/// the start is on the next day, as in a shift from 10 PM to 6 AM.
+pub(super) fn span(start: NaiveTime, end: NaiveTime) -> Span {
+    let (a, b) = (minute(start), minute(end));
+    if b <= a { (a, b + 24 * 60) } else { (a, b) }
+}
+
+/// The break, on the day and on the next, so it counts within a shift that crosses midnight.
+pub(super) fn meals(e: &Employee) -> Vec<Span> {
+    e.break_starts_at
+        .zip(e.break_ends_at)
+        .map(|(a, b)| {
+            let m = (minute(a), minute(b));
+            vec![m, (m.0 + 24 * 60, m.1 + 24 * 60)]
+        })
+        .unwrap_or_default()
+}
+
+/// How long after the time in an entry can still be closed with a time out.
+pub const LONGEST_ENTRY_HOURS: i64 = 16;
+
 pub(super) fn overlap(a: Span, b: Span) -> i32 {
     (a.1.min(b.1) - a.0.max(b.0)).max(0)
 }
@@ -170,7 +192,7 @@ fn minutes(shift: Option<Span>, off: &[Span], worked: &[Span]) -> (i32, i32, i32
     let late = owed((start, first_in));
     let done: i32 = worked.iter().map(|w| owed(*w)).sum();
     let undertime = owed((start, end)) - done - late;
-    let overtime = worked.iter().map(|w| overlap(*w, (end, 24 * 60))).sum();
+    let overtime = worked.iter().map(|w| overlap(*w, (end, 3 * 24 * 60))).sum();
     (late, undertime, overtime)
 }
 
@@ -208,14 +230,16 @@ fn day_record(
     if !counted.is_empty() {
         let worked: Vec<Span> = counted
             .iter()
-            .map(|t| (minute(t.time_in), minute(t.time_out.unwrap_or(t.time_in))))
+            .map(|t| {
+                t.time_out
+                    .map_or((minute(t.time_in), minute(t.time_in)), |out| {
+                        span(t.time_in, out)
+                    })
+            })
             .collect();
-        let meal = e
-            .break_starts_at
-            .zip(e.break_ends_at)
-            .map(|(a, b)| (minute(a), minute(b)));
-        let hours = shift.map(|s| (minute(s.starts_at), minute(s.ends_at)));
-        let mut off: Vec<Span> = meal.into_iter().collect();
+        let hours = shift.map(|s| span(s.starts_at, s.ends_at));
+        let mut off = meals(e);
+        let meal = hours.and_then(|h| off.iter().copied().find(|m| m.0 > h.0 && m.1 < h.1));
         if let Some((hours, half)) = hours.zip(leave.as_ref().and_then(|l| l.half.as_deref())) {
             off.push(half_off(hours, meal, half == "morning"));
         }
@@ -347,7 +371,8 @@ pub async fn my_record(app: &App, user: &User, range: &dto::Range) -> Result<Opt
 
 /// Records a time in or time out with the photo taken at that moment. The time
 /// is when the request arrived, not when the photo finished uploading.
-// shortcut: an entry ends the day it started, support shifts past midnight if a school has night guards on payroll.
+/// A time out closes the open entry of today, or of yesterday for a shift past midnight, as
+/// long as it is within LONGEST_ENTRY_HOURS of the time in.
 pub async fn clock(app: &App, user: &User, time_in: bool, photo: Vec<u8>) -> Result<()> {
     let at = now();
     let (day, time) = (at.date(), at.time().with_nanosecond(0).unwrap_or(at.time()));
@@ -363,13 +388,17 @@ pub async fn clock(app: &App, user: &User, time_in: bool, photo: Vec<u8>) -> Res
         (false, None) => Err(bad("You have not timed in today")),
         _ => Ok(()),
     };
+    let since = at.with_nanosecond(0).unwrap_or(at) - Duration::hours(LONGEST_ENTRY_HOURS);
     // Check before uploading so a double tap does not store a photo.
-    check(repo::open_entry(&app.db, id, day).await?)?;
+    check(repo::open_since(&app.db, id, since).await?)?;
+    if time_in && repo::open_entry(&app.db, id, day).await?.is_some() {
+        return Err(bad("An earlier time in today has no time out. Contact HR."));
+    }
     let photo = storage::put(app, photo, &["image/jpeg", "image/png"]).await?;
     let saved = async {
         let mut tx = app.db.begin().await?;
         repo::lock_employee(&mut tx, id).await?;
-        let open = repo::open_entry(&mut *tx, id, day).await?;
+        let open = repo::open_since(&mut *tx, id, since).await?;
         check(open)?;
         match open {
             Some(entry) => repo::clock_out(&mut tx, entry, time, photo).await?,
@@ -446,10 +475,21 @@ async fn save_entry(
         reason: t.reason.trim(),
         by: actor.id,
     };
-    if manual.time_out.is_some_and(|out| out <= manual.time_in) {
-        return Err(bad("The time out must be after the time in"));
+    if manual.time_out.is_some_and(|out| out == manual.time_in) {
+        return Err(bad("The time out must differ from the time in"));
     }
-    if day.and_time(manual.time_out.unwrap_or(manual.time_in)) > now() {
+    // A time out before the time in is the next morning.
+    let ends = match manual.time_out {
+        Some(out) if out < manual.time_in => (day + Duration::days(1)).and_time(out),
+        Some(out) => day.and_time(out),
+        None => day.and_time(manual.time_in),
+    };
+    if ends - day.and_time(manual.time_in) > Duration::hours(LONGEST_ENTRY_HOURS) {
+        return Err(bad(format!(
+            "A time entry can be at most {LONGEST_ENTRY_HOURS} hours. Check the time in and time out."
+        )));
+    }
+    if ends > now() {
         return Err(bad("The time record cannot be in the future"));
     }
     if day < e.hired_on || e.separated_on.is_some_and(|s| day > s) {
@@ -596,6 +636,22 @@ mod tests {
         assert_eq!(of(false, &[(480, 720)]), (0, 0, 0), "afternoon off");
         assert_eq!(of(false, &[(480, 700)]), (0, 20, 0), "left before noon");
         assert_eq!(half_off((480, 720), None, true), (480, 600));
+    }
+
+    #[test]
+    fn night_shifts_run_into_the_next_morning() {
+        let at = |h| NaiveTime::from_hms_opt(h, 0, 0).unwrap();
+        assert_eq!(span(at(22), at(6)), (1320, 1800));
+        assert_eq!(span(at(8), at(17)), (480, 1020));
+        let of = |worked: &[Span]| minutes(Some((1320, 1800)), &[(1560, 1620)], worked);
+        assert_eq!(
+            of(&[(1320, 1800)]),
+            (0, 0, 0),
+            "10 PM to 6 AM, break at 2 AM"
+        );
+        assert_eq!(of(&[(1335, 1800)]), (15, 0, 0), "late");
+        assert_eq!(of(&[(1320, 1740)]), (0, 60, 0), "left at 5 AM");
+        assert_eq!(of(&[(1320, 1830)]), (0, 0, 30), "stayed until 6:30 AM");
     }
 
     #[test]

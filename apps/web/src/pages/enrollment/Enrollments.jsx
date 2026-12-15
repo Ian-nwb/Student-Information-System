@@ -4,6 +4,7 @@ import { createResource, createSignal, For, Show } from 'solid-js'
 import { Async, Badge, createAction, DataTable, Drawer, Field, formatDate, Message, PageHeader, Pager, when } from '../../components/ui'
 import { api } from '../../lib/api'
 import { DOCUMENT_MODES, KINDS, STATUSES, statusTone } from '../../lib/enrollment'
+import { pickYear, yearIn } from '../../lib/year'
 import { can } from '../../lib/session'
 
 function PeriodForm(props) {
@@ -47,12 +48,12 @@ function PeriodForm(props) {
 export default function Enrollments() {
   const [periods, { refetch: refetchPeriods }] = createResource(() => api('/enrollment/periods'))
   const [lookups] = createResource(() => api('/setup/lookups'))
-  const [filter, setFilter] = createSignal({ year: null, status: '', grade: '', q: '', page: 1 })
+  const [filter, setFilter] = createSignal({ status: '', grade: '', q: '', sort: '', page: 1 })
   const year = () => {
     const all = periods.latest ?? []
-    return all.find((p) => p.id === filter().year) ?? all.find((p) => p.is_open) ?? all.find((p) => p.is_current) ?? all[0]
+    return yearIn(all, () => all.find((p) => p.is_open) ?? all.find((p) => p.is_current) ?? all[0])
   }
-  const load = (f) => api(`/enrollments?school_year_id=${f.year}&status=${f.status}&q=${encodeURIComponent(f.q)}&page=${f.page}${f.grade === '' ? '' : `&grade_level_id=${f.grade}`}`)
+  const load = (f) => api(`/enrollments?school_year_id=${f.year}&status=${f.status}&q=${encodeURIComponent(f.q)}&sort=${f.sort}&page=${f.page}${f.grade === '' ? '' : `&grade_level_id=${f.grade}`}`)
   const query = () => year() && { ...filter(), year: year().id }
   const [list, { refetch }] = createResource(query, load)
   const [editing, setEditing] = createSignal(false)
@@ -83,7 +84,7 @@ export default function Enrollments() {
           <p class="mb-3 text-sm text-muted">{year().name}: {periodText()}</p>
         </Show>
         <div class="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <select class="input" aria-label="School year" onChange={(e) => set({ year: Number(e.currentTarget.value) })}>
+          <select class="input" aria-label="School year" onChange={(e) => { pickYear(periods.latest, Number(e.currentTarget.value)); set({}) }}>
             <For each={periods.latest}>{(p) => <option value={p.id} selected={p.id === year()?.id}>{p.name}</option>}</For>
           </select>
           <select class="input" aria-label="Status" onChange={(e) => set({ status: e.currentTarget.value })}>
@@ -102,15 +103,17 @@ export default function Enrollments() {
               <DataTable
                 csv="enrollment"
                 load={(page) => load({ ...query(), page })}
+                sort={filter().sort}
+                onSort={(sort) => set({ sort })}
                 rows={rows()}
                 columns={[
-                  { label: 'Ref.', cell: (r) => <span class="font-mono tabular-nums">APP-{String(r.id).padStart(6, '0')}</span> },
-                  { label: 'Student', cell: (r) => <A href={`/enrollment/${r.id}`} class="font-medium underline-offset-2 hover:underline">{r.student_name}</A> },
-                  { label: 'Grade', cell: (r) => `${r.grade_level}${r.strand ? ` ${r.strand}` : ''}` },
-                  { label: 'Type', cell: (r) => KINDS[r.kind] },
-                  { label: 'Section', cell: (r) => r.section ?? <span class="text-muted">None</span> },
-                  { label: 'Status', cell: (r) => <Badge tone={statusTone(r.status)}>{STATUSES[r.status]}</Badge> },
-                  { label: 'Submitted', cell: (r) => <span class="tabular-nums">{when(r.submitted_at)}</span> },
+                  { label: 'Ref.', sort: 'ref', cell: (r) => <span class="font-mono tabular-nums">APP-{String(r.id).padStart(6, '0')}</span> },
+                  { label: 'Student', sort: 'student', cell: (r) => <A href={`/enrollment/${r.id}`} class="font-medium underline-offset-2 hover:underline">{r.student_name}</A> },
+                  { label: 'Grade', sort: 'grade', cell: (r) => `${r.grade_level}${r.strand ? ` ${r.strand}` : ''}` },
+                  { label: 'Type', sort: 'type', cell: (r) => KINDS[r.kind] },
+                  { label: 'Section', sort: 'section', cell: (r) => r.section ?? <span class="text-muted">None</span> },
+                  { label: 'Status', sort: 'status', cell: (r) => <Badge tone={statusTone(r.status)}>{STATUSES[r.status]}</Badge> },
+                  { label: 'Submitted', sort: 'submitted', cell: (r) => <span class="tabular-nums">{when(r.submitted_at)}</span> },
                 ]}
                 mobile={(r) => (
                   <A href={`/enrollment/${r.id}`} class="block">

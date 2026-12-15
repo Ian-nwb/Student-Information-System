@@ -178,6 +178,11 @@ pub async fn detail(app: &App, auth: &Auth, id: i64) -> Result<DocumentRequest> 
     {
         r.candidates = repo::candidates(&app.db, number, birthdate).await?;
     }
+    if auth.can("billing.manage")
+        && let Some(student) = r.student_id
+    {
+        r.payable_with = repo::payable(&app.db, student, id).await?;
+    }
     Ok(r)
 }
 
@@ -469,6 +474,56 @@ pub async fn post_batch(
         notify(app, r.id, "Payment posted", &text).await?;
     }
     Ok(number)
+}
+
+/// Cashier records one cash payment for several requests of the same student, under one receipt.
+pub async fn record_cash_together(
+    app: &App,
+    actor: &User,
+    ids: &[i64],
+    note: &str,
+) -> Result<(i64, i64)> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.len() == 1 {
+        return record_cash(app, actor, ids[0], note).await;
+    }
+    if ids.len() > 20 {
+        return Err(bad("Take at most 20 requests in one payment"));
+    }
+    let mut tx = app.db.begin().await?;
+    let mut student = None;
+    let mut made = Vec::new();
+    for &id in &ids {
+        let r = locked(&mut tx, id).await?;
+        check_payable(&r)?;
+        if r.payment_pending {
+            return Err(bad(format!(
+                "{} already has a payment waiting for verification",
+                reference(id)
+            )));
+        }
+        if student.get_or_insert(r.student_id) != &r.student_id || r.student_id.is_none() {
+            return Err(bad("Requests paid together must be for the same student"));
+        }
+        let payment = payments::insert_payment(
+            &mut tx,
+            &payments::NewPayment {
+                paid_for: payments::PaidFor::DocumentRequest(id),
+                method: "onsite",
+                amount_centavos: r.fee_centavos,
+                reference: note.trim(),
+                receipt_file_id: None,
+                submitted_by: actor.id,
+            },
+        )
+        .await?;
+        made.push(payment);
+    }
+    payments::set_batch(&mut tx, &made).await?;
+    let number = post_batch(app, actor, tx, made[0]).await?;
+    Ok((made[0], number))
 }
 
 /// Cashier records the fee paid in cash at the window.

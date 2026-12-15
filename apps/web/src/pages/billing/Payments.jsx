@@ -9,8 +9,8 @@ import PaymentReview from './PaymentReview'
 const TABS = [['pending', 'To verify'], ['posted', 'Posted'], ['rejected', 'Rejected'], ['', 'All']]
 
 export default function Payments() {
-  const [filter, setFilter] = createSignal({ status: 'pending', page: 1 })
-  const load = (f) => api(`/billing/payments?status=${f.status}&page=${f.page}`)
+  const [filter, setFilter] = createSignal({ status: 'pending', sort: '', page: 1 })
+  const load = (f) => api(`/billing/payments?status=${f.status}&sort=${f.sort}&page=${f.page}`)
   const [list, { refetch }] = createResource(filter, load)
   const [reviewing, setReviewing] = createSignal(null)
   const manage = can('billing.manage')
@@ -44,18 +44,21 @@ export default function Payments() {
             <DataTable
               csv="payments"
               load={(page) => load({ ...filter(), page })}
+              sort={filter().sort}
+              onSort={(sort) => setFilter({ ...filter(), sort, page: 1 })}
               rows={rows()}
               onSelect={manage && filter().status === 'pending' ? setReviewing : undefined}
               selectLabel="Review"
               columns={[
-                { label: 'Sent', cell: (p) => <span class="tabular-nums">{when(p.submitted_at)}</span> },
-                { label: 'Student', cell: (p) => <><A href={accountPath(p)} class="underline-offset-2 hover:underline">{p.student_name}</A><span class="block text-xs text-muted">{paidFor(p)}</span></> },
-                { label: 'Method', cell: (p) => METHODS[p.method] },
-                { label: 'Reference', cell: (p) => <span class="font-mono">{p.reference}</span> },
-                { label: 'Amount', cell: (p) => <span class="tabular-nums">{peso(paymentTotal(p))}</span> },
-                { label: 'Status', cell: (p) => <Badge tone={paymentTone(p.status)}>{PAYMENT_STATUSES[p.status]}</Badge> },
+                { label: 'Sent', sort: 'sent', cell: (p) => <span class="tabular-nums">{when(p.submitted_at)}</span> },
+                { label: 'Student', sort: 'student', cell: (p) => <><A href={accountPath(p)} class="underline-offset-2 hover:underline">{p.student_name}</A><span class="block text-xs text-muted">{paidFor(p)}</span></> },
+                { label: 'Method', sort: 'method', cell: (p) => METHODS[p.method] },
+                { label: 'Reference', sort: 'reference', cell: (p) => <span class="font-mono">{p.reference}</span> },
+                { label: 'Amount', sort: 'amount', cell: (p) => <span class="tabular-nums">{peso(paymentTotal(p))}</span> },
+                { label: 'Status', sort: 'status', cell: (p) => <Badge tone={paymentTone(p.status)}>{PAYMENT_STATUSES[p.status]}</Badge> },
                 {
                   label: 'OR no.',
+                  sort: 'receipt',
                   cell: (p) => (p.receipt_number ? <A href={`/receipts/${p.id}`} class="font-mono underline-offset-2 hover:underline">{String(p.receipt_number).padStart(6, '0')}</A> : ''),
                 },
               ]}

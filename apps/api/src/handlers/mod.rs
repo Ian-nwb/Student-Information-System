@@ -24,6 +24,7 @@ mod library;
 mod lms;
 mod notifications;
 pub mod payroll;
+mod prior;
 mod reports;
 mod settings;
 mod setup;
@@ -88,6 +89,10 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
         .route("/settings/records", web::get().to(settings::records))
         .route("/settings/records", web::put().to(settings::set_records))
         .route("/settings/privacy", web::put().to(settings::set_privacy))
+        .route(
+            "/settings/registrar-schedules",
+            web::put().to(settings::set_registrar_schedules),
+        )
         .route("/settings/cover", web::post().to(settings::cover))
         .route("/settings/cover", web::delete().to(settings::remove_cover))
         .route(
@@ -105,6 +110,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
     payroll::configure(cfg);
     academics::configure(cfg);
     checklist::configure(cfg);
+    prior::configure(cfg);
     lms::configure(cfg);
     library::configure(cfg);
     evaluation::configure(cfg);

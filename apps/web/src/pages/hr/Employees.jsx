@@ -89,7 +89,7 @@ function EmployeeForm(props) {
         </div>
 
         <Section title="Work schedule">
-          <p class="text-sm text-muted">Leave both times blank on a rest day. A change also recounts lates and absences already recorded.</p>
+          <p class="text-sm text-muted">Leave both times blank on a rest day. An end earlier than the start is the next morning, as for a night guard on 22:00 to 06:00; the shift belongs to the day it starts. A change also recounts lates and absences already recorded.</p>
           <div class="space-y-2">
             <Index each={WEEK}>
               {(name, i) => (

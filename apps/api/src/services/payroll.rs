@@ -17,7 +17,7 @@ use crate::{
     services::{
         billing::today,
         csv, email,
-        hr::{self, Span, minute, overlap},
+        hr::{self, Span, meals, overlap, span},
     },
 };
 
@@ -67,28 +67,25 @@ fn overtime_rate(monthly: bool, workday: bool, holiday: Option<bool>) -> (&'stat
 /// Minutes of a full scheduled day, without the break.
 fn shift_minutes(e: &Employee, weekday: i16) -> Option<i32> {
     let shift = e.shifts.iter().find(|s| s.day == weekday)?;
-    let meal = e.break_starts_at.zip(e.break_ends_at).map_or(0, |(a, b)| {
-        (b.min(shift.ends_at) - a.max(shift.starts_at))
-            .num_minutes()
-            .max(0)
-    });
-    Some(((shift.ends_at - shift.starts_at).num_minutes() - meal) as i32)
+    let hours = span(shift.starts_at, shift.ends_at);
+    let meal: i32 = meals(e).iter().map(|m| overlap(hours, *m)).sum();
+    Some(hours.1 - hours.0 - meal)
 }
 
-/// Minutes from 10 PM to 6 AM worked within a part of the day, without the break.
+/// Minutes from 10 PM to 6 AM worked within a part of the day, without the break. Minutes
+/// count from the midnight before the time in, so a night shift runs on to the next morning.
 fn night_minutes(e: &Employee, d: &Day, within: Span) -> i32 {
-    let meal = e
-        .break_starts_at
-        .zip(e.break_ends_at)
-        .map_or((0, 0), |(a, b)| (minute(a), minute(b)));
+    let meals = meals(e);
     let both = |a: Span, b: Span| (a.0.max(b.0), a.1.min(b.1));
     d.entries
         .iter()
         .filter(|t| !t.void)
-        .filter_map(|t| Some((minute(t.time_in), minute(t.time_out?))))
-        .flat_map(|worked| [(0, 360), (1320, 1440)].map(|night| both(both(worked, within), night)))
+        .filter_map(|t| Some(span(t.time_in, t.time_out?)))
+        .flat_map(|worked| {
+            [(0, 360), (1320, 1800), (2760, 2880)].map(|night| both(both(worked, within), night))
+        })
         .filter(|s| s.1 > s.0)
-        .map(|s| s.1 - s.0 - overlap(s, meal))
+        .map(|s| s.1 - s.0 - meals.iter().map(|m| overlap(s, *m)).sum::<i32>())
         .sum()
 }
 
@@ -127,15 +124,15 @@ fn work(e: &Employee, days: &[Day], regular: &HashMap<NaiveDate, bool>) -> Work 
             // The night rate goes on top of the full rate of the day, with what the salary already pays.
             let (_, first, after) =
                 overtime_rate(false, minutes.is_some(), regular.get(&d.day).copied());
-            let from = d.ends_at.map_or(0, minute);
-            let night = night_minutes(e, d, (from, 1440)).min(approved);
+            let from = d.starts_at.zip(d.ends_at).map_or(0, |(a, b)| span(a, b).1);
+            let night = night_minutes(e, d, (from, 2880)).min(approved);
             let ninth_hour_on = (approved - 480).clamp(0, night);
             w.night += night;
             w.night_weighted +=
                 (night - ninth_hour_on) as f64 * first + ninth_hour_on as f64 * after;
         }
         if let Some((start, end)) = d.starts_at.zip(d.ends_at) {
-            let night = night_minutes(e, d, (minute(start), minute(end)));
+            let night = night_minutes(e, d, span(start, end));
             w.night += night;
             w.night_weighted += night as f64 * 100.0;
         }
@@ -1390,6 +1387,49 @@ mod tests {
         // Rest day, 10% of 130%. Nothing before 10 PM counts.
         assert_eq!(day(at(21, 0), at(23, 0), 120, false), (60, 1_950));
         assert_eq!(day(at(4, 0), at(7, 0), 180, false), (120, 3_900));
+    }
+
+    #[test]
+    fn night_shift_past_midnight() {
+        // A seven-hour day, so a minute is worth 2.50 x 8 / 7.
+        let mut e = employee("monthly", 2_610_000, 5);
+        let at = |h| NaiveTime::from_hms_opt(h, 0, 0).unwrap();
+        e.shifts
+            .iter_mut()
+            .for_each(|s| (s.starts_at, s.ends_at) = (at(22), at(6)));
+        e.break_starts_at = Some(at(2));
+        e.break_ends_at = Some(at(3));
+        assert_eq!(shift_minutes(&e, e.shifts[0].day), Some(420));
+        let d = Day {
+            day: "2026-11-04".parse().unwrap(),
+            starts_at: Some(at(22)),
+            ends_at: Some(at(6)),
+            holiday: None,
+            leave: None,
+            entries: vec![crate::models::hr::TimeEntry {
+                id: 1,
+                employee_id: 1,
+                day: NaiveDate::MIN,
+                time_in: at(22),
+                time_out: Some(at(7)),
+                has_in_photo: false,
+                has_out_photo: false,
+                void: false,
+                edited_by: None,
+                edited_at: None,
+                edit_reason: String::new(),
+            }],
+            absent: 0.0,
+            incomplete: false,
+            late: 0,
+            undertime: 0,
+            overtime: 60,
+            overtime_approved: Some(60),
+        };
+        let w = work(&e, &[d], &HashMap::new());
+        // Seven hours of night work in the shift; the hour after 6 AM is overtime, not night.
+        assert_eq!(w.night, 420);
+        assert_eq!(of(&run(&e, w, &[], &[]), "night"), 12_000);
     }
 
     #[test]

@@ -763,6 +763,7 @@ async fn history(app: &App, s: &School) -> Result<()> {
                 downpayment_centavos: 500_000,
                 periods: 4,
                 grading_rules_id: 1,
+                period_starts: Vec::new(),
             };
             setup_service::create_school_year(app, &s.admin, year).await?
         }

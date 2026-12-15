@@ -2,7 +2,7 @@
 
 An all-in-one school management system for a small private school, from Nursery to Grade 12 or any part of it (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
-> Status: Phases 1 to 10 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, overtime and night differential, 13th month pay and bonuses, tax-free allowances, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Phase 9 covers maintenance and IT tickets with a queue per department, assignment, comments and notifications. Phase 10 covers CSV download on the data tables, the printable class list, enrollment summary, collection report and ticket summary, and the Owner dashboard. Parents with several children switch between them from the top bar. Built after those phases: correcting student and guardian details, moving students between sections, importing the students a school already has, the account page with a password change, forgotten passwords by email, correcting the email of an account, sortable tables, the demo reset, and the two school colors with a campus photo, grade levels and strands chosen by the school, the preschool checklist, the privacy notice, announcements by email, an email to families when grades are released, and one payment for several document requests. The user guide for every role is in `docs/User-Guide.pdf`. What is left is listed next.
+> Status: Phases 1 to 10 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, overtime and night differential, 13th month pay and bonuses, tax-free allowances, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Phase 9 covers maintenance and IT tickets with a queue per department, assignment, comments and notifications. Phase 10 covers CSV download on the data tables, the printable class list, enrollment summary, collection report and ticket summary, and the Owner dashboard. Parents with several children switch between them from the top bar. Built after those phases: correcting student and guardian details, moving students between sections, importing the students a school already has, the account page with a password change, forgotten passwords by email, correcting the email of an account, sortable tables, the demo reset, and the two school colors with a campus photo, grade levels and strands chosen by the school, the preschool checklist, the privacy notice, announcements by email, an email to families when grades are released, one payment for several document requests online or at the window, dates for each grading period, school years from before the system on Form 137, Excel files for the imports, night shifts past midnight, a switch that lets the Registrar edit schedules, sorting in lists split into pages, and one school year kept across pages, MAPEH graded by its parts, class records kept one column per activity, the year-end tax figures for BIR Form 2316 and the alphalist, and browser tests for the main screens. The user guide for every role is in `docs/User-Guide.pdf`. What is left is listed next.
 
 ## What is still missing
 
@@ -69,6 +69,15 @@ Tests, from `apps/api`. They create temporary databases on the server in `DATABA
 DATABASE_URL=postgres://sis:sis@127.0.0.1:5433/sis cargo test
 ```
 
+Screen tests, from `apps/web`, run in a browser against a running copy of the sample school (seeded with `SEED_PASSWORD`). They sign in as the Owner, Registrar, Cashier, HR, a teacher and a parent, and check sign-in, sorting, the school year bar, the class record, the report card, and that the main pages fit a 360px phone. They change nothing in the database. Each role signs in once per run, since the server allows 20 sign-ins per 10 minutes from one address.
+
+```sh
+npx playwright install chromium   # once
+E2E_URL=http://localhost:8080 SAMPLE_PASSWORD='the-seed-password' npm run test:screens
+```
+
+Set `CHROME_PATH` to use a Chrome or Chromium already on the machine instead of downloading one.
+
 ---
 
 ## Roles
@@ -80,7 +89,7 @@ Access is permission-based, not hard-coded per role. Each role is a named set of
 | Student | Views own schedule, grades, attendance, bills, and class materials. Re-enrolls for the next school year. Requests documents, reads the e-library, answers faculty evaluations, files tickets. |
 | Parent / Guardian | Account created and emailed when the child is registered. Views linked children's enrollment status, attendance, grades, and balance. Pays bills and requests documents. |
 | Faculty | Encodes grades and attendance for assigned classes, posts announcements and materials, submits research to the e-library for Admin approval, views own evaluation results. Advisers also manage their advisory section. |
-| Registrar | Reviews enrollment applications and documents, sets the document submission mode and enrollment period, sets the school-wide payment due dates, locks and releases grades, processes document requests. |
+| Registrar | Reviews enrollment applications and documents, sets the document submission mode and enrollment period, sets the school-wide payment due dates, locks and releases grades, processes document requests. Edits subjects, rooms and class schedules when the Owner or Admin turns that on under School settings. |
 | Cashier | Verifies uploaded payment receipts, records onsite payments, issues official receipts, manages statements of account. |
 | HR / Payroll | Manages employee records, employee attendance per cutoff, leave credits and approvals, and payroll runs and payslips. |
 | Maintenance Staff | Handles facilities tickets (rooms, electrical, plumbing, furniture). |
@@ -141,7 +150,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
   - **Dropped:** the Registrar sets an enrollment period per school year. When it closes, students still in Registered are dropped from the class list and their slots are released.
 - A section cannot take more students than its capacity.
 - Returning students re-enroll from their own portal; their records carry over. A parent with more than one child picks the child from a switcher at the top of every page.
-- Import of existing students (Registrar): a school that moves to this system loads the students it already has from a CSV file, up to 1,000 at a time, with their sections, guardians and what each family has paid so far.
+- Import of existing students (Registrar): a school that moves to this system loads the students it already has from a CSV or Excel (.xlsx) file, up to 1,000 at a time, with their sections, guardians and what each family has paid so far.
   - Every line is checked before anything is saved: the rules of the application form, the section and its free places, and students or LRNs that are repeated or already here. The correct lines are then saved together or not at all.
   - Students come in as Enrolled with the fees of their grade level. What was paid before lowers the balance without using a receipt number, and is left out of the collection report. A school's own student numbers are kept.
   - Good to know:
@@ -164,6 +173,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Grade levels: Nursery, Kinder 1, Kinder 2 (Prep), Grades 1–6, Grades 7–10 (Junior High) and Grades 11–12 (Senior High). Senior High has strands (STEM, ABM, HUMSS, GAS, TVL).
   - Each school ticks the levels it offers under School setup, Grade levels. The others do not show on the application form, in re-enrollment or in new sections; a school with Junior High only turns the rest off. The Senior High strands are chosen the same way. Records already in a level stay.
 - Each school year is graded in four quarters, three terms (the DepEd calendar from 2026-2027) or two semesters. The class records, the Grades page and the report card follow the choice.
+  - The Admin can enter the date each period starts. Pages open on the period in progress; without dates, the school year is split into equal parts.
   - With quarters, Senior High runs two semesters of two quarters each, with an average for each semester. With terms, a Senior High subject runs for one term or the whole year.
   - The choice is fixed once the year has grades or Senior High subjects.
   - Each school year also follows one set of grading rules: the component weights and the initial grade that becomes a 75. DepEd Order 8, s. 2015 is built in and is the default. The set for DepEd Order 15, s. 2026 is provisional, and the Admin can correct it until a grade is submitted under it.
@@ -172,13 +182,13 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - DepEd K-12 grading: Written Works, Performance Tasks, and Quarterly Assessment, weighted per subject group, converted using the DepEd transmutation table. Passing grade is 75.
 - Grade flow: faculty `Draft` → `Submitted` → Registrar `Locked` → `Released`. Students and parents only see a quarter's grades after release. Changes after locking go through the Registrar and are logged. On release, families are notified in the system and by email, with a link to the report card.
 - Each subject has a grading group, which the rules of the school year give its weights. Nursery and Kinder are not given numeric grades.
+- **Subjects graded by part:** a subject can be marked as part of another of the same grade level, as Music, Arts, PE and Health are of MAPEH. Each part is scheduled and has its own class record. The report card and Form 137 list the parts under the subject, whose grade for a period is the average of the parts once all of them have one; the general average counts the subject, not the parts. A section that has classes for the parts does not use the subject's own class record.
 - **Preschool checklist:** the adviser rates each Nursery and Kinder learner on a list of skills every quarter as Beginning, Developing or Consistent, with remarks for the family. It goes adviser `Draft` → `Submitted` → Registrar `Released`, and prints on the report card in place of grades. The Admin edits the skills of each level; a skill taken off the list stays on the cards that already rate it.
 - Report card (SF9) printed or saved as PDF from the browser; families see released quarters only, staff also see locked ones.
-- Shortcut: the class record is the DepEd summary (raw totals per component against the highest possible score), not one column per activity. Add per-activity columns if teachers ask to keep every quiz in the system.
-- Shortcut: MAPEH is graded as one subject, not as four components. Split it if a school needs the component grades on the SF9.
+- The class record is the DepEd summary: raw totals per component against the highest possible score. A teacher can also list each quiz, seatwork or project under written works and performance tasks, with its highest score, and enter the scores in one column per activity. The component's total and highest score are then the sums, added up again by the server when saved. A blank counts as zero once the learner has any score in that component.
 
 ### 3. Attendance management
-- **Students:** daily attendance per section (present, absent, late, excused). The adviser either marks it in the app or imports a CSV. Monthly summary visible to the student and parents.
+- **Students:** daily attendance per section (present, absent, late, excused). The adviser either marks it in the app or imports a CSV or Excel (.xlsx) file. Monthly summary visible to the student and parents.
 - **Employees (daily time record):** every employee (everyone except students) clocks in and out in the app, on their phone or on a shared tablet at the entrance. The browser camera takes a photo at each time in and time out. The time comes from the server (Manila time), not the device clock.
   - No facial recognition and no biometric device. The photo is only a record HR can look at to discourage buddy punching.
   - Photos are stored in Cloudinary as private files, like payment receipts. Only HR and the employee can open them, and they are deleted after a retention period HR sets (Data Privacy Act).
@@ -187,7 +197,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
   - The Admin, HR or the Owner keeps the list of holidays under School setup. Nobody is absent on them, and work on a holiday or rest day counts as overtime.
   - The list can be filled from Google's public calendar of Philippine holidays (no key needed), with a tick for each one to add. Tentative dates, days for Muslim areas only, and special working days start unticked, so compare the list with the Malacañang proclamation for the year.
   - Each holiday is a regular holiday or a special non-working day, which sets the pay for working on it. The import fills this in.
-  - Shortcut: an entry ends the day it started. Support shifts past midnight if a school has night guards on payroll.
+  - Shifts and time entries can run past midnight, such as 10:00 PM to 6:00 AM for a guard. The time out is then on the next day, and night differential and overtime count into the next morning. One entry is at most 16 hours.
   - Shortcut: a new work schedule also recounts past days. Keep schedule history if schools change hours in the middle of a cutoff.
 - **Student CSV import with column mapping:** attendance devices and files use different layouts, so the import screen asks which column holds the student number or LRN, the date, and the status. The adviser can download a template with the section's learners already listed. The mapping is saved and reused next time. Rows that do not match a learner are listed for review instead of being dropped.
 
@@ -214,13 +224,13 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Documents: Form 137 (SF10), certified true copy of SF9, certificate of enrollment, certificate of good moral character, certificate of grades, certificate of graduation.
 - Registrar sets the fee and processing days per document type. A document is offered once its fee is set; 0 means free, and blank stops offering it. A request keeps the fee it was sent with.
 - Several documents can be ticked in one form. Each becomes its own request with its own reference number, since fees and release dates differ.
-- Once approved, two or more can be paid with one QR or bank payment and one uploaded receipt. The Cashier verifies it once, and one official receipt lists each document.
+- Once approved, two or more can be paid with one QR or bank payment and one uploaded receipt. The Cashier verifies it once, and one official receipt lists each document. At the window, the Cashier ticks the student's other unpaid requests when recording cash, for one official receipt as well.
 - **Current students and parents** request from the portal. Flow: `Requested` → `For Payment` → `Processing` → `Ready for Release` → `Released`. Payment uses the same three methods as billing and is verified by the Cashier.
 - **Graduates** have no account. They use the public request form on the landing page: old student number, full name, birthdate, email, contact number, document, and purpose.
   - The Registrar matches the request to the student record. Requests that do not match are rejected with an email.
   - The system emails the reference number, fee, and release date. The graduate pays at the Cashier when claiming the document.
   - Flow: `Requested` → `Verified` → `Processing` → `Ready for Release` → `Released`. An unpaid document cannot be released.
-- The Registrar prints each document from the request, or from the student's enrollment page, and signs it. Form 137 lists every school year in the system with its grades; the certificates are filled in and their wording can be changed before printing.
+- The Registrar prints each document from the request, or from the student's enrollment page, and signs it. Form 137 lists every school year in the system with its grades, after the school years from before the system that the Registrar types in from the old Form 137 or report cards (school, school year, grade level, final grades and general average); the certificates are filled in and their wording can be changed before printing.
   - Who signs, and the DepEd School ID, district, division and region, are under School branding, Printed records.
   - The page warns, without printing it, when the records do not support a document: a graduation with grades missing, or a good moral certificate, since the system keeps no record of conduct.
   - The layout follows the parts of SF10 but is not DepEd's own file. Compare it with the current form before sending one to another school.
@@ -255,6 +265,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
   - 13th month pay, bonuses, and allowances over their limit are tax-free together up to ₱90,000 a year. Only the excess is taxed. HR can change every limit.
   - Shortcut: the taxed excess is added to that cutoff's pay. Spread it over the year if large bonuses are common.
 - **Exports:** payslip (PDF), payroll register (PDF and CSV), bank payroll list (CSV), and monthly remittance summaries for SSS, PhilHealth, and Pag-IBIG (CSV).
+- **Year-end tax:** each employee's approved payrolls of a calendar year, with gross pay, the tax-free part (13th month pay and bonuses up to the limit, tax-free allowances, and the employee's SSS, PhilHealth and Pag-IBIG), taxable pay, the tax due on the annual TRAIN table, the tax withheld, and the amount to collect or refund. HR downloads the alphalist as CSV and prints each employee's Form 2316 figures; employees open their own from My payslips. The figures are copied onto BIR's official forms, which the system does not produce.
 
 ### 7. LMS
 - Faculty post announcements and learning materials (files and links) per class.
@@ -296,7 +307,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - **Maintenance mode (Superadmin):** one switch with an optional message. While it is on, every user except Superadmin sees a maintenance page and API calls return `503`.
 
 ### 12. Reports and export
-- Every data table can be exported to **CSV** with its current filters. Tables shown whole sort by a click on a column heading; lists split into pages keep their own order.
+- Every data table can be exported to **CSV** with its current filters. A click on a column heading sorts the table. Lists split into pages are sorted by the server, so the order runs across every page. A school year picked on one page stays picked on the others until sign-out, with a bar at the top to go back to the current year.
 - Documents are exported to **PDF**: report card (SF9), class list, statement of account, official receipt, payslip, payroll register, enrollment summary, collection report, and ticket summary.
 - Owner dashboard: enrollment count per grade level, collections against receivables, outstanding balances, payroll totals, and open tickets per department.
 - Collections count a payment on the day the Cashier posted it, less the refunds given that day. A report covers up to one year at a time.
@@ -330,7 +341,7 @@ The interface should read like a mature business tool, not a template.
 - **Color:** neutral gray base and the school's two colors (default deep green and gold). The main color carries the menu, headers and main buttons; the second marks one thing at a time. Status colors are used only for statuses.
 - **Surfaces:** flat, 1px borders, 6px radius, no gradients. Shadows only on menus and dialogs.
 - **Icons:** Lucide at one stroke width. No emoji anywhere.
-- **Content:** dense tables with filters and pagination, sorted by heading when shown whole; labels above inputs; side drawers for create and edit. Every list has empty, loading, and error states.
+- **Content:** dense tables with filters and pagination, sorted by heading; labels above inputs; side drawers for create and edit. Every list has empty, loading, and error states.
 - **Motion:** 150ms or less, only for menus, drawers, and state changes.
 
 ---

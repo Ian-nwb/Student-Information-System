@@ -32,6 +32,39 @@ pub struct SaveSheet {
     pub qa_max: i32,
     #[validate(length(max = 200, message = "Too many rows"))]
     pub entries: Vec<Entry>,
+    /// Quizzes, seatwork and projects. A component with activities takes its highest
+    /// score and each learner's total from them.
+    #[serde(default)]
+    #[validate(
+        length(max = 60, message = "A class record has at most 60 activities"),
+        nested
+    )]
+    pub activities: Vec<Activity>,
+}
+
+#[derive(Deserialize, serde::Serialize, Validate)]
+pub struct Activity {
+    /// "ww" or "pt".
+    pub component: String,
+    #[validate(length(min = 1, max = 60, message = "Name each activity, such as Quiz 1"))]
+    pub title: String,
+    #[validate(range(
+        min = 1,
+        max = 1000,
+        message = "The highest score of an activity is 1 to 1000"
+    ))]
+    pub max_score: i32,
+    #[serde(default)]
+    pub scores: Vec<ActivityScore>,
+}
+
+#[derive(Deserialize, serde::Serialize, sqlx::FromRow)]
+pub struct ActivityScore {
+    #[serde(skip_serializing, default)]
+    #[sqlx(default)]
+    pub activity_id: i64,
+    pub enrollment_id: i64,
+    pub score: i32,
 }
 
 #[derive(Deserialize)]

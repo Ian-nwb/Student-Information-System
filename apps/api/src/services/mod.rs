@@ -20,3 +20,4 @@ pub mod setup;
 pub mod storage;
 pub mod tickets;
 pub mod users;
+pub mod year_end;

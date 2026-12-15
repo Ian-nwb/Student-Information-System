@@ -65,6 +65,8 @@ const PayrollLoans = lazy(() => import('./pages/payroll/Loans'))
 const PayrollRates = lazy(() => import('./pages/payroll/Rates'))
 const Payslip = lazy(() => import('./pages/payroll/Payslip'))
 const MyPayslips = lazy(() => import('./pages/payroll/MyPayslips'))
+const YearEnd = lazy(() => import('./pages/payroll/YearEnd'))
+const TaxCertificate = lazy(() => import('./pages/payroll/TaxCertificate'))
 const Announcements = lazy(() => import('./pages/learning/Announcements'))
 const Classes = lazy(() => import('./pages/learning/Classes'))
 const ClassPage = lazy(() => import('./pages/learning/ClassPage'))
@@ -182,6 +184,8 @@ function App() {
         <Route path="/payroll" component={guard(PayrollRuns, 'hr.manage')} />
         <Route path="/payroll/loans" component={guard(PayrollLoans, 'hr.manage')} />
         <Route path="/payroll/rates" component={guard(PayrollRates, 'hr.manage')} />
+        <Route path="/payroll/year-end" component={guard(YearEnd, 'hr.manage')} />
+        <Route path="/payroll/year-end/:employee/:year" component={guard(TaxCertificate)} />
         <Route path="/payroll/:id" component={guard(PayrollRun, 'hr.manage')} />
         <Route path="/hr/leave" component={guard(Leave, 'hr.manage')} />
         <Route path="/hr/employees/:id/leave" component={guard(EmployeeLeave, 'hr.manage')} />

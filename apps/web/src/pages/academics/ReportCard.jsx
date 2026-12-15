@@ -33,7 +33,7 @@ function Grades(props) {
         <For each={props.subjects}>
           {(s) => (
             <tr>
-              <td class="py-1.5 pr-2">{s.subject_name}</td>
+              <td class="py-1.5 pr-2"><span classList={{ 'inline-block pl-4 text-muted': s.part }}>{s.subject_name}</span></td>
               <For each={cols()}>{(q) => <td class="px-1 py-1.5 text-center tabular-nums">{s.quarters[q - 1] ?? ''}</td>}</For>
               <td class="px-1 py-1.5 text-center font-medium tabular-nums">{s.final_grade ?? ''}</td>
               <td class="py-1.5 pl-2">{s.final_grade == null ? '' : s.final_grade >= 75 ? 'Passed' : 'Failed'}</td>

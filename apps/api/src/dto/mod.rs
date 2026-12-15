@@ -57,6 +57,9 @@ pub struct UpdateUser {
 
 #[derive(Deserialize)]
 pub struct UserQuery {
+    /// A column to sort by, with "-" in front for the other way.
+    #[serde(default)]
+    pub sort: String,
     #[serde(default)]
     pub q: String,
     #[serde(default)]
@@ -66,6 +69,9 @@ pub struct UserQuery {
 
 #[derive(Deserialize)]
 pub struct AuditQuery {
+    /// A column to sort by, with "-" in front for the other way.
+    #[serde(default)]
+    pub sort: String,
     pub page: Option<i64>,
     #[serde(default)]
     pub area: String,
@@ -147,6 +153,7 @@ pub mod leave;
 pub mod library;
 pub mod lms;
 pub mod payroll;
+pub mod prior;
 pub mod reports;
 pub mod setup;
 pub mod tickets;

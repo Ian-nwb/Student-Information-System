@@ -3,7 +3,7 @@ import { ChevronLeft, Download } from 'lucide-solid'
 import { createMemo, createResource, createSignal, For, Show } from 'solid-js'
 import Loading from '../../components/Loading'
 import { createAction, Field, Message, PageHeader } from '../../components/ui'
-import { parseCsv } from '../../lib/academics'
+import { readRows } from '../../lib/sheet'
 import { api } from '../../lib/api'
 import { download } from '../../lib/csv'
 import { school } from '../../lib/session'
@@ -70,8 +70,13 @@ export default function ImportStudents() {
     setRows(null)
     const file = input.files[0]
     if (!file) return
-    if (/\.xlsx?$/i.test(file.name)) return setFileError('This is an Excel file. Open it, choose Save As, pick CSV UTF-8, and choose that file here.')
-    const [head = [], ...lines] = parseCsv((await file.text()).replace(/^﻿/, ''))
+    let parsed
+    try {
+      parsed = await readRows(file)
+    } catch (err) {
+      return setFileError(err.message)
+    }
+    const [head = [], ...lines] = parsed
     const heads = head.map(plain)
     const at = COLUMNS.map(([, label, others]) => heads.findIndex((h) => [label, ...others].some((name) => plain(name) === h)))
     const missing = COLUMNS.filter(([, , , optional], i) => at[i] < 0 && !optional).map((c) => c[1])
@@ -100,7 +105,7 @@ export default function ImportStudents() {
         <Show when={lookups.latest} fallback={<Loading />}>
           <section class="panel mb-4 p-4">
             <h2 class="mb-2 font-semibold">1. Prepare the file</h2>
-            <p class="mb-3">Set up the sections and fees of the school year first. Then fill in one line for each student and save it as CSV.</p>
+            <p class="mb-3">Set up the sections and fees of the school year first. Then fill in one line for each student and save it as CSV or Excel (.xlsx).</p>
             <ul class="mb-4 list-disc space-y-1 pl-5 text-sm">
               <li><span class="font-medium">Section</span> is the name only, such as Rizal, and has to exist in the school year.</li>
               <li><span class="font-medium">Student number</span> can stay blank. The system then gives one.</li>
@@ -127,7 +132,7 @@ export default function ImportStudents() {
                   <For each={lookups.latest.school_years}>{(y) => <option value={y.id} selected={y.id === yearId()}>{y.name}</option>}</For>
                 </select>
               </Field>
-              <Field label="CSV file">
+              <Field label="CSV or Excel file">
                 <input class="input" type="file" accept=".csv,text/csv,.xlsx,.xls" disabled={busy()} onClick={(e) => (e.currentTarget.value = '')} onChange={(e) => read(e.currentTarget)} />
               </Field>
             </div>

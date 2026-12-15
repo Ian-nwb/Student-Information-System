@@ -50,8 +50,8 @@ function TypesForm() {
 }
 
 export default function DocumentRequests() {
-  const [filter, setFilter] = createSignal({ status: 'open', q: '', page: 1 })
-  const load = (f) => api(`/document-requests?status=${f.status}&q=${encodeURIComponent(f.q)}&page=${f.page}`)
+  const [filter, setFilter] = createSignal({ status: 'open', q: '', sort: '', page: 1 })
+  const load = (f) => api(`/document-requests?status=${f.status}&q=${encodeURIComponent(f.q)}&sort=${f.sort}&page=${f.page}`)
   const [list, { refetch }] = createResource(filter, load)
   const [editing, setEditing] = createSignal(false)
   const set = (patch) => setFilter({ ...filter(), page: 1, ...patch })
@@ -81,16 +81,18 @@ export default function DocumentRequests() {
             <DataTable
               csv="document-requests"
               load={(page) => load({ ...filter(), page })}
+              sort={filter().sort}
+              onSort={(sort) => set({ sort })}
               rows={rows()}
               columns={[
-                { label: 'Ref.', cell: (r) => <A href={`/document-requests/${r.id}`} class="font-mono whitespace-nowrap underline-offset-2 hover:underline">{docRef(r.id)}</A> },
-                { label: 'Student', cell: (r) => <A href={`/document-requests/${r.id}`} class="font-medium underline-offset-2 hover:underline">{name(r)}</A> },
-                { label: 'Document', cell: (r) => r.document },
-                { label: 'From', cell: from },
-                { label: 'Fee', cell: (r) => <>{feeText(r.fee_centavos)}<Show when={r.fee_centavos > 0}><span class="block text-xs text-muted">{r.paid ? 'Paid' : r.payment_pending ? 'To verify' : 'Unpaid'}</span></Show></> },
-                { label: 'Status', cell: (r) => <Badge tone={requestTone(r.status)}>{REQUEST_STATUSES[r.status]}</Badge> },
-                { label: 'Expected', cell: (r) => (r.ready_on ? <span class="whitespace-nowrap">{formatDate(r.ready_on)}</span> : '') },
-                { label: 'Requested', cell: (r) => when(r.requested_at) },
+                { label: 'Ref.', sort: 'ref', cell: (r) => <A href={`/document-requests/${r.id}`} class="font-mono whitespace-nowrap underline-offset-2 hover:underline">{docRef(r.id)}</A> },
+                { label: 'Student', sort: 'student', cell: (r) => <A href={`/document-requests/${r.id}`} class="font-medium underline-offset-2 hover:underline">{name(r)}</A> },
+                { label: 'Document', sort: 'document', cell: (r) => r.document },
+                { label: 'From', sort: 'from', cell: from },
+                { label: 'Fee', sort: 'fee', cell: (r) => <>{feeText(r.fee_centavos)}<Show when={r.fee_centavos > 0}><span class="block text-xs text-muted">{r.paid ? 'Paid' : r.payment_pending ? 'To verify' : 'Unpaid'}</span></Show></> },
+                { label: 'Status', sort: 'status', cell: (r) => <Badge tone={requestTone(r.status)}>{REQUEST_STATUSES[r.status]}</Badge> },
+                { label: 'Expected', sort: 'expected', cell: (r) => (r.ready_on ? <span class="whitespace-nowrap">{formatDate(r.ready_on)}</span> : '') },
+                { label: 'Requested', sort: 'requested', cell: (r) => when(r.requested_at) },
               ]}
               mobile={(r) => (
                 <A href={`/document-requests/${r.id}`} class="block">

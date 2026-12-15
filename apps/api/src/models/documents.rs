@@ -44,6 +44,16 @@ pub struct DocumentRequest {
     /// Student records that may belong to the graduate, for the Registrar to pick from.
     #[sqlx(skip)]
     pub candidates: Vec<Candidate>,
+    /// Other unpaid requests of the same student, for the Cashier to take in one payment.
+    #[sqlx(skip)]
+    pub payable_with: Vec<Payable>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct Payable {
+    pub id: i64,
+    pub document: String,
+    pub fee_centavos: i64,
 }
 
 #[derive(sqlx::FromRow, Serialize)]

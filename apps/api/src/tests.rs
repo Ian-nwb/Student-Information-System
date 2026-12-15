@@ -330,6 +330,34 @@ async fn school_setup_rules(db: PgPool) {
         call!(srv, POST, "/api/setup/school-years", owner, Some(bad_dates)).0,
         400
     );
+    // Each quarter after the first can be given its start day, in order and within the year.
+    let path = format!("/api/setup/school-years/{sy}");
+    let with = |starts: Value| {
+        let mut y = json!({ "name": "2026-2027", "starts_on": "2026-06-08", "ends_on": "2027-04-02", "downpayment_centavos": 500000 });
+        y["period_starts"] = starts;
+        Some(y)
+    };
+    for starts in [
+        json!(["2026-08-24", "2026-11-02"]),
+        json!(["2026-11-02", "2026-08-24", "2027-01-25"]),
+        json!(["2026-06-08", "2026-11-02", "2027-01-25"]),
+        json!(["2026-08-24", "2026-11-02", "2027-05-01"]),
+    ] {
+        assert_eq!(
+            call!(srv, PUT, &path, owner, with(starts.clone())).0,
+            400,
+            "{starts}"
+        );
+    }
+    let starts = json!(["2026-08-24", "2026-11-02", "2027-01-25"]);
+    assert_eq!(call!(srv, PUT, &path, owner, with(starts.clone())).0, 204);
+    let lookups = call!(srv, GET, "/api/setup/lookups", owner, None::<Value>).1;
+    assert_eq!(lookups["school_years"][0]["period_starts"], starts);
+    assert_eq!(
+        call!(srv, PUT, &path, owner, with(json!([]))).0,
+        204,
+        "back to equal parts"
+    );
 
     let lookups = call!(srv, GET, "/api/setup/lookups", owner, None::<Value>).1;
     assert_eq!(
@@ -3707,6 +3735,394 @@ async fn document_fee_is_paid_once(db: PgPool) {
     assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
 }
 
+/// The school can let the Registrar edit subjects, rooms and schedules, and nothing else of setup.
+#[sqlx::test]
+async fn registrar_can_be_given_schedules(db: PgPool) {
+    let app = start(db, true).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let registrar = invite!(srv, root, "registrar@example.test", "registrar");
+    let room = |name: &str| Some(json!({ "name": name }));
+    let subject = Some(json!({ "grade_level_id": 7, "code": "SCI7", "name": "Science 7" }));
+    let year = Some(
+        json!({ "name": "2031-2032", "starts_on": "2031-06-01", "ends_on": "2032-03-31", "downpayment_centavos": 0 }),
+    );
+    let switch = |on: bool| Some(json!({ "on": on }));
+    assert_eq!(
+        call!(srv, POST, "/api/setup/rooms", registrar, room("Room 1")).0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/settings/registrar-schedules",
+            registrar,
+            switch(true)
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/settings/registrar-schedules",
+            owner,
+            switch(true)
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call!(srv, GET, "/api/settings/status", owner, None::<Value>).1["registrar_schedules"],
+        true
+    );
+    let (status, made, _) = call!(srv, POST, "/api/setup/rooms", registrar, room("Room 1"));
+    assert_eq!(status, 201, "{made}");
+    assert_eq!(
+        call!(srv, POST, "/api/setup/subjects", registrar, subject).0,
+        201
+    );
+    let gone = format!("/api/setup/rooms/{}", made["id"]);
+    assert_eq!(call!(srv, DELETE, &gone, registrar, None::<Value>).0, 204);
+    assert_eq!(
+        call!(srv, POST, "/api/setup/school-years", registrar, year).0,
+        403,
+        "the rest of setup stays with Admin"
+    );
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/settings/registrar-schedules",
+            owner,
+            switch(false)
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call!(srv, POST, "/api/setup/rooms", registrar, room("Room 2")).0,
+        403
+    );
+}
+
+/// Year-end figures for Form 2316 and the alphalist, from approved payrolls only.
+#[sqlx::test]
+async fn year_end_tax(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    crate::seed::add_more(&app).await.unwrap();
+    let srv = service!(app);
+    let hr = sign_in!(srv, "arnel.pascual@example.com", PASSWORD);
+    let teacher = sign_in!(srv, "jose.morales@example.com", PASSWORD);
+    let year: i32 = sqlx::query_scalar(
+        "SELECT extract(year FROM max(ends_on))::int FROM payroll_runs WHERE status IN ('approved', 'released')",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let paid: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT p.employee_id) FROM payslips p JOIN payroll_runs r ON r.id = p.run_id \
+         WHERE r.status IN ('approved', 'released') AND extract(year FROM r.ends_on) = $1",
+    )
+    .bind(year)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            &format!("/api/payroll/year-end?year={year}"),
+            teacher,
+            None::<Value>
+        )
+        .0,
+        403
+    );
+    let (status, data, _) = call!(
+        srv,
+        GET,
+        &format!("/api/payroll/year-end?year={year}"),
+        hr,
+        None::<Value>
+    );
+    assert_eq!(status, 200, "{data}");
+    let rows = data["rows"].as_array().unwrap();
+    assert!(
+        paid > 0 && rows.len() as i64 == paid,
+        "{paid} {}",
+        rows.len()
+    );
+    for r in rows {
+        let n = |k: &str| r[k].as_i64().unwrap();
+        assert_eq!(
+            n("non_taxable"),
+            n("benefits_exempt") + n("allowances") + n("contributions")
+        );
+        assert_eq!(n("taxable"), (n("gross") - n("non_taxable")).max(0));
+        assert_eq!(
+            n("tax_due"),
+            crate::services::year_end::annual_tax(n("taxable"))
+        );
+        assert_eq!(n("difference"), n("tax_due") - n("withheld"));
+    }
+    // The employee sees their own figures, and nobody else's.
+    let own: i64 = sqlx::query_scalar("SELECT e.id FROM employees e JOIN users u ON u.id = e.user_id WHERE u.email = 'jose.morales@example.com'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let other = rows
+        .iter()
+        .map(|r| r["employee_id"].as_i64().unwrap())
+        .find(|id| *id != own)
+        .unwrap();
+    let (status, mine, _) = call!(
+        srv,
+        GET,
+        &format!("/api/payroll/year-end/{own}?year={year}"),
+        teacher,
+        None::<Value>
+    );
+    assert_eq!(
+        (status, mine["rows"].as_array().unwrap().len()),
+        (200, 1),
+        "{mine}"
+    );
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            &format!("/api/payroll/year-end/{other}?year={year}"),
+            teacher,
+            None::<Value>
+        )
+        .0,
+        404
+    );
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            &format!("/api/payroll/year-end/alphalist.csv?year={year}"),
+            hr,
+            None::<Value>
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            &format!("/api/payroll/year-end/alphalist.csv?year={year}"),
+            teacher,
+            None::<Value>
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            "/api/payroll/year-end?year=1999",
+            hr,
+            None::<Value>
+        )
+        .0,
+        400
+    );
+}
+
+/// A class record kept one column per activity: the server adds up the totals itself.
+#[sqlx::test]
+async fn class_record_by_activity(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let teacher = sign_in!(srv, "jose.morales@example.com", PASSWORD);
+    let offering: i64 = sqlx::query_scalar(
+        "SELECT o.id FROM class_offerings o JOIN subjects s ON s.id = o.subject_id JOIN sections c ON c.id = o.section_id \
+         JOIN school_years y ON y.id = c.school_year_id JOIN users u ON u.id = o.teacher_id \
+         WHERE y.is_current AND s.code = 'FIL7' AND u.email = 'jose.morales@example.com' ORDER BY o.id LIMIT 1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let sheet = format!("/api/grade-sheets/{offering}/4");
+    let (_, view, _) = call!(srv, GET, &sheet, teacher, None::<Value>);
+    let (a, b) = (
+        view["rows"][0]["enrollment_id"].clone(),
+        view["rows"][1]["enrollment_id"].clone(),
+    );
+    let body = |quiz: i64, component: &str| {
+        Some(json!({
+            // The totals sent are ignored where there are activities.
+            "ww_max": 1, "pt_max": 1, "qa_max": 50,
+            "entries": [{ "enrollment_id": a, "ww": 1, "pt": 1, "qa": 40 }, { "enrollment_id": b, "ww": null, "pt": null, "qa": null }],
+            "activities": [
+                { "component": "ww", "title": "Quiz 1", "max_score": 20, "scores": [{ "enrollment_id": a, "score": quiz }] },
+                { "component": "ww", "title": "Quiz 2", "max_score": 30, "scores": [{ "enrollment_id": a, "score": 25 }, { "enrollment_id": b, "score": 12 }] },
+                { "component": component, "title": "Task 1", "max_score": 50, "scores": [{ "enrollment_id": a, "score": 44 }] },
+            ],
+        }))
+    };
+    let (status, err, _) = call!(srv, PUT, &sheet, teacher, body(21, "pt"));
+    assert!(
+        status == 400 && err["error"].as_str().unwrap().contains("Quiz 1"),
+        "{status} {err}"
+    );
+    assert_eq!(call!(srv, PUT, &sheet, teacher, body(18, "qa")).0, 400);
+    let (status, view, _) = call!(srv, PUT, &sheet, teacher, body(18, "pt"));
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(
+        (&view["sheet"]["ww_max"], &view["sheet"]["pt_max"]),
+        (&json!(50), &json!(50))
+    );
+    let row = |id: &Value| {
+        view["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["enrollment_id"] == *id)
+            .unwrap()
+            .clone()
+    };
+    // 43 of 50, 44 of 50 and 40 of 50 at 30, 50 and 20 percent is 85.80, a 91.
+    let first = row(&a);
+    assert_eq!(
+        (&first["ww"], &first["pt"], &first["grade"]),
+        (&json!(43), &json!(44), &json!(91))
+    );
+    // The second learner has a quiz but no task yet: a written works total, nothing else.
+    let second = row(&b);
+    assert_eq!(
+        (&second["ww"], &second["pt"], &second["grade"]),
+        (&json!(12), &Value::Null, &Value::Null)
+    );
+    let titles: Vec<&str> = view["activities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Quiz 1", "Quiz 2", "Task 1"]);
+}
+
+/// Lists split into pages sort on the server, by named columns only.
+#[sqlx::test]
+async fn paged_lists_sort_by_heading(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let admin = sign_in!(srv, "teresita.lacson@example.com", PASSWORD);
+    let names = |v: &Value| -> Vec<String> {
+        v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| u["full_name"].as_str().unwrap().to_lowercase())
+            .collect()
+    };
+    let up = names(&call!(srv, GET, "/api/users?sort=name", admin, None::<Value>).1);
+    let down = names(&call!(srv, GET, "/api/users?sort=-name", admin, None::<Value>).1);
+    assert!(up.len() > 3 && up.is_sorted(), "{up:?}");
+    assert!(down.iter().rev().is_sorted(), "{down:?}");
+    assert!(down[0] > up[0]);
+    // Anything else is the usual order, never part of the query.
+    let (status, odd, _) = call!(
+        srv,
+        GET,
+        "/api/users?sort=-name%3B%20DROP%20TABLE%20users",
+        admin,
+        None::<Value>
+    );
+    assert_eq!((status, names(&odd)), (200, up.clone()));
+    for path in [
+        "/api/enrollments?sort=-student",
+        "/api/billing/statements?sort=-balance",
+        "/api/billing/payments?sort=amount",
+        "/api/document-requests?sort=-student",
+        "/api/audit-logs?area=changes&sort=who",
+        "/api/hr/leave?sort=length",
+        "/api/tickets?sort=-priority",
+        "/api/library?sort=title",
+    ] {
+        assert_eq!(call!(srv, GET, path, admin, None::<Value>).0, 200, "{path}");
+    }
+}
+
+/// The Registrar types in school years from before the system; they come with Form 137.
+#[sqlx::test]
+async fn earlier_school_years_on_form_137(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let registrar = sign_in!(srv, "liza.mendoza@example.com", PASSWORD);
+    let cashier = sign_in!(srv, "jocelyn.ramos@example.com", PASSWORD);
+    let student: i64 = sqlx::query_scalar(
+        "SELECT e.student_id FROM enrollments e JOIN school_years y ON y.id = e.school_year_id AND y.is_current \
+         WHERE e.status = 'enrolled' AND e.grade_level_id = 7 ORDER BY e.id LIMIT 1",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let path = format!("/api/students/{student}/prior-records");
+    let record = |average: f64, grade: f64| {
+        Some(json!({
+            "school_name": "Malanday Elementary School", "deped_school_id": "100123", "school_year": "2025-2026",
+            "grade_level_id": 6, "general_average": average, "remarks": "Promoted",
+            "subjects": [{ "subject_name": "Filipino", "final_grade": grade }, { "subject_name": "English", "final_grade": 88 }],
+        }))
+    };
+    assert_eq!(call!(srv, POST, &path, cashier, record(90.0, 91.0)).0, 403);
+    assert_eq!(
+        call!(srv, POST, &path, registrar, record(90.0, 101.0)).0,
+        400
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            "/api/students/999999/prior-records",
+            registrar,
+            record(90.0, 91.0)
+        )
+        .0,
+        404
+    );
+    let (status, made, _) = call!(srv, POST, &path, registrar, record(90.0, 91.0));
+    assert_eq!(status, 201, "{made}");
+    let one = format!("/api/prior-records/{}", made["id"]);
+    assert_eq!(call!(srv, PUT, &one, registrar, record(89.5, 92.0)).0, 204);
+    let records = call!(
+        srv,
+        GET,
+        &format!("/api/students/{student}/records"),
+        registrar,
+        None::<Value>
+    )
+    .1;
+    let prior = &records["prior"][0];
+    assert_eq!(
+        (&prior["grade_level"], &prior["general_average"]),
+        (&json!("Grade 6"), &json!(89.5))
+    );
+    assert_eq!(
+        prior["subjects"],
+        json!([{ "subject_name": "Filipino", "final_grade": 92.0 }, { "subject_name": "English", "final_grade": 88.0 }])
+    );
+    assert_eq!(call!(srv, DELETE, &one, registrar, None::<Value>).0, 204);
+    assert_eq!(
+        call!(srv, GET, &path, registrar, None::<Value>).1,
+        json!([])
+    );
+}
+
 /// Two cashiers take the full balance at once: one receipt, not two.
 #[sqlx::test]
 async fn balance_is_paid_once(db: PgPool) {
@@ -4010,6 +4426,23 @@ async fn time_record_flow(db: PgPool) {
     .await
     .unwrap();
     assert_eq!(left, (0, 1));
+    // A night guard's entry runs past midnight; the next day's entries cannot overlap it.
+    assert_eq!(
+        call!(srv, POST, &add, hr, hours(week(2), "22:00", "06:00")).0,
+        204
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &add,
+            hr,
+            hours(week(2) + chrono::Days::new(1), "05:00", "07:00")
+        )
+        .0,
+        400,
+        "overlaps the night before"
+    );
 }
 
 /// A double tap on time in stores one entry and one photo.
@@ -5024,6 +5457,65 @@ async fn several_documents_are_paid_at_once(db: PgPool) {
         .execute(&db)
         .await;
     assert!(taken.is_err());
+
+    // At the window, the Cashier takes cash for several requests of one student under one receipt.
+    let ask = json!({ "document_type_ids": paid, "purpose": "Scholarship application" });
+    let more: Vec<i64> = call!(srv, POST, &mine, parent, Some(ask)).1["ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i.as_i64().unwrap())
+        .collect();
+    for id in &more {
+        let path = format!("/api/document-requests/{id}/approve");
+        assert_eq!(call!(srv, POST, &path, registrar, Some(json!({}))).0, 204);
+    }
+    let first = format!("/api/document-requests/{}", more[0]);
+    let offered = call!(srv, GET, &first, cashier, None::<Value>).1["payable_with"].clone();
+    assert_eq!(offered.as_array().unwrap().len(), 1, "{offered}");
+    assert_eq!(offered[0]["id"], more[1]);
+    let paid_one = json!({ "reference": "", "with": [ids[0]] });
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &format!("{first}/onsite"),
+            cashier,
+            Some(paid_one)
+        )
+        .0,
+        400,
+        "already paid"
+    );
+    let cash = json!({ "reference": "Cash", "with": [more[1]] });
+    let (status, body, _) = call!(srv, POST, &format!("{first}/onsite"), cashier, Some(cash));
+    assert_eq!(status, 201, "{body}");
+    let receipt = call!(
+        srv,
+        GET,
+        &format!("/api/payments/{}", body["id"]),
+        cashier,
+        None::<Value>
+    )
+    .1;
+    assert_eq!(
+        (
+            receipt["batch"].as_array().unwrap().len(),
+            &receipt["receipt_number"]
+        ),
+        (2, &body["receipt_number"])
+    );
+    for id in &more {
+        let r = call!(
+            srv,
+            GET,
+            &format!("/api/document-requests/{id}"),
+            registrar,
+            None::<Value>
+        )
+        .1;
+        assert_eq!(r["paid"], true);
+    }
 }
 
 /// What was emailed to an "@inbox.local" address, waiting a little for emails sent after the response.

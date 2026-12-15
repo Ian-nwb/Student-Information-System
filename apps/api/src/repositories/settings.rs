@@ -151,3 +151,24 @@ pub async fn set_maintenance(db: &PgPool, on: bool, message: &str) -> sqlx::Resu
         .await?;
     Ok(())
 }
+
+pub async fn registrar_schedules(db: &PgPool) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM role_permissions rp JOIN roles r ON r.id = rp.role_id \
+         WHERE r.key = 'registrar' AND rp.permission_key = 'setup.schedule')",
+    )
+    .fetch_one(db)
+    .await
+}
+
+pub async fn set_registrar_schedules(db: &PgPool, on: bool) -> sqlx::Result<()> {
+    let sql = if on {
+        "INSERT INTO role_permissions (role_id, permission_key) SELECT id, 'setup.schedule' FROM roles \
+         WHERE key = 'registrar' ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM role_permissions WHERE permission_key = 'setup.schedule' \
+         AND role_id = (SELECT id FROM roles WHERE key = 'registrar')"
+    };
+    sqlx::query(sql).execute(db).await?;
+    Ok(())
+}

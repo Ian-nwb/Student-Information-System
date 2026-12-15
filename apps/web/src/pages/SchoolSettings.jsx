@@ -2,7 +2,7 @@ import { A } from '@solidjs/router'
 import { ChevronRight } from 'lucide-solid'
 import { createResource, For, Show } from 'solid-js'
 import Loading from '../components/Loading'
-import { Badge, formatDate, manila, PageHeader } from '../components/ui'
+import { Badge, createAction, formatDate, manila, Message, PageHeader } from '../components/ui'
 import { api } from '../lib/api'
 import { can } from '../lib/session'
 
@@ -48,9 +48,28 @@ const groups = (s) => [
   ]],
 ]
 
+/** Who does what, beyond the roles themselves. */
+function Duties(props) {
+  const { busy, error, run } = createAction()
+  const set = (on) => run(() => api('/settings/registrar-schedules', { method: 'PUT', body: { on } })).then((ok) => (ok ? props.onChange() : undefined))
+  return (
+    <section class="panel">
+      <h2 class="border-b border-line px-4 py-3 font-semibold">Duties</h2>
+      <label class="flex items-start gap-3 px-4 py-3">
+        <input type="checkbox" class="mt-1 size-4 shrink-0 accent-accent" checked={props.on} disabled={busy()} onChange={(e) => set(e.currentTarget.checked)} />
+        <span>
+          <span class="block font-medium">The Registrar edits subjects, rooms, teaching loads and class schedules</span>
+          <span class="block text-sm text-muted">For schools where the Registrar or an academic coordinator makes the schedule. School years, sections, fees and grading rules stay with the Admin and Owner.</span>
+        </span>
+      </label>
+      <div class="px-4 pb-3 empty:hidden"><Message tone="danger">{error()}</Message></div>
+    </section>
+  )
+}
+
 /** Admin and Owner: everything a school fills in, what is still missing, and where to set it. */
 export default function SchoolSettings() {
-  const [status] = createResource(() => api('/settings/status'))
+  const [status, { refetch }] = createResource(() => api('/settings/status'))
   const left = () => groups(status.latest).flatMap(([, lines]) => lines).filter(([, state]) => state === MISSING || state === CHECK).length
   return (
     <div class="max-w-3xl">
@@ -92,6 +111,7 @@ export default function SchoolSettings() {
                 </section>
               )}
             </For>
+            <Duties on={status.latest.registrar_schedules} onChange={refetch} />
           </div>
         </Show>
       </Show>

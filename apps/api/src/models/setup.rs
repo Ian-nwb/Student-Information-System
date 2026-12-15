@@ -12,6 +12,8 @@ pub struct SchoolYear {
     /// Graded in four quarters, three terms or two semesters.
     pub periods: i16,
     pub grading_rules_id: i32,
+    /// The day each period after the first starts; empty for equal parts of the year.
+    pub period_starts: Vec<NaiveDate>,
 }
 
 #[derive(sqlx::FromRow, Serialize)]
@@ -63,6 +65,8 @@ pub struct Subject {
     pub code: String,
     pub name: String,
     pub grading_group: String,
+    /// The subject this is a part of, such as MAPEH for Music.
+    pub part_of: Option<i64>,
 }
 
 #[derive(sqlx::FromRow, Serialize)]

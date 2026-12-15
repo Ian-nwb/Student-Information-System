@@ -1,4 +1,5 @@
 import { createRoot, createSignal } from 'solid-js'
+import { clearYear } from './year'
 import { api, watchStatus } from './api'
 
 export const { me, setMe, school, setSchool, bootError, setBootError } = createRoot(() => {
@@ -76,6 +77,7 @@ export async function boot() {
 
 export async function signOut() {
   await api('/auth/logout', { method: 'POST' })
+  clearYear()
   setMe(null)
 }
 

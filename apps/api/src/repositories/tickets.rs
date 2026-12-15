@@ -19,6 +19,24 @@ pub async fn list(
     offset: i64,
 ) -> sqlx::Result<(Vec<Ticket>, i64)> {
     let q = format!("%{}%", f.q.trim().replace(['%', '_', '\\'], " "));
+    let order = super::order_by(
+        &f.sort,
+        &[
+            ("ticket", "t.id"),
+            ("location", "t.location"),
+            ("department", "t.department"),
+            (
+                "priority",
+                "array_position(ARRAY['low', 'normal', 'high', 'urgent'], t.priority)",
+            ),
+            ("filed_by", "f.full_name"),
+            ("assigned_to", "a.full_name"),
+            ("filed", "t.created_at"),
+            ("status", "t.status"),
+        ],
+        "t.status IN ('resolved', 'closed'), array_position(ARRAY['urgent', 'high', 'normal', 'low'], t.priority), t.created_at",
+        "t.id",
+    );
     let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM tickets t WHERE {MATCHES}"
     )))
@@ -28,8 +46,7 @@ pub async fn list(
     .fetch_one(db)
     .await?;
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{TICKET} WHERE {MATCHES} ORDER BY t.status IN ('resolved', 'closed'), \
-         array_position(ARRAY['urgent', 'high', 'normal', 'low'], t.priority), t.created_at LIMIT $4 OFFSET $5"
+        "{TICKET} WHERE {MATCHES} ORDER BY {order} LIMIT $4 OFFSET $5"
     )))
     .bind(departments)
     .bind(&f.status)

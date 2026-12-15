@@ -18,6 +18,9 @@ pub struct NewTicket {
 
 #[derive(Deserialize)]
 pub struct Filter {
+    /// A column to sort by, with "-" in front for the other way.
+    #[serde(default)]
+    pub sort: String,
     /// Empty for every department the user handles.
     #[serde(default)]
     pub department: String,

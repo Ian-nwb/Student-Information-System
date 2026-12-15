@@ -153,12 +153,26 @@ pub async fn requests(
     db: &PgPool,
     status: &str,
     q: &str,
+    sort: &str,
     limit: i64,
     offset: i64,
 ) -> sqlx::Result<(Vec<LeaveRequest>, i64)> {
+    let order = super::order_by(
+        sort,
+        &[
+            ("employee", "u.full_name"),
+            ("leave", "t.name"),
+            ("dates", "r.starts_on"),
+            ("length", "c.days"),
+            ("filed", "r.filed_at"),
+            ("status", "r.status"),
+        ],
+        "r.filed_at DESC, r.id DESC",
+        "r.id DESC",
+    );
     const WHERE: &str = "($1 = '' OR r.status = $1) AND ($2 = '' OR strpos(lower(u.full_name || ' ' || e.employee_number), lower($2)) > 0)";
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{REQUEST} WHERE {WHERE} ORDER BY r.filed_at DESC, r.id DESC LIMIT $3 OFFSET $4"
+        "{REQUEST} WHERE {WHERE} ORDER BY {order} LIMIT $3 OFFSET $4"
     )))
     .bind(status)
     .bind(q)
