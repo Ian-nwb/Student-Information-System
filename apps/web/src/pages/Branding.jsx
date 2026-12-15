@@ -1,9 +1,28 @@
+import { ArrowLeft, ArrowRight } from 'lucide-solid'
 import { createResource, createSignal, For, Show } from 'solid-js'
 import Loading from '../components/Loading'
 import School from '../components/School'
 import { createAction, Field, Message, PageHeader } from '../components/ui'
 import { api } from '../lib/api'
 import { loadSchool, school } from '../lib/session'
+
+/** A photo no wider than 1920 pixels, as a JPG, so the page loads quickly. Smaller files go as they are. */
+async function shrink(file) {
+  const WIDTH = 1920
+  try {
+    const bitmap = await createImageBitmap(file)
+    if (bitmap.width <= WIDTH && file.size <= 1024 * 1024) return file
+    const scale = Math.min(1, WIDTH / bitmap.width)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(bitmap.width * scale)
+    canvas.height = Math.round(bitmap.height * scale)
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.85))
+    return blob && blob.size < file.size ? new File([blob], 'photo.jpg', { type: 'image/jpeg' }) : file
+  } catch {
+    return file
+  }
+}
 
 /** Who signs Form 137 and the certificates, and how DepEd knows the school. */
 function PrintedRecords() {
@@ -68,10 +87,22 @@ export default function Branding() {
   const upload = (e, kind, success) => {
     const input = e.currentTarget
     if (!input.files.length) return
-    const form = new FormData()
-    form.append('file', input.files[0])
-    run(() => api(`/settings/${kind}`, { method: 'POST', form }), success).then(() => (input.value = ''))
+    const file = input.files[0]
+    run(async () => {
+      const form = new FormData()
+      form.append('file', kind === 'cover' ? await shrink(file) : file)
+      await api(`/settings/${kind}`, { method: 'POST', form })
+    }, success).then(() => (input.value = ''))
   }
+
+  /** Swaps a photo with the one before or after it. */
+  const move = (i, by) => {
+    const urls = [...school().cover_urls]
+    ;[urls[i], urls[i + by]] = [urls[i + by], urls[i]]
+    run(() => api('/settings/cover/order', { method: 'PUT', body: { urls } }), 'Order saved.')
+  }
+  const place = (i) => (i === 0 ? 'Shown first' : i === 1 ? 'Also beside the sign-in form' : `Shown ${ordinal(i + 1)}`)
+  const ordinal = (n) => `${n}${n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'}`
 
   return (
     <>
@@ -91,14 +122,19 @@ export default function Branding() {
               <For each={school().cover_urls}>
                 {(url, i) => (
                   <li>
-                    <img src={url} alt={`Photo ${i() + 1}`} class="h-32 w-full rounded-md object-cover" />
-                    <button type="button" class="btn mt-2" disabled={busy()} aria-label={`Remove photo ${i() + 1}`} onClick={() => run(() => api(`/settings/cover?url=${encodeURIComponent(url)}`, { method: 'DELETE' }), 'Photo removed.')}>Remove</button>
+                    <img src={url} alt={`Photo ${i() + 1}`} class="h-32 w-full rounded-md border border-line object-cover" />
+                    <p class="mt-1 text-sm text-muted">{place(i())}</p>
+                    <div class="mt-2 flex flex-wrap gap-2">
+                      <button type="button" class="btn" disabled={busy() || i() === 0} aria-label={`Move photo ${i() + 1} earlier`} onClick={() => move(i(), -1)}><ArrowLeft size={16} aria-hidden="true" />Earlier</button>
+                      <button type="button" class="btn" disabled={busy() || i() === school().cover_urls.length - 1} aria-label={`Move photo ${i() + 1} later`} onClick={() => move(i(), 1)}>Later<ArrowRight size={16} aria-hidden="true" /></button>
+                      <button type="button" class="btn" disabled={busy()} aria-label={`Remove photo ${i() + 1}`} onClick={() => run(() => api(`/settings/cover?url=${encodeURIComponent(url)}`, { method: 'DELETE' }), 'Photo removed.')}>Remove</button>
+                    </div>
                   </li>
                 )}
               </For>
             </ul>
           </Show>
-          <Field label="Add a photo" hint="Wide photos, up to 8 MB each and 8 in all. The front page shows them in turn, and the second one is beside the sign-in form.">
+          <Field label="Add a photo" hint="Wide photos, up to 8 MB each and 8 in all. Large photos are made smaller before they are sent. The front page shows them in turn, in the order above.">
             <input class="input" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy() || school().cover_urls.length >= 8} onChange={(e) => upload(e, 'cover', 'Photo added.')} />
           </Field>
         </div>

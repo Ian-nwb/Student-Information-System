@@ -1,5 +1,7 @@
 # Student Information System
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Ian-nwb/Student-Information-System)
+
 An all-in-one school management system for a small private school, from Nursery to Grade 12 or any part of it (DepEd K-12 curriculum, no college). It covers enrollment, academics, attendance, billing, registrar services, HR and payroll, a light LMS, an e-library, facilities and IT ticketing, and role-based administration in one application.
 
 > Status: Phases 1 to 10 are built. Phase 1 covers sign-in, roles and permissions, user management, audit log, notifications, branding, maintenance mode, and the landing page. Phase 2 covers school years, sections with capacity and advisers, subjects, rooms, class schedules with clash checks, teaching loads, fees, and the faculty timetable. Phase 3 covers the public application with consent, document uploads, Registrar review and registration into sections, parent and student accounts, the enrollment period with auto-drop, re-enrollment from the portal, and class lists. Phase 4 covers payment due dates, statements of account, QR / bank / onsite payments with receipt verification, official receipts, and moving students to Enrolled once the downpayment is posted, plus scholarships and discounts, withdrawals with a refund policy, refunds, due-date reminders, and receipt wording each school sets. Phase 5 covers class records with the DepEd computation, the Draft / Submitted / Locked / Released grade flow, adviser attendance with CSV import and a downloadable template, and the SF9 report card for families and staff. Phase 6 covers document requests from the portal and from graduates on the public page, fees paid through the same Cashier queue and receipts, and tracking up to release. Phase 7 covers employee records, time in and out with a camera photo, HR review and corrections, holidays, leave credits, filing and approval, and semi-monthly payroll with Owner approval, payslips, overtime and night differential, 13th month pay and bonuses, tax-free allowances, loans, editable contribution and tax tables, and bank and remittance files. Phase 8 covers class pages with announcements, files and links, school announcements, the e-library with Admin review, and anonymous faculty evaluation. Phase 9 covers maintenance and IT tickets with a queue per department, assignment, comments and notifications. Phase 10 covers CSV download on the data tables, the printable class list, enrollment summary, collection report and ticket summary, and the Owner dashboard. Parents with several children switch between them from the top bar. Built after those phases: correcting student and guardian details, moving students between sections, importing the students a school already has, the account page with a password change, forgotten passwords by email, correcting the email of an account, sortable tables, the demo reset, and the two school colors with a campus photo, grade levels and strands chosen by the school, the preschool checklist, the privacy notice, announcements by email, an email to families when grades are released, one payment for several document requests online or at the window, dates for each grading period, school years from before the system on Form 137, Excel files for the imports, night shifts past midnight, a switch that lets the Registrar edit schedules, sorting in lists split into pages, and one school year kept across pages, MAPEH graded by its parts, class records kept one column per activity, the year-end tax figures for BIR Form 2316 and the alphalist, browser tests for the main screens, and work schedules kept with the date each one starts. The user guide for every role is in `docs/User-Guide.pdf`. What is left is listed next.
@@ -300,7 +302,7 @@ Every employee (Faculty, Registrar, Cashier, HR, Maintenance, IT, Admin) also ha
 - Whoever filed a ticket can withdraw it while it is open, and close it or send it back once it is resolved. Closing without work needs a reason.
 
 ### 11. Administration
-- **School setup (Admin):** school years, grade levels, sections, subjects, schedules, teaching loads, fee schedules, payment details (QR image and bank account), branding (school name, logo, up to 8 campus photos, address, and two colors: a dark main one under white text and a light second one under dark text).
+- **School setup (Admin):** school years, grade levels, sections, subjects, schedules, teaching loads, fee schedules, payment details (QR image and bank account), branding (school name, logo, up to 8 campus photos in the order the Owner or Admin sets, address, and two colors: a dark main one under white text and a light second one under dark text).
 - **Users (Superadmin):** create, deactivate, and reset users; correct a name or email; assign roles; view the audit log. A new email ends the old password and sessions and sends a new link.
 - **Forgotten passwords:** the sign-in page emails a link that works once and expires in an hour, when email is set up. For a student without an email it goes to the guardian. The current password works until the link is used, and the page answers the same whether or not the account exists.
 - **My account (everyone):** see the name, email and roles on the account, and change the password with the current one. Other devices are signed out, and the user is notified.
@@ -396,9 +398,9 @@ apps/
   web/                    # SolidJS (package.json)
     src/
       pages/  components/  lib/
+render.yaml               # Render Blueprint, used by the Deploy to Render button
 infra/
   docker/                 # Dockerfile, local compose.yml
-  render.yaml             # Render Blueprint
   backup.sh               # Saves a copy of a database and checks it
 docs/
   Information-System-Template.md
@@ -463,9 +465,10 @@ erDiagram
 
 The steps for a new school, and how to back up, restore and update one, are in `docs/Setup-and-Backup.md`.
 
-- **App:** Render web service built from `infra/docker/Dockerfile`. Create it as a Blueprint with the Blueprint Path set to `infra/render.yaml`.
+- **App:** Render web service built from `infra/docker/Dockerfile`, in Singapore. Choose **Deploy to Render** at the top of this page, or create a Blueprint from this repository in Render; both read `render.yaml`. Render then asks for the variables below that it cannot fill in. `JWT_SECRET` is made for you.
+- On Render's free plan the app sleeps after about 15 minutes without visits and takes up to a minute to wake. Render may also block outgoing email on free services; if password and notice emails do not arrive, move to a paid plan.
 - **Database:** hosted PostgreSQL such as Neon or Aiven (connection string with `sslmode=require`).
-- **Files:** Cloudinary.
+- **Files:** Cloudinary. Without it the logo and campus photos are kept in the database and served at `/api/public/images/{id}`; photos are made smaller in the browser first, to 1920 pixels wide. Enrollment documents, receipts and other private files still need Cloudinary in production.
 - **Email:** Gmail SMTP using an app password.
 - Migrations run on startup, and the first Superadmin is created from the `SEED_SUPERADMIN_*` variables if none exists.
 - Environment variables (see `apps/api/.env.example`):

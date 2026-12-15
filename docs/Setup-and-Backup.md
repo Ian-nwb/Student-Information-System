@@ -17,7 +17,7 @@ The database steps below were tried on PostgreSQL 16, on a copy of the sample sc
 
 ### 2. Start the app
 
-1. In Render, create a Blueprint and set its path to `infra/render.yaml`. If another school already uses the Blueprint in the same Render account, create a Docker web service by hand instead, with the Dockerfile path `infra/docker/Dockerfile`, the root of the repository as the context, and the variables listed in `infra/render.yaml`.
+1. Choose **Deploy to Render** at the top of the README, or in Render create a Blueprint from this repository; both read `render.yaml`. If another school already uses the Blueprint in the same Render account, create a Docker web service by hand instead, with the Dockerfile path `infra/docker/Dockerfile`, the root of the repository as the context, and the variables listed in `render.yaml`.
 2. Fill in the variables. The README explains each one.
    - `APP_ENV` must be `production`. `development` lets anyone sign in without a password.
    - `JWT_SECRET` must be new for each school: `openssl rand -hex 32`.

@@ -107,7 +107,11 @@ fn image_extension(bytes: &[u8]) -> Option<&'static str> {
 
 pub async fn upload_logo(app: &App, actor: &User, bytes: Vec<u8>) -> Result<String> {
     let url = upload_public(app, bytes).await?;
+    let before = settings::get(&app.db).await?.logo_url;
     settings::set_logo(&app.db, &url).await?;
+    if let Some(old) = before {
+        settings::drop_image(&app.db, &old).await?;
+    }
     audit::insert(&app.db, actor.id, "settings.logo", &url).await?;
     Ok(url)
 }
@@ -120,6 +124,7 @@ pub async fn upload_cover(app: &App, actor: &User, bytes: Vec<u8>) -> Result<Str
     }
     let url = upload_public(app, bytes).await?;
     if !settings::add_cover(&app.db, &url, COVERS_MAX as i32).await? {
+        settings::drop_image(&app.db, &url).await?;
         return Err(full());
     }
     audit::insert(&app.db, actor.id, "settings.cover", &url).await?;
@@ -130,18 +135,34 @@ pub async fn remove_cover(app: &App, actor: &User, url: &str) -> Result<()> {
     if !settings::remove_cover(&app.db, url).await? {
         return Err(AppError::NotFound);
     }
+    settings::drop_image(&app.db, url).await?;
     audit::insert(&app.db, actor.id, "settings.cover", "removed").await?;
     Ok(())
 }
 
-/// Stores an image anyone may see, and returns its address.
+pub async fn order_covers(app: &App, actor: &User, urls: &[String]) -> Result<()> {
+    if !settings::order_covers(&app.db, urls).await? {
+        return Err(AppError::BadRequest(
+            "The photos changed. Reload the page and try again.".into(),
+        ));
+    }
+    audit::insert(&app.db, actor.id, "settings.cover", "reordered").await?;
+    Ok(())
+}
+
+/// Stores an image anyone may see, and returns its address: on Cloudinary when it is
+/// set up, otherwise in the database.
 async fn upload_public(app: &App, bytes: Vec<u8>) -> Result<String> {
     let extension = image_extension(&bytes)
         .ok_or_else(|| AppError::BadRequest("Upload a PNG, JPG or WebP image".into()))?;
     let Some(cloud) = &app.config.cloudinary else {
-        return Err(AppError::BadRequest(
-            "File storage is not configured. Add the Cloudinary keys.".into(),
-        ));
+        let content_type = if extension == "jpg" {
+            "image/jpeg".to_string()
+        } else {
+            format!("image/{extension}")
+        };
+        let id = settings::add_image(&app.db, &content_type, &bytes).await?;
+        return Ok(format!("{}{id}", settings::IMAGES));
     };
     let timestamp = chrono::Utc::now().timestamp();
     let signature = storage::sign(

@@ -18,8 +18,8 @@ const groups = (s) => [
     ['School name', done(s.school_name), 'On every page, receipt and printed record.', '/branding'],
     ['Address', done(s.address), 'On receipts, certificates and the first page.', '/branding'],
     ['Contact email and number', done(s.contact), 'How families reach the school.', '/branding'],
-    ['Logo', done(s.logo), 'In the menu and on printed records. Needs file storage.', '/branding'],
-    ['Photos of the campus', done(s.cover, OPTIONAL), 'Shown in turn on the first page. Stock photos are shown without any. Needs file storage.', '/branding'],
+    ['Logo', done(s.logo), 'In the menu and on printed records.', '/branding'],
+    ['Photos of the campus', done(s.cover, OPTIONAL), 'Shown in turn on the first page. Stock photos are shown without any.', '/branding'],
     ['School head and Registrar', done(s.signatories), 'They sign Form 137 and the certificates.', '/branding'],
     ['Privacy notice', done(s.privacy_notice, CHECK), s.privacy_notice ? 'Linked from every form that asks for consent.' : 'Families see a draft. Check it, correct it, then approve it.', '/school-settings/privacy'],
     ['DepEd School ID', done(s.deped_school_id), 'On Form 137.', '/branding'],
@@ -44,7 +44,7 @@ const groups = (s) => [
   ]],
   ['Connected services', [
     ['Email', done(s.email), s.email ? 'The SMTP settings are filled in. To test them, ask for a new password with your own email.' : 'Password links and notices are not sent. IT adds the SMTP settings on the server.'],
-    ['File storage', done(s.file_storage), s.file_storage ? 'The Cloudinary keys are filled in. To test them, upload the logo.' : 'Files cannot be uploaded. IT adds the Cloudinary keys on the server.'],
+    ['File storage', done(s.file_storage), s.file_storage ? 'The Cloudinary keys are filled in. To test them, upload the logo.' : 'The logo and campus photos are kept in the database. Documents and other files cannot be uploaded until IT adds the Cloudinary keys on the server.'],
   ]],
 ]
 

@@ -3809,6 +3809,117 @@ async fn registrar_can_be_given_schedules(db: PgPool) {
     );
 }
 
+/// Without Cloudinary, even in production, the logo and campus photos are kept in the
+/// database; the owner orders and removes the photos.
+#[sqlx::test]
+async fn campus_photos_without_cloudinary(db: PgPool) {
+    let app = start(db.clone(), false).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let registrar = invite!(srv, root, "registrar@example.test", "registrar");
+    let png = |n: u8| {
+        [
+            &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..],
+            &[n; 32],
+        ]
+        .concat()
+    };
+    macro_rules! send {
+        ($who:expr, $kind:expr, $bytes:expr) => {{
+            let boundary = "XBOUNDARYX";
+            let mut body = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .into_bytes();
+            body.extend_from_slice($bytes);
+            body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+            let mut req = test::TestRequest::post()
+                .uri(&format!("/api/settings/{}", $kind))
+                .insert_header(("content-type", format!("multipart/form-data; boundary={boundary}")))
+                .set_payload(body);
+            if let Some(c) = &$who {
+                req = req.cookie(Cookie::clone(c));
+            }
+            let res = test::call_service(&srv, req.to_request()).await;
+            let status = res.status().as_u16();
+            let body: Value = serde_json::from_slice(&test::read_body(res).await).unwrap_or(Value::Null);
+            (status, body)
+        }};
+    }
+    assert_eq!(send!(registrar, "cover", &png(9)).0, 403);
+    let mut urls = Vec::new();
+    for n in 1..=3 {
+        let (status, body) = send!(owner, "cover", &png(n));
+        assert_eq!(status, 200, "{body}");
+        urls.push(body["url"].as_str().unwrap().to_string());
+    }
+    assert!(urls[0].starts_with("/api/public/images/"));
+    // Anyone may see them, as on the front page.
+    let res = test::call_service(&srv, test::TestRequest::get().uri(&urls[1]).to_request()).await;
+    assert_eq!(res.status().as_u16(), 200);
+    assert_eq!(res.headers().get("content-type").unwrap(), "image/png");
+    assert_eq!(test::read_body(res).await.to_vec(), png(2));
+    let (_, public, _) = call!(srv, GET, "/api/public/settings", NONE, None::<Value>);
+    assert_eq!(public["cover_urls"], json!(urls));
+
+    let order = json!({ "urls": [&urls[2], &urls[0], &urls[1]] });
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/settings/cover/order",
+            registrar,
+            Some(order.clone())
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/settings/cover/order",
+            owner,
+            Some(order.clone())
+        )
+        .0,
+        204
+    );
+    let (_, public, _) = call!(srv, GET, "/api/public/settings", NONE, None::<Value>);
+    assert_eq!(public["cover_urls"], order["urls"]);
+    // Only the photos there are, each once.
+    let wrong = json!({ "urls": [&urls[0], &urls[0], &urls[1]] });
+    assert_eq!(
+        call!(srv, PUT, "/api/settings/cover/order", owner, Some(wrong)).0,
+        400
+    );
+    let short = json!({ "urls": [&urls[0], &urls[1]] });
+    assert_eq!(
+        call!(srv, PUT, "/api/settings/cover/order", owner, Some(short)).0,
+        400
+    );
+
+    // A removed photo is deleted from the database.
+    let remove = format!("/api/settings/cover?url={}", urls[0].replace('/', "%2F"));
+    assert_eq!(call!(srv, DELETE, &remove, owner, None::<Value>).0, 204);
+    let gone = test::call_service(&srv, test::TestRequest::get().uri(&urls[0]).to_request()).await;
+    assert_eq!(gone.status().as_u16(), 404);
+
+    // A new logo replaces the old one, which is deleted.
+    let (status, first) = send!(owner, "logo", &png(7));
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(send!(owner, "logo", &png(8)).0, 200);
+    let old = first["logo_url"].as_str().unwrap();
+    let gone = test::call_service(&srv, test::TestRequest::get().uri(old).to_request()).await;
+    assert_eq!(gone.status().as_u16(), 404);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM public_images")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(kept, 3);
+}
+
 /// A new work schedule starts on a date; the days before keep the old one.
 #[sqlx::test]
 async fn schedule_history(db: PgPool) {

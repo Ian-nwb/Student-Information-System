@@ -115,6 +115,32 @@ pub async fn remove_cover(
     Ok(HttpResponse::NoContent().finish())
 }
 
+#[derive(Deserialize)]
+pub struct CoverOrder {
+    urls: Vec<String>,
+}
+
+pub async fn order_covers(
+    auth: Auth,
+    app: web::Data<App>,
+    body: web::Json<CoverOrder>,
+) -> Result<HttpResponse> {
+    auth.require("settings.manage")?;
+    service::order_covers(&app, &auth.user, &body.urls).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+/// A logo or campus photo kept in the database. Each address always holds the same image.
+pub async fn image(app: web::Data<App>, id: web::Path<i64>) -> Result<HttpResponse> {
+    let (content_type, data) = settings::image(&app.db, *id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(HttpResponse::Ok()
+        .content_type(content_type)
+        .insert_header(("Cache-Control", "public, max-age=31536000, immutable"))
+        .body(data))
+}
+
 pub async fn records(auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
     auth.require("settings.manage")?;
     Ok(HttpResponse::Ok().json(settings::records(&app.db).await?))

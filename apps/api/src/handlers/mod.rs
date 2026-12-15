@@ -62,6 +62,7 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
     );
     cfg.route("/public/settings", web::get().to(settings::public))
         .route("/public/privacy", web::get().to(settings::privacy))
+        .route("/public/images/{id}", web::get().to(settings::image))
         .route("/auth/login", web::post().to(auth::login))
         .route("/auth/logout", web::post().to(auth::logout))
         .route("/auth/set-password", web::post().to(auth::set_password))
@@ -95,6 +96,10 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
         )
         .route("/settings/cover", web::post().to(settings::cover))
         .route("/settings/cover", web::delete().to(settings::remove_cover))
+        .route(
+            "/settings/cover/order",
+            web::put().to(settings::order_covers),
+        )
         .route(
             "/settings/maintenance",
             web::put().to(settings::maintenance),

@@ -133,6 +133,57 @@ pub async fn add_cover(db: &PgPool, url: &str, max: i32) -> sqlx::Result<bool> {
     Ok(done.rows_affected() > 0)
 }
 
+/// Puts the photos in this order. False unless `urls` holds exactly the photos there are.
+pub async fn order_covers(db: &PgPool, urls: &[String]) -> sqlx::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE settings SET cover_urls = $1 \
+         WHERE cardinality(cover_urls) = cardinality($1::text[]) AND cover_urls @> $1 AND $1 @> cover_urls",
+    )
+    .bind(urls)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+pub async fn image(db: &PgPool, id: i64) -> sqlx::Result<Option<(String, Vec<u8>)>> {
+    sqlx::query_as("SELECT content_type, data FROM public_images WHERE id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+pub async fn add_image(db: &PgPool, content_type: &str, data: &[u8]) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO public_images (content_type, data) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(content_type)
+    .bind(data)
+    .fetch_one(db)
+    .await
+}
+
+/// Deletes a stored image once nothing shows it.
+pub async fn drop_image(db: &PgPool, url: &str) -> sqlx::Result<()> {
+    let Some(id) = url
+        .strip_prefix(IMAGES)
+        .and_then(|id| id.parse::<i64>().ok())
+    else {
+        return Ok(());
+    };
+    sqlx::query(
+        "DELETE FROM public_images WHERE id = $1 AND NOT EXISTS \
+         (SELECT 1 FROM settings WHERE logo_url = $2 OR $2 = ANY(cover_urls))",
+    )
+    .bind(id)
+    .bind(url)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Where images kept in the database are served.
+pub const IMAGES: &str = "/api/public/images/";
+
 pub async fn remove_cover(db: &PgPool, url: &str) -> sqlx::Result<bool> {
     let done = sqlx::query(
         "UPDATE settings SET cover_urls = array_remove(cover_urls, $1) WHERE $1 = ANY(cover_urls)",

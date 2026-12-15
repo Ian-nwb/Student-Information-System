@@ -22,7 +22,8 @@ const STOCK = [
 
 /** Cloudinary sends a copy sized for the screen instead of the full photo. */
 const sized = (url, width) => url.replace('/image/upload/', `/image/upload/c_limit,w_${width},q_auto,f_auto/`)
-const ownPhoto = (url) => ({ small: sized(url, 800), large: sized(url, 1600), widths: [800, 1600] })
+/** Photos kept by the app itself come in one size, already made smaller when uploaded. */
+const ownPhoto = (url) => (url.includes('/image/upload/') ? { small: sized(url, 800), large: sized(url, 1600), widths: [800, 1600] } : { large: url })
 /** The photos of the campus: the school's own, or the stock ones. */
 const photos = () => (school()?.cover_urls?.length ? school().cover_urls.map(ownPhoto) : STOCK)
 
@@ -30,8 +31,8 @@ function Photo(props) {
   return (
     <img
       src={props.photo.large}
-      srcset={`${props.photo.small} ${props.photo.widths[0]}w, ${props.photo.large} ${props.photo.widths[1]}w`}
-      sizes="(min-width: 1024px) 70vw, 100vw"
+      srcset={props.photo.widths && `${props.photo.small} ${props.photo.widths[0]}w, ${props.photo.large} ${props.photo.widths[1]}w`}
+      sizes={props.photo.widths && '(min-width: 1024px) 70vw, 100vw'}
       alt=""
       loading={props.lazy ? 'lazy' : 'eager'}
       class={`block object-cover ${props.class ?? ''}`}
