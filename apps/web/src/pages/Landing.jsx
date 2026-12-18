@@ -2,7 +2,7 @@ import { A } from '@solidjs/router'
 import { ArrowRight, CalendarCheck } from 'lucide-solid'
 import { createResource, For, Show } from 'solid-js'
 import Blocks from '../components/Blocks'
-import { Carousel, FrontBar, FrontFooter, NewsItem } from '../components/Front'
+import { FrontBar, FrontFooter, Heading, HeroPhotos, PhotoStrip, reveal } from '../components/Front'
 import Seal from '../components/Seal'
 import { formatDate } from '../components/ui'
 import { api } from '../lib/api'
@@ -41,7 +41,7 @@ const RecordsIcon = () => (
 
 function Service(props) {
   return (
-    <section class="flex gap-4 py-6 sm:gap-5">
+    <section ref={reveal()} class="flex gap-4 py-6 sm:gap-5">
       {props.icon}
       <div class="min-w-0 flex-1 lg:grid lg:grid-cols-[22rem_1fr] lg:gap-10">
         <div>
@@ -62,16 +62,57 @@ export default function Landing() {
     <>
       <FrontBar />
       <main>
-        <h1 class="sr-only">{school().school_name}</h1>
-        <div class="bg-deep">
-          <div class="mx-auto max-w-6xl lg:px-4">
-            <Carousel class="h-56 sm:h-80 lg:h-[32rem]" />
+        <div class="on-color overflow-hidden bg-deep text-surface">
+          <div class="mx-auto grid max-w-6xl items-center gap-8 px-4 py-8 lg:grid-cols-[1fr_34rem] lg:gap-12 lg:py-14">
+            <div>
+              <h1 class="rise text-4xl leading-[1.08] font-semibold text-balance sm:text-5xl lg:text-6xl">{school().school_name}</h1>
+              <div class="rule rule-draw mt-5 h-1 w-28 bg-second" />
+              <p class="rise mt-5 min-h-14 max-w-md text-lg text-balance text-surface/90" style={{ 'animation-delay': '150ms' }}>
+                {levels().length ? levelRange(levels()) : ''}{levels().length && school().address ? ', at ' : ''}{school().address}
+              </p>
+              <div class="rise mt-6 flex flex-wrap gap-3" style={{ 'animation-delay': '300ms' }}>
+                <Show when={period()}>
+                  <A href="/apply" class="btn btn-second group px-5 text-base md:min-h-11">
+                    Apply for enrollment <ArrowRight size={18} class="transition-transform group-hover:translate-x-1" />
+                  </A>
+                </Show>
+                <A href="/request-document" class="inline-flex min-h-11 items-center rounded-md border border-surface/60 px-5 text-base font-medium hover:bg-surface hover:text-ink">Request a document</A>
+              </div>
+            </div>
+            <div class="rise" style={{ 'animation-delay': '200ms' }}>
+              <HeroPhotos class="h-60 sm:h-96 lg:h-[26rem]" />
+            </div>
           </div>
+          <Show when={site().news.length}>
+            <section class="border-t border-surface/20" aria-labelledby="news">
+              <div class="mx-auto max-w-6xl px-4 pt-4 pb-6">
+                <div class="flex items-center justify-between">
+                  <h2 id="news" class="text-lg font-semibold">News</h2>
+                  <A href="/news" class="group inline-flex min-h-11 items-center gap-1 text-sm font-medium hover:text-second">
+                    All news <ArrowRight size={15} class="transition-transform group-hover:translate-x-1" />
+                  </A>
+                </div>
+                <ul class="grid divide-y divide-surface/20 sm:auto-cols-fr sm:grid-flow-col sm:divide-x sm:divide-y-0">
+                  <For each={site().news}>
+                    {(post, i) => (
+                      <li ref={reveal(i() * 120)} class="py-3 sm:px-5 sm:py-1 sm:first:pl-0">
+                        <A href={`/news/${post.slug}`} class="group block">
+                          <p class="text-sm text-surface/75 tabular-nums">{post.published_on && formatDate(post.published_on)}</p>
+                          <h3 class="mt-0.5 line-clamp-2 font-semibold group-hover:text-second">{post.title}</h3>
+                          <Show when={post.summary}><p class="mt-1 line-clamp-2 text-sm text-surface/85">{post.summary}</p></Show>
+                        </A>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </div>
+            </section>
+          </Show>
         </div>
 
         <Show when={period()}>
-          <section class="border-y-4 border-deep bg-second text-ink" aria-labelledby="enrollment-open">
-            <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-8 gap-y-4 px-4 py-6 sm:py-7">
+          <section class="bg-second text-ink" aria-labelledby="enrollment-open">
+            <div ref={reveal()} class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-8 gap-y-4 px-4 py-6 sm:py-7">
               <div class="flex min-w-0 items-start gap-4">
                 <CalendarCheck size={40} stroke-width={1.75} class="mt-0.5 hidden shrink-0 text-deep sm:block" aria-hidden="true" />
                 <div class="min-w-0">
@@ -82,8 +123,8 @@ export default function Landing() {
                   </p>
                 </div>
               </div>
-              <A href="/apply" class="inline-flex min-h-12 shrink-0 items-center gap-2 rounded-md bg-deep px-6 text-base font-semibold text-surface hover:brightness-125">
-                Apply for enrollment <ArrowRight size={18} />
+              <A href="/apply" class="group inline-flex min-h-12 shrink-0 items-center gap-2 rounded-md bg-deep px-6 text-base font-semibold text-surface hover:brightness-125">
+                Apply for enrollment <ArrowRight size={18} class="transition-transform group-hover:translate-x-1" />
               </A>
             </div>
           </section>
@@ -92,37 +133,29 @@ export default function Landing() {
         <Show when={site().home}>
           <section class="bg-surface">
             <div class="mx-auto max-w-6xl px-4 py-10 lg:grid lg:grid-cols-[22rem_1fr] lg:gap-10">
-              <h2 class="mb-4 text-2xl leading-tight font-semibold text-balance">{site().home.title}</h2>
-              <Blocks blocks={site().home.blocks} />
+              <Heading class="mb-5">{site().home.title}</Heading>
+              <div ref={reveal(120)}><Blocks blocks={site().home.blocks} /></div>
             </div>
           </section>
         </Show>
 
-        <Show when={site().news.length}>
-          <section class="mx-auto max-w-6xl px-4 pt-10 lg:grid lg:grid-cols-[22rem_1fr] lg:gap-10">
-            <div>
-              <h2 class="text-2xl font-semibold">News</h2>
-              <A href="/news" class="mt-1 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent hover:underline">All news <ArrowRight size={15} /></A>
-            </div>
-            <ul class="max-w-3xl divide-y divide-line border-y border-line">
-              <For each={site().news}>{(post) => <NewsItem post={post} />}</For>
-            </ul>
-          </section>
-        </Show>
+        <div class="pt-10"><PhotoStrip /></div>
 
         <Show when={site().featured.length}>
           <section class="mx-auto max-w-6xl px-4 pt-10" aria-labelledby="around">
-            <h2 id="around" class="mb-4 text-2xl font-semibold">Around the school</h2>
+            <Heading id="around" class="mb-6">Around the school</Heading>
             <ul
               class="grid gap-x-6 gap-y-8 sm:grid-cols-2"
               classList={{ 'lg:grid-cols-3': site().featured.length !== 2 && site().featured.length !== 4, 'lg:grid-cols-4': site().featured.length === 4 }}
             >
               <For each={site().featured}>
-                {(page) => (
-                  <li>
+                {(page, i) => (
+                  <li ref={reveal(i() * 120)}>
                     <A href={`/pages/${page.slug}`} class="group block">
                       <Show when={page.image} fallback={<div class="mb-3 flex aspect-[3/2] items-center justify-center rounded-md border border-line bg-surface"><Seal class="size-20" /></div>}>
-                        <img src={page.image} alt="" loading="lazy" class="mb-3 aspect-[3/2] w-full rounded-md border border-line object-cover" />
+                        <div class="mb-3 aspect-[3/2] overflow-hidden rounded-md border border-line">
+                          <img src={page.image} alt="" loading="lazy" class="size-full object-cover transition-transform duration-500 group-hover:scale-105 motion-reduce:transition-none" />
+                        </div>
                       </Show>
                       <h3 class="font-semibold group-hover:underline">{page.title}</h3>
                       <Show when={page.summary}><p class="mt-1 text-sm text-muted">{page.summary}</p></Show>

@@ -34,7 +34,7 @@ function Photo(props) {
     <img
       src={props.photo.large}
       srcset={props.photo.widths && `${props.photo.small} ${props.photo.widths[0]}w, ${props.photo.large} ${props.photo.widths[1]}w`}
-      sizes={props.photo.widths && '(min-width: 1024px) 70vw, 100vw'}
+      sizes={props.photo.widths && (props.small ? '21rem' : '(min-width: 1024px) 70vw, 100vw')}
       alt=""
       loading={props.lazy ? 'lazy' : 'eager'}
       class={`block object-cover ${props.class ?? ''}`}
@@ -46,57 +46,93 @@ function Photo(props) {
 export const Cover = (props) => <Photo photo={photos()[1] ?? photos()[0]} class={props.class} />
 
 const EVERY = 6000
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
-/**
- * The photos in turn. They can be swiped, and move on their own until someone
- * takes over. They stay still for people who ask their device for less motion.
- */
-export function Carousel(props) {
-  let track
+/** Whether the photos of the front page move. Off from the start for people who ask their device for less motion. */
+export const [moving, setMoving] = createSignal(!still())
+
+/** Use as a ref: the element rises into place the first time it is scrolled to, `delay` ms after its neighbors. */
+export const reveal = (delay = 0) => (el) => {
+  if (still()) return
+  el.classList.add('reveal')
+  el.style.transitionDelay = `${delay}ms`
+  const seen = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return
+    el.classList.add('reveal-in')
+    seen.disconnect()
+  }, { rootMargin: '0px 0px -8% 0px' })
+  seen.observe(el)
+  onCleanup(() => seen.disconnect())
+}
+
+/** The photos in turn, each fading into the next while it slowly comes closer. */
+export function HeroPhotos(props) {
   const [at, setAt] = createSignal(0)
-  const [playing, setPlaying] = createSignal(!matchMedia('(prefers-reduced-motion: reduce)').matches)
-  const [held, setHeld] = createSignal(false)
+  // A photo is loaded only when it is about to be shown.
+  const [loaded, setLoaded] = createSignal(1)
   const many = () => photos().length > 1
-  const go = (n) => track.scrollTo({ left: ((n + photos().length) % photos().length) * track.clientWidth })
-  const choose = (n) => (setPlaying(false), go(n))
+  const go = (n) => {
+    const next = n % photos().length
+    setLoaded(Math.max(loaded(), next + 1))
+    setAt(next)
+  }
   createEffect(() => {
-    if (!many() || !playing() || held()) return
+    if (!many() || !moving()) return
     const timer = setInterval(() => document.hidden || go(at() + 1), EVERY)
     onCleanup(() => clearInterval(timer))
   })
-  // On phones the photos are swiped, so the arrows do not cover them.
-  const arrow = 'absolute top-1/2 hidden h-14 w-10 -translate-y-1/2 items-center justify-center bg-surface text-ink hover:bg-second sm:inline-flex'
   return (
-    <section
-      class={`relative ${props.class ?? ''}`} aria-roledescription="carousel" aria-label="Photos of the school"
-      onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}
-      onFocusIn={(e) => setHeld(e.target.matches(':focus-visible'))} onFocusOut={() => setHeld(false)}
-    >
-      <div
-        ref={track} class="photo-track flex size-full snap-x snap-mandatory overflow-x-auto"
-        onScroll={() => setAt(Math.round(track.scrollLeft / track.clientWidth))} onTouchStart={() => setPlaying(false)}
-      >
-        <For each={photos()}>{(p, i) => <div class="size-full shrink-0 snap-start"><Photo photo={p} lazy={i() > 0} class="size-full" /></div>}</For>
-      </div>
+    <section class={`relative overflow-hidden rounded-md bg-accent ${props.class ?? ''}`} aria-label="Photos of the school">
+      <For each={photos()}>
+        {(p, i) => (
+          <Show when={i() <= loaded()}>
+            <div class="absolute inset-0 transition-opacity duration-1000" classList={{ 'opacity-0': at() !== i() }}>
+              <Photo photo={p} class={`size-full ${at() === i() && moving() ? 'photo-closer' : ''}`} />
+            </div>
+          </Show>
+        )}
+      </For>
       <Show when={many()}>
-        <button type="button" class={`${arrow} left-0 rounded-r-md`} aria-label="Previous photo" onClick={() => choose(at() - 1)}><ChevronLeft size={22} /></button>
-        <button type="button" class={`${arrow} right-0 rounded-l-md`} aria-label="Next photo" onClick={() => choose(at() + 1)}><ChevronRight size={22} /></button>
-        <div class="on-color absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center rounded-md bg-deep px-1 text-surface">
+        <div class="on-color absolute right-0 bottom-0 flex items-center rounded-tl-md bg-deep px-1 text-surface">
           <For each={photos()}>
             {(_, i) => (
-              <button type="button" class="group inline-flex h-11 w-9 items-center justify-center sm:h-8" aria-label={`Photo ${i() + 1} of ${photos().length}`} aria-current={at() === i() ? 'true' : undefined} onClick={() => choose(i())}>
+              <button type="button" class="group inline-flex h-11 w-9 items-center justify-center sm:h-8" aria-label={`Photo ${i() + 1} of ${photos().length}`} aria-current={at() === i() ? 'true' : undefined} onClick={() => (setMoving(false), go(i()))}>
                 <span class="h-1 w-6 rounded-sm" classList={{ 'bg-second': at() === i(), 'bg-surface/40 group-hover:bg-surface': at() !== i() }} />
               </button>
             )}
           </For>
-          <button type="button" class="ml-1 inline-flex h-11 w-9 items-center justify-center border-l border-surface/25 hover:text-second sm:h-8" aria-label={playing() ? 'Stop moving the photos' : 'Move the photos'} onClick={() => setPlaying(!playing())}>
-            {playing() ? <Pause size={15} /> : <Play size={15} />}
+          <button type="button" class="ml-1 inline-flex h-11 w-9 items-center justify-center border-l border-surface/25 hover:text-second sm:h-8" aria-label={moving() ? 'Stop moving the photos' : 'Move the photos'} onClick={() => setMoving(!moving())}>
+            {moving() ? <Pause size={15} /> : <Play size={15} />}
           </button>
         </div>
       </Show>
     </section>
   )
 }
+
+/** A band of photos that drifts sideways: the campus, and the photos of the school's pages. */
+export function PhotoStrip() {
+  const all = () => [...photos(), ...site().featured.filter((p) => p.image).map((p) => ({ large: p.image }))]
+  // Repeated until it is wider than any screen, then once more so the end meets the start.
+  const row = () => Array.from({ length: Math.ceil(8 / all().length) }, all).flat()
+  return (
+    <div class="strip overflow-hidden" aria-hidden="true">
+      <div class="strip-track flex w-max" style={{ 'animation-play-state': moving() ? 'running' : 'paused' }}>
+        <For each={[...row(), ...row()]}>
+          {(p) => <div class="pr-4"><Photo photo={p} small class="h-40 w-60 rounded-md sm:h-56 sm:w-84" /></div>}
+        </For>
+      </div>
+    </div>
+  )
+}
+
+/** A section heading over a bar that draws itself when scrolled to. */
+export const Heading = (props) => (
+  <div ref={reveal()} class={props.class}>
+    <h2 id={props.id} class="text-2xl leading-tight font-semibold text-balance sm:text-3xl">{props.children}</h2>
+    <div class="rule mt-3 h-1 w-20 bg-second" />
+  </div>
+)
 
 /** Home, the school's own pages, and News once there is any. */
 const menuLinks = () => [
