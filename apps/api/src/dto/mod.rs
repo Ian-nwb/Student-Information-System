@@ -156,4 +156,5 @@ pub mod payroll;
 pub mod prior;
 pub mod reports;
 pub mod setup;
+pub mod site;
 pub mod tickets;

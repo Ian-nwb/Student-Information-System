@@ -16,6 +16,7 @@ pub mod prior;
 pub mod reports;
 pub mod settings;
 pub mod setup;
+pub mod site;
 pub mod tickets;
 pub mod users;
 

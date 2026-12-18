@@ -1,4 +1,4 @@
-import { A, useParams } from '@solidjs/router'
+import { A, useParams, useSearchParams } from '@solidjs/router'
 import { ChevronLeft, Download, FileUp } from 'lucide-solid'
 import { createEffect, createResource, createSignal, For, Show } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
@@ -6,7 +6,7 @@ import { createAction, Drawer, Field, manila, Message, PageHeader } from '../../
 import { api } from '../../lib/api'
 import { ATTENDANCE } from '../../lib/academics'
 import { readRows } from '../../lib/sheet'
-import { can } from '../../lib/session'
+import { can, me } from '../../lib/session'
 import Loading from '../../components/Loading'
 
 const STATUS_KEYS = Object.keys(ATTENDANCE)
@@ -20,7 +20,7 @@ function downloadTemplate(day) {
   const blob = new Blob(['﻿' + lines.map((l) => l.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = `attendance-${day.section.grade_level}-${day.section.name}.csv`.replaceAll(' ', '-').toLowerCase()
+  a.download = `attendance-${day.section.grade_level}-${day.section.name}${day.subject ? `-${day.subject}` : ''}.csv`.replaceAll(' ', '-').toLowerCase()
   a.click()
   URL.revokeObjectURL(a.href)
 }
@@ -67,7 +67,7 @@ function ImportForm(props) {
     }
     setSkipped(rows().length - 1 - body.rows.length)
     if (!body.rows.length) return setResult({ imported: 0, problems: [] })
-    run(async () => setResult(await api(`/sections/${props.sectionId}/attendance/import`, { method: 'POST', body }))).then((ok) => ok && props.onImported())
+    run(async () => setResult(await api(`${props.url}/import`, { method: 'POST', body }))).then((ok) => ok && props.onImported())
   }
 
   return (
@@ -118,11 +118,16 @@ function ImportForm(props) {
   )
 }
 
-/** The adviser's daily attendance for a section, with links to each learner's report card. */
-export default function Attendance() {
+/**
+ * The adviser's daily attendance for a section, with what each subject teacher marked that day.
+ * With `of="classes"`, the attendance of one class, taken by its subject teacher.
+ */
+export default function Attendance(props) {
   const params = useParams()
-  const [day, setDay] = createSignal(manila())
-  const [data, { refetch }] = createResource(() => [params.id, day()], ([id, d]) => api(`/sections/${id}/attendance?day=${d}`))
+  const [search] = useSearchParams()
+  const url = () => `/${props.of ?? 'sections'}/${params.id}/attendance`
+  const [day, setDay] = createSignal(search.day ?? manila())
+  const [data, { refetch }] = createResource(() => [url(), day()], ([path, d]) => api(`${path}?day=${d}`))
   const [mapping] = createResource(() => api('/attendance/mapping'))
   const [marks, setMarks] = createStore({})
   const [importing, setImporting] = createSignal(false)
@@ -131,13 +136,16 @@ export default function Attendance() {
 
   createEffect(() => data.latest && setMarks(reconcile(Object.fromEntries(data.latest.rows.map((r) => [r.enrollment_id, r.status ?? ''])))))
   const d = () => data.latest
+  // The classes that took attendance that day, and a learner's marks in them other than present.
+  const classes = () => [...new Map(d().class_marks.map((m) => [m.offering_id, m.subject_name]))]
+  const missed = (id) => d().class_marks.filter((m) => m.enrollment_id === id && m.status !== 'present')
   const unmarked = () => d()?.rows.filter((r) => !marks[r.enrollment_id]).length ?? 0
   const mark = (id, s) => (setMarks(id, s), setSaved(false))
   const allPresent = () => d().rows.forEach((r) => marks[r.enrollment_id] || mark(r.enrollment_id, 'present'))
 
   function save() {
     const entries = d().rows.filter((r) => marks[r.enrollment_id]).map((r) => ({ enrollment_id: r.enrollment_id, status: marks[r.enrollment_id] }))
-    run(() => api(`/sections/${params.id}/attendance`, { method: 'PUT', body: { day: d().day, entries } })).then((ok) => ok && setSaved(true))
+    run(() => api(url(), { method: 'PUT', body: { day: d().day, entries } })).then((ok) => ok && setSaved(true))
   }
 
   return (
@@ -147,12 +155,14 @@ export default function Attendance() {
       </A>
       <Show when={!data.error} fallback={<p class="panel p-4 text-danger" role="alert">{data.error.message}</p>}>
         <Show when={d()} fallback={<Loading />}>
-          <PageHeader title={`Attendance, ${d().section.grade_level} ${d().section.name}`}>
+          <PageHeader title={`${d().subject ? `${d().subject} attendance` : 'Attendance'}, ${d().section.grade_level} ${d().section.name}`}>
             <Show when={d().can_edit}>
               <button class="btn" onClick={() => setImporting(true)}><FileUp size={16} /> Import file</button>
             </Show>
           </PageHeader>
-          <p class="mb-4 text-sm text-muted">School year {d().section.school_year}, adviser {d().section.adviser ?? 'not assigned'}</p>
+          <p class="mb-4 text-sm text-muted">
+            School year {d().section.school_year}, {d().subject ? `teacher ${d().teacher ?? 'not assigned'}` : `adviser ${d().section.adviser ?? 'not assigned'}`}
+          </p>
           <div class="mb-4 flex flex-wrap items-end gap-3">
             <Field label="Date">
               <input
@@ -168,6 +178,14 @@ export default function Attendance() {
               <button class="btn" onClick={allPresent}>Mark the rest present</button>
             </Show>
           </div>
+          <Show when={classes().length}>
+            <p class="mb-4 text-sm">
+              Attendance by subject:{' '}
+              <For each={classes()}>
+                {([id, name], i) => <>{i() ? ', ' : ''}<A href={`/classes/${id}/attendance?day=${d().day}`} class="underline">{name}</A></>}
+              </For>
+            </p>
+          </Show>
           <div class="mb-4"><Message tone="danger">{error()}</Message></div>
           <Show when={d().rows.length} fallback={<p class="panel p-4 text-muted">No learners are enrolled in this section.</p>}>
             <ul class="panel divide-y divide-line">
@@ -182,8 +200,13 @@ export default function Attendance() {
                         <span class="block truncate">{r.name}</span>
                         <span class="text-xs text-muted">
                           <span class="font-mono">{r.student_number}</span>
-                          <A href={`/report-cards/${r.enrollment_id}`} class="ml-3 underline">Report card</A>
+                          <Show when={d().section.adviser_id === me()?.id || can('grades.view')}>
+                            <A href={`/report-cards/${r.enrollment_id}`} class="ml-3 underline">Report card</A>
+                          </Show>
                         </span>
+                        <Show when={missed(r.enrollment_id).length}>
+                          <span class="block text-sm">{missed(r.enrollment_id).map((m) => `${m.subject_name}: ${ATTENDANCE[m.status]}`).join(', ')}</span>
+                        </Show>
                       </span>
                       <Show when={d().can_edit} fallback={<span class="text-sm">{ATTENDANCE[marks[r.enrollment_id]] ?? 'Not recorded'}</span>}>
                         <div role="radiogroup" aria-label={`Attendance of ${r.name}`} class="flex">
@@ -225,7 +248,7 @@ export default function Attendance() {
             </Show>
           </Show>
           <Drawer open={importing()} onClose={() => setImporting(false)} title="Import attendance">
-            <ImportForm sectionId={params.id} day={d()} mapping={mapping.latest?.mapping} onImported={refetch} />
+            <ImportForm url={url()} day={d()} mapping={mapping.latest?.mapping} onImported={refetch} />
           </Drawer>
         </Show>
       </Show>

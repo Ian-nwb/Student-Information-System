@@ -357,8 +357,13 @@ pub async fn submit_payment(app: &App, user: &User, id: i64, u: Upload) -> Resul
     my_student(app, user, student).await?;
     check_proof(&r, u.amount_centavos)?;
 
-    let file_id =
-        storage::put(app, u.file, &["application/pdf", "image/jpeg", "image/png"]).await?;
+    let file_id = storage::put(
+        app,
+        u.file
+            .ok_or_else(|| AppError::BadRequest("Attach the receipt".into()))?,
+        &["application/pdf", "image/jpeg", "image/png"],
+    )
+    .await?;
     let mut tx = app.db.begin().await?;
     check_proof(&locked(&mut tx, id).await?, u.amount_centavos)?;
     let payment = payments::insert_payment(
@@ -403,8 +408,13 @@ pub async fn submit_batch(app: &App, user: &User, ids: &[i64], u: Upload) -> Res
     if u.amount_centavos != total {
         return Err(bad(format!("The fees add up to {}", peso(total))));
     }
-    let file_id =
-        storage::put(app, u.file, &["application/pdf", "image/jpeg", "image/png"]).await?;
+    let file_id = storage::put(
+        app,
+        u.file
+            .ok_or_else(|| AppError::BadRequest("Attach the receipt".into()))?,
+        &["application/pdf", "image/jpeg", "image/png"],
+    )
+    .await?;
     let mut tx = app.db.begin().await?;
     let mut made = Vec::new();
     for &id in &ids {

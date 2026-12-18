@@ -20,7 +20,9 @@ const AREAS = [
   ['evaluation', 'Faculty evaluation'],
   ['setup', 'School setup'],
   ['settings', 'School branding'],
+  ['site', 'Public website'],
   ['maintenance', 'Maintenance mode'],
+  ['database', 'Backups'],
   ['', 'Everything'],
 ]
 

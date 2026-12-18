@@ -13,6 +13,7 @@ use crate::{
 
 mod academics;
 mod auth;
+mod backup;
 mod billing;
 mod checklist;
 mod documents;
@@ -28,6 +29,7 @@ mod prior;
 mod reports;
 mod settings;
 mod setup;
+mod site;
 mod tickets;
 mod users;
 
@@ -107,6 +109,8 @@ pub fn configure(cfg: &mut web::ServiceConfig, development: bool) {
         .route("/notifications", web::get().to(notifications::list))
         .route("/notifications/read", web::post().to(notifications::read));
     setup::configure(cfg);
+    site::configure(cfg);
+    backup::configure(cfg);
     enrollment::configure(cfg);
     billing::configure(cfg);
     documents::configure(cfg);

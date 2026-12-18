@@ -47,7 +47,11 @@ export default function MyClasses() {
                       <span class="font-medium">{c.subject_name}</span>
                       <span class="text-sm text-muted"> <span class="font-mono">{c.subject_code}</span>, {c.grade_level} {c.section}{c.semester ? `, ${partName(data.latest.periods, c.semester).toLowerCase()}` : ''}</span>
                     </span>
-                    <span class="flex items-center gap-3"><span class="text-sm text-muted tabular-nums">{c.students} learners</span><A href={`/classes/${c.offering_id}`} class="btn">Class page</A></span>
+                    <span class="flex flex-wrap items-center gap-2">
+                      <span class="mr-1 text-sm text-muted tabular-nums">{c.students} learners</span>
+                      <A href={`/classes/${c.offering_id}/attendance`} class="btn"><ClipboardCheck size={16} /> Attendance</A>
+                      <A href={`/classes/${c.offering_id}`} class="btn">Class page</A>
+                    </span>
                   </div>
                   <Show when={c.grade_level_id > 0} fallback={<p class="text-sm text-muted">No class record in Nursery and Kinder.</p>}>
                     <div class="flex flex-wrap gap-2">

@@ -39,7 +39,7 @@ Status of the build plan in the README, what waits for the school, and the nice-
 | Night shifts | Shifts and time entries that run past midnight, with night differential and overtime counted into the next morning |
 | Schedules | A switch under School settings that lets the Registrar edit subjects, rooms and class schedules |
 | Audit log | Tickets and sign-ins added, with filters by area, person and date |
-| Look and phones | Front page with sign-in, live enrollment dates; document fees in the request form; campus photos in a carousel that the Owner or Admin orders, kept in the database when there is no Cloudinary, seal and two school colors; staff start page with the work waiting; Grades and Bills in the phone bar; sortable tables, including lists split into pages; one school year kept across pages until sign-out; every page checked at 360px |
+| Look and phones | Front page with sign-in, live enrollment dates; document fees in the request form; campus photos in a carousel that the Owner or Admin orders, kept in the database when there is no Cloudinary, seal and two school colors; a public website of pages and news that the Owner or Admin writes; whole-database backup and restore for the Superadmin; staff start page with the work waiting; Grades and Bills in the phone bar; sortable tables, including lists split into pages; one school year kept across pages until sign-out; every page checked at 360px |
 
 ## Needs the school or an account
 

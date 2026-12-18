@@ -25,6 +25,8 @@ pub struct App {
     pub http: reqwest::Client,
     pub mailer: Option<services::email::Mailer>,
     pub limiter: services::limiter::Limiter,
+    /// While a backup is being restored: the settings shown to everyone meanwhile.
+    pub restoring: std::sync::Mutex<Option<serde_json::Value>>,
 }
 
 impl App {
@@ -40,6 +42,7 @@ impl App {
             http,
             mailer,
             limiter: Default::default(),
+            restoring: Default::default(),
         })
     }
 }

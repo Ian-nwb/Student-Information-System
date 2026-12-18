@@ -272,7 +272,8 @@ pub struct Upload {
     pub method: String,
     pub amount_centavos: i64,
     pub reference: String,
-    pub file: Vec<u8>,
+    /// The receipt. Required for QR and bank payments; optional for cash already paid at the window.
+    pub file: Option<Vec<u8>>,
 }
 
 /// Checks the method and returns the trimmed reference number.
@@ -287,9 +288,21 @@ pub fn proof_reference<'a>(method: &str, reference: &'a str) -> Result<&'a str> 
     Ok(reference)
 }
 
-/// A family sends proof of a QR or bank payment for the Cashier to verify.
+/// A family sends proof of a QR or bank payment, or says they already paid cash at
+/// the window, for the Cashier to verify.
 pub async fn submit(app: &App, user: &User, enrollment_id: i64, u: Upload) -> Result<i64> {
-    let reference = proof_reference(&u.method, &u.reference)?;
+    let reference = if u.method == "onsite" {
+        let note = u.reference.trim();
+        if note.chars().count() > 60 {
+            return Err(bad("Keep the receipt number or note to 60 characters"));
+        }
+        note
+    } else {
+        if u.file.is_none() {
+            return Err(bad("Attach the receipt"));
+        }
+        proof_reference(&u.method, &u.reference)?
+    };
     // Check the amount before uploading so a mistake does not store a file.
     let mut tx = app.db.begin().await?;
     let account = repo::lock_account(&mut tx, enrollment_id)
@@ -299,8 +312,12 @@ pub async fn submit(app: &App, user: &User, enrollment_id: i64, u: Upload) -> Re
     check_amount(u.amount_centavos, &account)?;
     tx.rollback().await?;
 
-    let file_id =
-        storage::put(app, u.file, &["application/pdf", "image/jpeg", "image/png"]).await?;
+    let file_id = match u.file {
+        Some(file) => {
+            Some(storage::put(app, file, &["application/pdf", "image/jpeg", "image/png"]).await?)
+        }
+        None => None,
+    };
     let mut tx = app.db.begin().await?;
     let account = repo::lock_account(&mut tx, enrollment_id)
         .await?
@@ -314,7 +331,7 @@ pub async fn submit(app: &App, user: &User, enrollment_id: i64, u: Upload) -> Re
             method: &u.method,
             amount_centavos: u.amount_centavos,
             reference,
-            receipt_file_id: Some(file_id),
+            receipt_file_id: file_id,
             submitted_by: user.id,
         },
     )
@@ -325,11 +342,20 @@ pub async fn submit(app: &App, user: &User, enrollment_id: i64, u: Upload) -> Re
 
 /// Cashier posts a verified payment and issues the official receipt. Moves a
 /// Registered student to Enrolled once the downpayment is covered.
-pub async fn post(app: &App, actor: &User, id: i64) -> Result<i64> {
+/// `received` is what the Cashier counted, when it is not what the family reported.
+pub async fn post(app: &App, actor: &User, id: i64, received: Option<i64>) -> Result<i64> {
     let mut tx = app.db.begin().await?;
     let pending = repo::lock_pending(&mut tx, id)
         .await?
         .ok_or_else(|| bad("This payment was already verified or rejected"))?;
+    let reported = pending.amount_centavos;
+    let amount = received.unwrap_or(reported);
+    let changed = amount != reported;
+    if changed && pending.enrollment_id.is_none() {
+        return Err(bad(
+            "The amount can be changed only for school fees. Reject this one and ask for a new payment.",
+        ));
+    }
     if let Some(batch) = pending.batch_id {
         return documents::post_batch(app, actor, tx, batch).await;
     }
@@ -343,27 +369,38 @@ pub async fn post(app: &App, actor: &User, id: i64) -> Result<i64> {
     check_open(&account)?;
     // It is already counted as pending, so take it out before checking the balance.
     let without_self = repo::Account {
-        pending_centavos: account.pending_centavos - pending.amount_centavos,
+        pending_centavos: account.pending_centavos - reported,
         ..account
     };
-    check_amount(pending.amount_centavos, &without_self)?;
+    check_amount(amount, &without_self)?;
+    if changed {
+        repo::set_amount(&mut tx, id, amount).await?;
+    }
     let number = repo::next_receipt_number(&mut tx).await?;
     repo::post(&mut tx, id, actor.id, number).await?;
-    let enrolled = settle(
-        &mut tx,
-        enrollment_id,
-        &without_self,
-        pending.amount_centavos,
-    )
-    .await?;
+    let enrolled = settle(&mut tx, enrollment_id, &without_self, amount).await?;
     tx.commit().await?;
+    if changed {
+        audit::insert(
+            &app.db,
+            actor.id,
+            "billing.payment.amount",
+            &format!(
+                "OR {number}: reported {}, received {}",
+                peso(reported),
+                peso(amount)
+            ),
+        )
+        .await?;
+    }
     after_posting(
         app,
         actor,
         enrollment_id,
-        pending.amount_centavos,
+        amount,
         number,
         enrolled,
+        changed.then_some(reported),
     )
     .await?;
     Ok(number)
@@ -410,6 +447,7 @@ pub async fn record_onsite(
         o.amount_centavos,
         number,
         enrolled,
+        None,
     )
     .await?;
     Ok((id, number))
@@ -437,6 +475,7 @@ async fn after_posting(
     amount: i64,
     number: i64,
     enrolled: bool,
+    reported: Option<i64>,
 ) -> Result<()> {
     let s = statement(app, enrollment_id).await?;
     audit::insert(
@@ -453,6 +492,13 @@ async fn after_posting(
         s.school_year,
         peso(s.balance_centavos)
     );
+    if let Some(reported) = reported {
+        text += &format!(
+            " You reported {}; the Cashier counted {}, so that is what was deducted.",
+            peso(reported),
+            peso(amount)
+        );
+    }
     if enrolled {
         text += " The downpayment is complete and the student is now enrolled.";
     }

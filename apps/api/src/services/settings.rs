@@ -152,7 +152,7 @@ pub async fn order_covers(app: &App, actor: &User, urls: &[String]) -> Result<()
 
 /// Stores an image anyone may see, and returns its address: on Cloudinary when it is
 /// set up, otherwise in the database.
-async fn upload_public(app: &App, bytes: Vec<u8>) -> Result<String> {
+pub(super) async fn upload_public(app: &App, bytes: Vec<u8>) -> Result<String> {
     let extension = image_extension(&bytes)
         .ok_or_else(|| AppError::BadRequest("Upload a PNG, JPG or WebP image".into()))?;
     let Some(cloud) = &app.config.cloudinary else {

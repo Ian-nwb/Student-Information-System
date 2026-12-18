@@ -1,5 +1,5 @@
 import { A, useLocation } from '@solidjs/router'
-import { Banknote, Percent, BookOpenText, CircleUserRound, ChartNoAxesColumn, HandCoins, ListChecks, Inbox, Library, LifeBuoy, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, House, Layers, LayoutGrid, LogOut, Menu, Palette, ScrollText, Settings, Users, Wrench } from 'lucide-solid'
+import { Banknote, Percent, BookOpenText, CircleUserRound, ChartNoAxesColumn, DatabaseBackup, HandCoins, ListChecks, Inbox, Library, LifeBuoy, Megaphone, MessageSquareText, CalendarCheck, CalendarFold, CalendarOff, Clock, ContactRound, FileText, UserCheck, GraduationCap, NotebookPen, CalendarDays, ClipboardList, Landmark, ReceiptText, Wallet, Bell, BookOpen, CalendarClock, CalendarRange, DoorOpen, Ellipsis, Globe, House, Layers, LayoutGrid, LogOut, Menu, Palette, ScrollText, Settings, Users, Wrench } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { can, hasRole, me, signOut, STAFF } from '../lib/session'
 import ChildSwitcher from './ChildSwitcher'
@@ -55,8 +55,10 @@ const NAV = [
   { group: 'Administration', href: '/users', label: 'Users', icon: Users, permission: 'users.manage' },
   { group: 'Administration', href: '/billing/payment-details', label: 'Payments and refunds setup', icon: Landmark, permission: 'settings.manage' },
   { group: 'Administration', href: '/branding', label: 'School branding', icon: Palette, permission: 'settings.manage' },
+  { group: 'Administration', href: '/site', label: 'Public website', icon: Globe, permission: 'settings.manage', end: false },
   { group: 'System', href: '/audit-log', label: 'Audit log', icon: ScrollText, permission: 'audit.view' },
   { group: 'System', href: '/maintenance', label: 'Maintenance mode', icon: Wrench, permission: 'maintenance.manage' },
+  { group: 'System', href: '/backup', label: 'Backup and restore', icon: DatabaseBackup, permission: 'database.manage' },
 ]
 
 const items = () => NAV.filter((i) => (!i.permission || [i.permission].flat().some(can)) && (!i.role || [i.role].flat().some(hasRole)))

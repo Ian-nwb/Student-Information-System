@@ -3368,12 +3368,23 @@ async fn academics_flow(db: PgPool) {
     );
     assert_eq!(sheets.as_array().unwrap().len(), 1);
 
-    // Attendance: the adviser marks a day and imports a file; others cannot.
+    // Attendance: the adviser marks a day and imports a file; teachers outside the section cannot.
     let today = services::billing::today();
     let day = format!("/api/sections/{section}/attendance?day={today}");
     let (_, att, _) = call!(srv, GET, &day, teacher, None::<Value>);
     assert_eq!(att["can_edit"], true);
-    assert_eq!(call!(srv, GET, &day, other, None::<Value>).0, 404);
+    let outsider: String = sqlx::query_scalar(
+        "SELECT u.email FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id AND r.key = 'faculty' \
+         WHERE NOT EXISTS (SELECT 1 FROM class_offerings o WHERE o.section_id = $1 AND o.teacher_id = u.id) \
+         AND NOT EXISTS (SELECT 1 FROM sections sec WHERE sec.id = $1 AND sec.adviser_id = u.id) \
+         AND u.email LIKE '%@example.com' ORDER BY u.id LIMIT 1",
+    )
+    .bind(section)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let outsider = sign_in!(srv, &outsider, PASSWORD);
+    assert_eq!(call!(srv, GET, &day, outsider, None::<Value>).0, 404);
     let (_, att, _) = call!(srv, GET, &day, registrar, None::<Value>);
     assert_eq!(
         att["can_edit"], false,
@@ -3390,6 +3401,50 @@ async fn academics_flow(db: PgPool) {
     );
     assert_eq!(call!(srv, PUT, &put, registrar, save(today)).0, 403);
     assert_eq!(call!(srv, PUT, &put, teacher, save(today)).0, 204);
+    // Each subject teacher takes the attendance of their own class, apart from the daily record.
+    let (class_id, email): (i64, String) = sqlx::query_as(
+        "SELECT o.id, u.email FROM class_offerings o JOIN users u ON u.id = o.teacher_id \
+         JOIN sections sec ON sec.id = o.section_id WHERE o.section_id = $1 AND o.teacher_id <> sec.adviser_id \
+         ORDER BY o.id LIMIT 1",
+    )
+    .bind(section)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let subject_teacher = sign_in!(srv, &email, PASSWORD);
+    let class_put = format!("/api/classes/{class_id}/attendance");
+    let class_day = format!("{class_put}?day={today}");
+    let marked = |att: &Value| {
+        let rows = att["rows"].as_array().unwrap();
+        let row = rows.iter().find(|r| r["enrollment_id"] == learner).unwrap();
+        row["status"].clone()
+    };
+    assert_eq!(
+        call!(srv, PUT, &put, subject_teacher, save(today)).0,
+        404,
+        "the daily record is the adviser's"
+    );
+    let (_, att, _) = call!(srv, GET, &class_day, subject_teacher, None::<Value>);
+    assert_eq!(att["can_edit"], true);
+    assert_eq!(marked(&att), Value::Null, "not the adviser's mark");
+    let late =
+        Some(json!({ "day": today, "entries": [{ "enrollment_id": learner, "status": "late" }] }));
+    assert_eq!(call!(srv, PUT, &class_put, outsider, late.clone()).0, 404);
+    assert_eq!(
+        call!(srv, PUT, &class_put, teacher, late.clone()).0,
+        403,
+        "the adviser only views other teachers' classes"
+    );
+    assert_eq!(call!(srv, PUT, &class_put, subject_teacher, late).0, 204);
+    let (_, att, _) = call!(srv, GET, &class_day, teacher, None::<Value>);
+    assert_eq!(
+        (marked(&att), att["can_edit"].clone()),
+        (json!("late"), json!(false))
+    );
+    let (_, att, _) = call!(srv, GET, &day, teacher, None::<Value>);
+    assert_eq!(marked(&att), "absent", "the daily record did not change");
+    assert_eq!(att["class_marks"][0]["offering_id"], class_id);
+    assert_eq!(att["class_marks"][0]["status"], "late");
     let number: String = sqlx::query_scalar(
         "SELECT s.student_number FROM students s JOIN enrollments e ON e.student_id = s.id WHERE e.id = $1",
     )
@@ -3418,6 +3473,15 @@ async fn academics_flow(db: PgPool) {
         .map(|p| p["line"].as_i64().unwrap())
         .collect();
     assert_eq!(lines, [3, 4]);
+    let into_class = Some(json!({
+        "mapping": { "student": "ID", "date": "Date", "status": "Remarks" },
+        "rows": [{ "line": 2, "student": number, "date": today.to_string(), "status": "E" }]
+    }));
+    let import_path = format!("{class_put}/import");
+    let (status, _, _) = call!(srv, POST, &import_path, subject_teacher, into_class);
+    assert_eq!(status, 200);
+    let (_, att, _) = call!(srv, GET, &class_day, subject_teacher, None::<Value>);
+    assert_eq!(marked(&att), "excused");
     let (_, mapping, _) = call!(srv, GET, "/api/attendance/mapping", teacher, None::<Value>);
     assert_eq!(mapping["mapping"]["status"], "Remarks");
     let (_, att, _) = call!(srv, GET, &day, teacher, None::<Value>);
@@ -7115,4 +7179,514 @@ async fn preschool_is_reported_on_a_checklist(db: PgPool) {
         json!([])
     );
     assert_eq!(call!(srv, GET, &path, adviser, none()).1["can_edit"], true);
+}
+
+/// The public website: pages, news and the front page, edited by the Owner and Admins.
+#[sqlx::test]
+async fn public_website(db: PgPool) {
+    let app = start(db.clone(), false).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let admin = invite!(srv, root, "admin@example.test", "admin");
+    let registrar = invite!(srv, root, "registrar@example.test", "registrar");
+
+    let (status, front, _) = call!(srv, GET, "/api/public/site", NONE, None::<Value>);
+    assert_eq!(status, 200);
+    assert_eq!(
+        front,
+        json!({ "menu": [], "home": null, "news": [], "featured": [] })
+    );
+    assert_eq!(
+        call!(srv, GET, "/api/site/pages", registrar, None::<Value>).0,
+        403
+    );
+    assert_eq!(
+        call!(srv, GET, "/api/site/pages", NONE, None::<Value>).0,
+        401
+    );
+
+    let png = [
+        &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..],
+        &[5; 32],
+    ]
+    .concat();
+    let (content_type, body) = multipart(&[], Some(&png));
+    let res = test::call_service(
+        &srv,
+        test::TestRequest::post()
+            .uri("/api/site/images")
+            .cookie(Cookie::clone(owner.as_ref().unwrap()))
+            .insert_header(("content-type", content_type))
+            .set_payload(body)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(res.status().as_u16(), 200);
+    let uploaded: Value = serde_json::from_slice(&test::read_body(res).await).unwrap();
+    let photo = uploaded["url"].as_str().unwrap().to_owned();
+
+    let facilities = json!({
+        "kind": "page", "title": " Our Facilities ", "summary": "Labs, library and the covered court.",
+        "blocks": [
+            { "type": "text", "text": "## Science laboratory\r\nOpened in June." },
+            { "type": "text", "text": "   " },
+            { "type": "image", "url": photo, "caption": "The laboratory" }
+        ],
+        "published": true, "in_menu": true, "on_front": true
+    });
+    let (status, made, _) = call!(
+        srv,
+        POST,
+        "/api/site/pages",
+        owner,
+        Some(facilities.clone())
+    );
+    assert_eq!(status, 201, "{made}");
+    assert_eq!(made["slug"], "our-facilities");
+    let facilities_id = made["id"].as_i64().unwrap();
+    // The same title gets its own address. Admins edit too.
+    let draft =
+        json!({ "kind": "page", "title": "Our Facilities", "blocks": [], "published": false });
+    let (status, second, _) = call!(srv, POST, "/api/site/pages", admin, Some(draft));
+    assert_eq!(status, 201);
+    assert_eq!(second["slug"], "our-facilities-2");
+    // Only images uploaded here, and no second front page.
+    let outside = json!({ "kind": "page", "title": "Elsewhere", "published": true,
+        "blocks": [{ "type": "image", "url": "https://example.test/a.png" }] });
+    assert_eq!(
+        call!(srv, POST, "/api/site/pages", owner, Some(outside)).0,
+        400
+    );
+    let home = json!({ "kind": "home", "title": "Another", "blocks": [], "published": true });
+    assert_eq!(
+        call!(srv, POST, "/api/site/pages", owner, Some(home)).0,
+        400
+    );
+    assert_eq!(
+        call!(srv, POST, "/api/site/pages", registrar, Some(facilities)).0,
+        403
+    );
+
+    let (status, page, _) = call!(
+        srv,
+        GET,
+        "/api/public/pages/our-facilities",
+        NONE,
+        None::<Value>
+    );
+    assert_eq!(status, 200);
+    assert_eq!(page["title"], "Our Facilities");
+    assert_eq!(
+        page["blocks"].as_array().unwrap().len(),
+        2,
+        "empty text is dropped"
+    );
+    assert_eq!(
+        page["blocks"][0]["text"],
+        "## Science laboratory\nOpened in June."
+    );
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            "/api/public/pages/our-facilities-2",
+            NONE,
+            None::<Value>
+        )
+        .0,
+        404
+    );
+    assert_eq!(
+        call!(srv, GET, "/api/public/pages/home", NONE, None::<Value>).0,
+        404
+    );
+
+    let news = json!({ "kind": "news", "title": "Enrollment for 2027-2028 opens", "blocks": [], "published": true, "in_menu": true });
+    let (status, post, _) = call!(srv, POST, "/api/site/pages", owner, Some(news));
+    assert_eq!(status, 201);
+    let (_, front, _) = call!(srv, GET, "/api/public/site", NONE, None::<Value>);
+    assert_eq!(
+        front["menu"],
+        json!([{ "slug": "our-facilities", "title": "Our Facilities" }])
+    );
+    assert_eq!(front["featured"][0]["image"], json!(photo));
+    assert_eq!(front["news"][0]["slug"], post["slug"]);
+    assert!(front["news"][0]["published_on"].is_string());
+    assert_eq!(front["news"][0]["in_menu"], false);
+    assert_eq!(front["home"], Value::Null);
+
+    // The front page's own section shows once it has text and is published.
+    let (_, all, _) = call!(srv, GET, "/api/site/pages", owner, None::<Value>);
+    assert_eq!(all.as_array().unwrap().len(), 4);
+    assert_eq!(all[0]["kind"], "home");
+    let home_id = all[0]["id"].as_i64().unwrap();
+    let words = json!({ "title": "About the school", "published": true,
+        "blocks": [{ "type": "text", "text": "Founded in 1968." }] });
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &format!("/api/site/pages/{home_id}"),
+            owner,
+            Some(words)
+        )
+        .0,
+        204
+    );
+    let (_, front, _) = call!(srv, GET, "/api/public/site", NONE, None::<Value>);
+    assert_eq!(front["home"]["blocks"][0]["text"], "Founded in 1968.");
+    assert_eq!(
+        call!(
+            srv,
+            DELETE,
+            &format!("/api/site/pages/{home_id}"),
+            owner,
+            None::<Value>
+        )
+        .0,
+        404
+    );
+
+    // A photo taken out of the page is deleted.
+    let fewer = json!({ "title": "Our Facilities", "published": true, "in_menu": true,
+        "blocks": [{ "type": "text", "text": "Labs." }] });
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            &format!("/api/site/pages/{facilities_id}"),
+            owner,
+            Some(fewer)
+        )
+        .0,
+        204
+    );
+    let gone = test::call_service(&srv, test::TestRequest::get().uri(&photo).to_request()).await;
+    assert_eq!(gone.status().as_u16(), 404);
+
+    // Pages are put in order, all of them at once.
+    let second_id = second["id"].as_i64().unwrap();
+    let path = "/api/site/order";
+    assert_eq!(
+        call!(srv, PUT, path, owner, Some(json!({ "ids": [second_id] }))).0,
+        400
+    );
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            path,
+            owner,
+            Some(json!({ "ids": [second_id, facilities_id] }))
+        )
+        .0,
+        204
+    );
+    let (_, all, _) = call!(srv, GET, "/api/site/pages", owner, None::<Value>);
+    assert_eq!(all[1]["id"], second_id);
+
+    assert_eq!(
+        call!(
+            srv,
+            DELETE,
+            &format!("/api/site/pages/{second_id}"),
+            admin,
+            None::<Value>
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call!(
+            srv,
+            GET,
+            &format!("/api/site/pages/{second_id}"),
+            owner,
+            None::<Value>
+        )
+        .0,
+        404
+    );
+    let logged: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action LIKE 'site.%'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(logged, 7);
+}
+
+/// The Superadmin saves the whole database to a file and puts it back.
+#[sqlx::test]
+async fn database_backup_and_restore(db: PgPool) {
+    let app = start(db.clone(), false).await;
+    let srv = service!(app);
+    let root = sign_in!(srv, "root@example.test", PASSWORD);
+    let owner = invite!(srv, root, "owner@example.test", "owner");
+    let branding = |name: &str| {
+        json!({ "school_name": name, "address": "", "contact_email": "", "contact_phone": "",
+                "accent_color": "#1f5c43", "second_color": "#f2b632" })
+    };
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/settings/branding",
+            owner,
+            Some(branding("Before School"))
+        )
+        .0,
+        204
+    );
+
+    let get = |who: &Option<Cookie<'static>>| {
+        let mut req = test::TestRequest::get().uri("/api/database/export");
+        if let Some(c) = who {
+            req = req.cookie(Cookie::clone(c));
+        }
+        req.to_request()
+    };
+    assert_eq!(
+        test::call_service(&srv, get(&owner))
+            .await
+            .status()
+            .as_u16(),
+        403
+    );
+    let res = test::call_service(&srv, get(&root)).await;
+    assert_eq!(res.status().as_u16(), 200);
+    assert!(
+        res.headers()
+            .get("content-disposition")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("sis-backup-")
+    );
+    let backup = test::read_body(res).await.to_vec();
+
+    // Changes made after the backup.
+    assert_eq!(
+        call!(
+            srv,
+            PUT,
+            "/api/settings/branding",
+            owner,
+            Some(branding("After School"))
+        )
+        .0,
+        204
+    );
+    let _later = invite!(srv, root, "later@example.test", "registrar");
+    let users = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    let before = users().await;
+
+    let put = |who: &Option<Cookie<'static>>, bytes: Vec<u8>| {
+        let mut req = test::TestRequest::post()
+            .uri("/api/database/restore")
+            .insert_header(("content-type", "application/octet-stream"))
+            .set_payload(bytes);
+        if let Some(c) = who {
+            req = req.cookie(Cookie::clone(c));
+        }
+        req.to_request()
+    };
+    assert_eq!(
+        test::call_service(&srv, put(&owner, backup.clone()))
+            .await
+            .status()
+            .as_u16(),
+        403
+    );
+    // A damaged or cut-off file changes nothing.
+    for bad in [
+        b"not a backup".to_vec(),
+        backup[..backup.len() / 2].to_vec(),
+    ] {
+        let res = test::call_service(&srv, put(&root, bad)).await;
+        assert_eq!(res.status().as_u16(), 400);
+    }
+    assert_eq!(users().await, before);
+    // Nor does one from another version of the database.
+    let other = {
+        use std::io::{Read, Write};
+        let mut text = String::new();
+        flate2::read::MultiGzDecoder::new(&backup[..])
+            .read_to_string(&mut text)
+            .unwrap();
+        let text = text.replacen("{\"migration\":", "{\"migration\":1", 1);
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(text.as_bytes()).unwrap();
+        gz.finish().unwrap()
+    };
+    let res = test::call_service(&srv, put(&root, other)).await;
+    assert_eq!(res.status().as_u16(), 400);
+    let body: Value = serde_json::from_slice(&test::read_body(res).await).unwrap();
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("different version"),
+        "{body}"
+    );
+
+    let res = test::call_service(&srv, put(&root, backup)).await;
+    let status = res.status().as_u16();
+    let body: Value = serde_json::from_slice(&test::read_body(res).await).unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(users().await, before - 1);
+    let (_, public, _) = call!(srv, GET, "/api/public/settings", NONE, None::<Value>);
+    assert_eq!(public["school_name"], "Before School");
+    // Maintenance stays on until the Superadmin has checked.
+    assert_eq!(public["maintenance_on"], true);
+    assert_eq!(call!(srv, GET, "/api/auth/me", owner, None::<Value>).0, 503);
+    let off = json!({ "on": false, "message": "" });
+    assert_eq!(
+        call!(srv, PUT, "/api/settings/maintenance", root, Some(off)).0,
+        204
+    );
+    // New records carry on after the restored ones.
+    let _again = invite!(srv, root, "later@example.test", "registrar");
+    let restored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action = 'database.restore'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(restored, 1);
+}
+
+/// Cash paid at the window that the Cashier has not recorded yet: the family says so,
+/// with no receipt needed, and the Cashier posts what was actually counted.
+#[sqlx::test]
+async fn cash_paid_at_the_window(db: PgPool) {
+    let app = start(db.clone(), true).await;
+    crate::seed::run(&app, PASSWORD.into()).await.unwrap();
+    let srv = service!(app);
+    let parent = sign_in!(srv, "maricel.delacruz@example.com", PASSWORD);
+    let cashier = sign_in!(srv, "jocelyn.ramos@example.com", PASSWORD);
+    let parent_id: i64 =
+        sqlx::query_scalar("SELECT id FROM users WHERE email = 'maricel.delacruz@example.com'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let mut account = None;
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT e.id FROM enrollments e JOIN student_guardians g ON g.student_id = e.student_id \
+         WHERE g.user_id = $1 AND e.status IN ('registered', 'enrolled') ORDER BY e.id",
+    )
+    .bind(parent_id)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    for id in ids {
+        let (_, soa, _) = call!(
+            srv,
+            GET,
+            &format!("/api/statements/{id}"),
+            parent,
+            None::<Value>
+        );
+        let open =
+            soa["balance_centavos"].as_i64().unwrap() - soa["pending_centavos"].as_i64().unwrap();
+        if open > 200_000 {
+            account = Some((id, soa["balance_centavos"].as_i64().unwrap()));
+            break;
+        }
+    }
+    let (id, balance) = account.expect("a sample child with a balance");
+    let statement = format!("/api/statements/{id}");
+
+    let told = [
+        ("method", "onsite"),
+        ("amount_centavos", "200000"),
+        ("reference", "OR 4521"),
+    ];
+    let (content_type, body) = multipart(&told, None);
+    let res = test::call_service(
+        &srv,
+        test::TestRequest::post()
+            .uri(&format!("{statement}/payments"))
+            .cookie(Cookie::clone(parent.as_ref().unwrap()))
+            .insert_header(("content-type", content_type))
+            .set_payload(body)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(res.status().as_u16(), 201);
+    let claim: Value = serde_json::from_slice(&test::read_body(res).await).unwrap();
+    let post = format!("/api/payments/{}/post", claim["id"]);
+    // Bank and QR payments still need their receipt.
+    let bank = [
+        ("method", "bank"),
+        ("amount_centavos", "1000"),
+        ("reference", "BDO-1234"),
+    ];
+    let (content_type, body) = multipart(&bank, None);
+    let res = test::call_service(
+        &srv,
+        test::TestRequest::post()
+            .uri(&format!("{statement}/payments"))
+            .cookie(Cookie::clone(parent.as_ref().unwrap()))
+            .insert_header(("content-type", content_type))
+            .set_payload(body)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(res.status().as_u16(), 400);
+
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &post,
+            parent,
+            Some(json!({ "amount_centavos": 1 }))
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &post,
+            cashier,
+            Some(json!({ "amount_centavos": balance + 1 }))
+        )
+        .0,
+        400,
+        "not more than the balance"
+    );
+    assert_eq!(
+        call!(
+            srv,
+            POST,
+            &post,
+            cashier,
+            Some(json!({ "amount_centavos": "1500.50" }))
+        )
+        .0,
+        400,
+        "an unreadable amount is not posted as reported"
+    );
+    let (status, posted, _) = call!(
+        srv,
+        POST,
+        &post,
+        cashier,
+        Some(json!({ "amount_centavos": 150_000 }))
+    );
+    assert_eq!(status, 200, "{posted}");
+    let (_, after, _) = call!(srv, GET, &statement, parent, None::<Value>);
+    assert_eq!(
+        after["balance_centavos"].as_i64().unwrap(),
+        balance - 150_000
+    );
+    let (_, notes, _) = call!(srv, GET, "/api/notifications", parent, None::<Value>);
+    assert!(notes.to_string().contains("the Cashier counted"), "{notes}");
 }

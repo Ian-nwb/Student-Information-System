@@ -23,13 +23,18 @@ function StatementPayForm(props) {
           {owed.due_on ? `, due ${formatDate(owed.due_on)}` : ''}. You can pay more or less than this.
         </Show>
       }
-      slip={
-        <>
-          <p class="mt-2 font-mono">{soa(s.enrollment_id)}</p>
-          <p>{s.student_name}, {s.grade_level}</p>
-          <Show when={owed}><p>Amount due now: <span class="font-semibold tabular-nums">{peso(owed.owed)}</span></p></Show>
-        </>
-      }
+      onDone={props.onDone}
+    />
+  )
+}
+
+/** Family: cash paid at the window that the Cashier has not recorded yet. */
+function AlreadyPaidForm(props) {
+  return (
+    <PayForm
+      paid
+      url={`/statements/${props.id}/payments`}
+      intro="For cash you paid at the school that is not deducted yet. The Cashier checks it against what was received and deducts the right amount."
       onDone={props.onDone}
     />
   )
@@ -172,6 +177,7 @@ export default function Statement(props) {
         <Show when={s.latest} fallback={<Loading />}>
           <PageHeader title={s.latest.student_name}>
             <Show when={payable() && !staff && s.latest.balance_centavos > 0}>
+              <button class="btn" onClick={() => setDrawer('paid')}>I already paid</button>
               <button class="btn btn-primary" onClick={() => setDrawer('pay')}>Pay</button>
             </Show>
             <Show when={discount && active()}>
@@ -328,10 +334,11 @@ export default function Statement(props) {
           <Drawer
             open={!!drawer()}
             onClose={() => setDrawer(null)}
-            title={{ pay: 'Pay', onsite: 'Record cash payment', discount: 'Add scholarship or discount', refund: 'Record refund' }[drawer()] ?? 'Review payment'}
+            title={{ pay: 'Pay', paid: 'I already paid', onsite: 'Record cash payment', discount: 'Add scholarship or discount', refund: 'Record refund' }[drawer()] ?? 'Review payment'}
           >
             <Switch>
               <Match when={drawer() === 'pay'}><StatementPayForm statement={s.latest} onDone={refetch} /></Match>
+              <Match when={drawer() === 'paid'}><AlreadyPaidForm id={s.latest.enrollment_id} onDone={refetch} /></Match>
               <Match when={drawer() === 'onsite'}><OnsiteForm id={s.latest.enrollment_id} onDone={refetch} /></Match>
               <Match when={drawer() === 'discount'}><DiscountForm id={s.latest.enrollment_id} fees={s.latest.fees} onDone={() => { refetch(); setDrawer(null) }} /></Match>
               <Match when={drawer() === 'refund'}><RefundForm id={s.latest.enrollment_id} credit={credit()} onDone={() => { refetch(); setDrawer(null) }} /></Match>

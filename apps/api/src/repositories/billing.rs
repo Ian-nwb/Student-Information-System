@@ -442,6 +442,16 @@ pub async fn lock_pending(tx: &mut PgConnection, id: i64) -> sqlx::Result<Option
         .await
 }
 
+/// The amount the Cashier actually received, before posting.
+pub async fn set_amount(tx: &mut PgConnection, id: i64, amount: i64) -> sqlx::Result<()> {
+    sqlx::query("UPDATE payments SET amount_centavos = $2 WHERE id = $1 AND status = 'pending'")
+        .bind(id)
+        .bind(amount)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
 /// The next official receipt number. The counter row stays locked until the
 /// transaction ends, so numbers have no gaps and no repeats.
 pub async fn next_receipt_number(tx: &mut PgConnection) -> sqlx::Result<i64> {

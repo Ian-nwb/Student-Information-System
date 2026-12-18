@@ -9,11 +9,13 @@ const MAX_BYTES = 10 * 1024 * 1024
 /**
  * Family: how to pay, and the form to send proof of a QR or bank payment to `url`.
  * `due` is the suggested amount in centavos; with `fixed` it cannot be changed.
- * `slip` is what to show at the Cashier's window. `fields` are sent along with the proof.
+ * `slip` is what to show at the Cashier's window; without one, paying there needs nothing here.
+ * `fields` are sent along with the proof. With `paid`, only the notice that cash was already
+ * paid at the window and is not deducted yet.
  */
 export default function PayForm(props) {
   const [details] = createResource(() => api('/billing/payment-details'))
-  const [method, setMethod] = createSignal('qr')
+  const [method, setMethod] = createSignal(props.paid ? 'onsite' : 'qr')
   const { busy, error, run } = createAction()
   const [sent, setSent] = createSignal(false)
 
@@ -24,6 +26,7 @@ export default function PayForm(props) {
     const problem = props.fixed ? '' : amountError(form.get('amount'))
     const file = form.get('file')
     if (problem) return run(() => Promise.reject(new Error(problem)))
+    if (!file.size) form.delete('file')
     if (file.size > MAX_BYTES) return run(() => Promise.reject(new Error('Files must be 10 MB or smaller')))
     form.set('amount_centavos', amount)
     form.delete('amount')
@@ -33,24 +36,35 @@ export default function PayForm(props) {
   }
 
   return (
-    <Show when={!sent()} fallback={<Message tone="ok">Sent. The Cashier will verify it, usually within one school day, and you will be notified.</Message>}>
+    <Show
+      when={!sent()}
+      fallback={
+        <Message tone="ok">
+          {method() === 'onsite'
+            ? 'Sent. The Cashier will check it against the cash received and deduct it from the balance. You will be notified.'
+            : 'Sent. The Cashier will verify it, usually within one school day, and you will be notified.'}
+        </Message>
+      }
+    >
       <div class="space-y-4">
         <p class="text-sm">{props.intro}</p>
-        <fieldset>
-          <legend class="mb-1 text-sm font-medium">How are you paying?</legend>
-          <div class="grid gap-2">
-            <For each={Object.entries(METHODS)}>
-              {([value, label]) => (
-                <label class="flex min-h-11 items-center gap-3 rounded-md border border-line px-3 text-sm">
-                  <input type="radio" name="pick" value={value} checked={method() === value} onChange={() => setMethod(value)} class="accent-[var(--color-accent)]" />
-                  {label}
-                </label>
-              )}
-            </For>
-          </div>
-        </fieldset>
+        <Show when={!props.paid}>
+          <fieldset>
+            <legend class="mb-1 text-sm font-medium">How are you paying?</legend>
+            <div class="grid gap-2">
+              <For each={Object.entries(METHODS)}>
+                {([value, label]) => (
+                  <label class="flex min-h-11 items-center gap-3 rounded-md border border-line px-3 text-sm">
+                    <input type="radio" name="pick" value={value} checked={method() === value} onChange={() => setMethod(value)} class="accent-[var(--color-accent)]" />
+                    {label}
+                  </label>
+                )}
+              </For>
+            </div>
+          </fieldset>
+        </Show>
 
-        <Show when={details.latest}>
+        <Show when={!props.paid && details.latest}>
           <Switch>
             <Match when={method() === 'qr'}>
               <Show when={details.latest.has_qr} fallback={<p class="text-sm text-muted">The school has not set up QR payments yet. Use bank transfer or pay at the Cashier.</p>}>
@@ -69,6 +83,13 @@ export default function PayForm(props) {
                 </dl>
               </Show>
             </Match>
+            <Match when={method() === 'onsite' && !props.slip}>
+              <div class="space-y-2 rounded-md border border-line p-3 text-sm">
+                <p class="font-medium">Pay at the Cashier's window of {school().school_name}</p>
+                <p>You do not need to open this to pay. Give the student's name, pay any amount, and keep the official receipt.</p>
+                <p>The Cashier records it and it is deducted from the balance here. If it is not deducted after you paid, choose I already paid on the Bills page.</p>
+              </div>
+            </Match>
             <Match when={method() === 'onsite'}>
               <div class="rounded-md border border-line p-3 text-sm">
                 <p class="mb-2 font-medium">Payment slip</p>
@@ -79,22 +100,38 @@ export default function PayForm(props) {
           </Switch>
         </Show>
 
-        <Show when={method() !== 'onsite'}>
-          <form class="space-y-4 border-t border-line pt-4" onSubmit={submit}>
-            <p class="text-sm font-medium">After paying, send the receipt</p>
+        <Show when={method() !== 'onsite' || props.paid}>
+          <form class="space-y-4" classList={{ 'border-t border-line pt-4': !props.paid }} onSubmit={submit}>
+            <Show when={!props.paid}><p class="text-sm font-medium">After paying, send the receipt</p></Show>
             <Message tone="danger">{error()}</Message>
             <Show when={!props.fixed}>
               <Field label="Amount paid (PHP)">
-                <input class="input tabular-nums" name="amount" inputmode="decimal" required value={props.due ? (props.due / 100).toFixed(2) : ''} />
+                <input class="input tabular-nums" name="amount" inputmode="decimal" required value={props.due && !props.paid ? (props.due / 100).toFixed(2) : ''} />
               </Field>
             </Show>
-            <Field label="Reference number" hint="From the app or deposit slip.">
-              <input class="input font-mono" name="reference" required minlength="4" maxlength="60" autocapitalize="characters" />
-            </Field>
-            <Field label="Receipt" hint="Screenshot or photo, PDF, JPG or PNG, up to 10 MB.">
-              <input class="input" name="file" type="file" accept="application/pdf,image/jpeg,image/png" required />
-            </Field>
-            <button class="btn btn-primary w-full" disabled={busy()}>{busy() ? 'Sending' : 'Send for verification'}</button>
+            <Show
+              when={props.paid}
+              fallback={
+                <>
+                  <Field label="Reference number" hint="From the app or deposit slip.">
+                    <input class="input font-mono" name="reference" required minlength="4" maxlength="60" autocapitalize="characters" />
+                  </Field>
+                  <Field label="Receipt" hint="Screenshot or photo, PDF, JPG or PNG, up to 10 MB.">
+                    <input class="input" name="file" type="file" accept="application/pdf,image/jpeg,image/png" required />
+                  </Field>
+                </>
+              }
+            >
+              <Field label="Official receipt number or date paid" hint="Optional. Helps the Cashier find it.">
+                <input class="input" name="reference" maxlength="60" />
+              </Field>
+              <Field label="Photo of the receipt" hint="Optional. JPG, PNG or PDF, up to 10 MB.">
+                <input class="input" name="file" type="file" accept="application/pdf,image/jpeg,image/png" />
+              </Field>
+            </Show>
+            <button class="btn btn-primary w-full" disabled={busy()}>
+              {busy() ? 'Sending' : props.paid ? 'Send to the Cashier' : 'Send for verification'}
+            </button>
           </form>
         </Show>
       </div>

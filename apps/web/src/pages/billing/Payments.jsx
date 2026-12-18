@@ -17,7 +17,16 @@ export default function Payments() {
 
   return (
     <>
-      <PageHeader title="Payments" />
+      <PageHeader title="Payments">
+        <Show when={manage}>
+          <A href="/billing/statements" class="btn btn-primary">Record cash payment</A>
+        </Show>
+      </PageHeader>
+      <Show when={manage}>
+        <p class="mb-3 max-w-2xl text-sm text-muted">
+          For cash at the window, open the student's statement and choose Record cash payment. Families who paid but do not see it deducted can tell you here, under To verify.
+        </p>
+      </Show>
       <div class="mb-3 flex gap-1 overflow-x-auto border-b border-line" role="tablist">
         <For each={TABS}>
           {([value, label]) => (
@@ -37,7 +46,7 @@ export default function Payments() {
         resource={list}
         refetch={refetch}
         rows={(l) => l.rows}
-        empty={filter().status === 'pending' ? 'Nothing to verify. Uploaded receipts appear here.' : 'No payments here yet.'}
+        empty={filter().status === 'pending' ? 'Nothing to verify. Uploaded receipts and notices of cash already paid appear here.' : 'No payments here yet.'}
       >
         {(rows) => (
           <>

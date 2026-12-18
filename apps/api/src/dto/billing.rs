@@ -21,6 +21,12 @@ pub struct Onsite {
     pub reference: String,
 }
 
+/// What the Cashier actually received, when it differs from what the family reported.
+#[derive(Deserialize, Default)]
+pub struct Post {
+    pub amount_centavos: Option<i64>,
+}
+
 #[derive(Deserialize, Validate)]
 pub struct Reject {
     #[validate(length(

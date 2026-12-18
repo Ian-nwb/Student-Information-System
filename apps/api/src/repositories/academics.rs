@@ -343,40 +343,77 @@ pub async fn section(db: &PgPool, id: i64) -> sqlx::Result<Option<SectionInfo>> 
     .await
 }
 
+/// The section's learners with the day's marks: those of one class, or the adviser's daily record.
 pub async fn attendance(
     db: &PgPool,
     section_id: i64,
+    offering_id: Option<i64>,
     day: NaiveDate,
 ) -> sqlx::Result<Vec<AttendanceRow>> {
+    let marks = if offering_id.is_some() {
+        "class_attendance a ON a.offering_id = $3 AND"
+    } else {
+        "student_attendance a ON $3::bigint IS NULL AND"
+    };
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT e.id AS enrollment_id, s.student_number, s.lrn, {NAME} AS name, s.sex, a.status \
          FROM enrollments e JOIN students s ON s.id = e.student_id \
-         LEFT JOIN student_attendance a ON a.enrollment_id = e.id AND a.day = $2 \
+         LEFT JOIN {marks} a.enrollment_id = e.id AND a.day = $2 \
          WHERE e.section_id = $1 AND e.status = 'enrolled' ORDER BY s.sex DESC, s.last_name, s.first_name"
     )))
+    .bind(section_id)
+    .bind(day)
+    .bind(offering_id)
+    .fetch_all(db)
+    .await
+}
+
+/// What the subject teachers of the section marked on the day.
+pub async fn class_marks(
+    db: &PgPool,
+    section_id: i64,
+    day: NaiveDate,
+) -> sqlx::Result<Vec<ClassMark>> {
+    sqlx::query_as(
+        "SELECT a.offering_id, a.enrollment_id, sub.name AS subject_name, a.status FROM class_attendance a \
+         JOIN class_offerings o ON o.id = a.offering_id JOIN subjects sub ON sub.id = o.subject_id \
+         WHERE o.section_id = $1 AND a.day = $2 ORDER BY sub.name, o.id",
+    )
     .bind(section_id)
     .bind(day)
     .fetch_all(db)
     .await
 }
 
+/// Marks a learner in one class, or in the adviser's daily record.
 pub async fn mark(
     tx: &mut PgConnection,
+    offering_id: Option<i64>,
     enrollment_id: i64,
     day: NaiveDate,
     status: &str,
     by: i64,
 ) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO student_attendance (enrollment_id, day, status, recorded_by) VALUES ($1, $2, $3, $4) \
-         ON CONFLICT (enrollment_id, day) DO UPDATE SET status = $3, recorded_by = $4, recorded_at = now()",
-    )
-    .bind(enrollment_id)
-    .bind(day)
-    .bind(status)
-    .bind(by)
-    .execute(tx)
-    .await?;
+    let query = match offering_id {
+        Some(offering_id) => sqlx::query(
+            "INSERT INTO class_attendance (enrollment_id, day, status, recorded_by, offering_id) VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (offering_id, enrollment_id, day) DO UPDATE SET status = $3, recorded_by = $4, recorded_at = now()",
+        )
+        .bind(enrollment_id)
+        .bind(day)
+        .bind(status)
+        .bind(by)
+        .bind(offering_id),
+        None => sqlx::query(
+            "INSERT INTO student_attendance (enrollment_id, day, status, recorded_by) VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (enrollment_id, day) DO UPDATE SET status = $3, recorded_by = $4, recorded_at = now()",
+        )
+        .bind(enrollment_id)
+        .bind(day)
+        .bind(status)
+        .bind(by),
+    };
+    query.execute(tx).await?;
     Ok(())
 }
 

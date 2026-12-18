@@ -44,6 +44,8 @@ Do not run `seed` on a school's real database. It fills it with the sample schoo
 
 ## Back up
 
+The Superadmin can also save the whole database from **System, Backup and restore**, with no tools installed: one `.gz` file with every record and the files kept in the database (files in Cloudinary stay there, and the backup keeps their links). Restoring one replaces every record at once, or changes nothing if the file is damaged or was made on another version of the system. Everyone else sees the maintenance page while it runs, and maintenance mode stays on afterwards until the Superadmin turns it off. A backup goes back only into the same version it was made on, so download a fresh one after each update.
+
 A database host may keep its own backups. Check how many days your plan keeps, and keep a copy somewhere else as well: if the account is closed or lost, its backups go with it.
 
 `infra/backup.sh` saves one file with the whole database. It needs `pg_dump` of the same major version as the server, or a newer one (`SELECT version();` shows the server's).

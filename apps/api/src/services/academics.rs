@@ -507,16 +507,62 @@ pub async fn my_classes(app: &App, user: &User) -> Result<serde_json::Value> {
 
 const STATUSES: [&str; 4] = ["present", "absent", "late", "excused"];
 
-async fn section_for(app: &App, auth: &Auth, section_id: i64) -> Result<(SectionInfo, bool)> {
+/// Whose attendance: the adviser's daily record of a section, or one class of a subject teacher.
+#[derive(Clone, Copy)]
+pub enum Roll {
+    Section(i64),
+    Class(i64),
+}
+
+struct RollAccess {
+    section: SectionInfo,
+    class: Option<Class>,
+    can_edit: bool,
+}
+
+impl RollAccess {
+    fn offering_id(&self) -> Option<i64> {
+        self.class.as_ref().map(|c| c.offering_id)
+    }
+
+    fn check_edit(&self) -> Result<()> {
+        if self.can_edit {
+            return Ok(());
+        }
+        Err(AppError::Forbidden(if self.class.is_some() {
+            "Only the subject teacher records this class's attendance"
+        } else {
+            "Only the adviser records this section's attendance"
+        }))
+    }
+}
+
+/// The adviser records the daily attendance and sees that of every class in the section.
+/// Subject teachers record and see only their own classes.
+async fn roll_for(app: &App, auth: &Auth, roll: Roll) -> Result<RollAccess> {
+    let (section_id, class) = match roll {
+        Roll::Section(id) => (id, None),
+        Roll::Class(id) => {
+            let class = repo::class(&app.db, id).await?.ok_or(AppError::NotFound)?;
+            (class.section_id, Some(class))
+        }
+    };
     let section = repo::section(&app.db, section_id)
         .await?
         .ok_or(AppError::NotFound)?;
     let adviser = section.adviser_id == Some(auth.user.id);
-    if !adviser && !auth.can("attendance.view") {
+    let keeper = match &class {
+        Some(class) => class.teacher_id == Some(auth.user.id),
+        None => adviser,
+    };
+    if !keeper && !adviser && !auth.can("attendance.view") {
         return Err(AppError::NotFound);
     }
-    let can_edit = adviser || auth.can("attendance.manage");
-    Ok((section, can_edit))
+    Ok(RollAccess {
+        section,
+        class,
+        can_edit: keeper || auth.can("attendance.manage"),
+    })
 }
 
 fn day_problem(section: &SectionInfo, day: NaiveDate) -> Option<&'static str> {
@@ -532,35 +578,45 @@ fn day_problem(section: &SectionInfo, day: NaiveDate) -> Option<&'static str> {
 pub async fn attendance_day(
     app: &App,
     auth: &Auth,
-    section_id: i64,
+    roll: Roll,
     day: NaiveDate,
 ) -> Result<AttendanceDay> {
-    let (section, can_edit) = section_for(app, auth, section_id).await?;
-    let rows = repo::attendance(&app.db, section_id, day).await?;
+    let access = roll_for(app, auth, roll).await?;
+    let section_id = access.section.id;
+    let rows = repo::attendance(&app.db, section_id, access.offering_id(), day).await?;
+    let class_marks = if access.class.is_none() {
+        repo::class_marks(&app.db, section_id, day).await?
+    } else {
+        Vec::new()
+    };
+    let (subject, teacher) = match access.class {
+        Some(c) => (Some(c.subject_name), c.teacher),
+        None => (None, None),
+    };
     Ok(AttendanceDay {
-        section,
+        section: access.section,
+        subject,
+        teacher,
         day,
-        can_edit,
+        can_edit: access.can_edit,
         rows,
+        class_marks,
     })
 }
 
 pub async fn save_attendance(
     app: &App,
     auth: &Auth,
-    section_id: i64,
+    roll: Roll,
     d: dto::SaveAttendance,
 ) -> Result<()> {
-    let (section, can_edit) = section_for(app, auth, section_id).await?;
-    if !can_edit {
-        return Err(AppError::Forbidden(
-            "Only the adviser records this section's attendance",
-        ));
-    }
-    if let Some(problem) = day_problem(&section, d.day) {
+    let access = roll_for(app, auth, roll).await?;
+    access.check_edit()?;
+    if let Some(problem) = day_problem(&access.section, d.day) {
         return Err(bad(problem));
     }
-    let enrolled = repo::enrolled_ids(&app.db, section_id).await?;
+    let enrolled = repo::enrolled_ids(&app.db, access.section.id).await?;
+    let offering_id = access.offering_id();
     let mut tx = app.db.begin().await?;
     for m in &d.entries {
         if !STATUSES.contains(&m.status.as_str()) {
@@ -571,7 +627,15 @@ pub async fn save_attendance(
                 "A learner on the list is no longer enrolled in this section. Reload the page.",
             ));
         }
-        repo::mark(&mut tx, m.enrollment_id, d.day, &m.status, auth.user.id).await?;
+        repo::mark(
+            &mut tx,
+            offering_id,
+            m.enrollment_id,
+            d.day,
+            &m.status,
+            auth.user.id,
+        )
+        .await?;
     }
     tx.commit().await?;
     Ok(())
@@ -597,14 +661,12 @@ pub fn parse_status(value: &str) -> Option<&'static str> {
 
 /// Imports rows from a CSV the browser has read. Rows that do not match an
 /// enrolled learner, or have a bad date or status, are reported, not dropped silently.
-pub async fn import(app: &App, auth: &Auth, section_id: i64, d: dto::Import) -> Result<Imported> {
-    let (section, can_edit) = section_for(app, auth, section_id).await?;
-    if !can_edit {
-        return Err(AppError::Forbidden(
-            "Only the adviser records this section's attendance",
-        ));
-    }
-    let roster = repo::attendance(&app.db, section_id, section.starts_on).await?;
+pub async fn import(app: &App, auth: &Auth, roll: Roll, d: dto::Import) -> Result<Imported> {
+    let access = roll_for(app, auth, roll).await?;
+    access.check_edit()?;
+    let offering_id = access.offering_id();
+    let section = &access.section;
+    let roster = repo::attendance(&app.db, section.id, offering_id, section.starts_on).await?;
     let mut by_key = HashMap::new();
     for r in &roster {
         for key in [&r.student_number, &r.lrn].into_iter().flatten() {
@@ -632,7 +694,7 @@ pub async fn import(app: &App, auth: &Auth, section_id: i64, d: dto::Import) -> 
             problem(&row.date, "Use a date such as 2026-12-11 or 12/11/2026");
             continue;
         };
-        if let Some(reason) = day_problem(&section, day) {
+        if let Some(reason) = day_problem(section, day) {
             problem(&row.date, reason);
             continue;
         }
@@ -647,7 +709,15 @@ pub async fn import(app: &App, auth: &Auth, section_id: i64, d: dto::Import) -> 
     }
     let mut tx = app.db.begin().await?;
     for (enrollment_id, day, status) in &marks {
-        repo::mark(&mut tx, *enrollment_id, *day, status, auth.user.id).await?;
+        repo::mark(
+            &mut tx,
+            offering_id,
+            *enrollment_id,
+            *day,
+            status,
+            auth.user.id,
+        )
+        .await?;
     }
     repo::save_mapping(&mut tx, "student_attendance", &d.mapping).await?;
     tx.commit().await?;
@@ -656,9 +726,14 @@ pub async fn import(app: &App, auth: &Auth, section_id: i64, d: dto::Import) -> 
         auth.user.id,
         "attendance.import",
         &format!(
-            "{} {}: {} rows imported, {} not",
+            "{} {}{}: {} rows imported, {} not",
             section.grade_level,
             section.name,
+            access
+                .class
+                .as_ref()
+                .map(|c| format!(", {}", c.subject_name))
+                .unwrap_or_default(),
             marks.len(),
             problems.len()
         ),

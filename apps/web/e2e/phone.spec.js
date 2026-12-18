@@ -7,6 +7,7 @@ const PAGES = {
   cashier: ['/', '/billing/payments', '/billing/statements'],
   parent: ['/', '/my/grades', '/my/bills'],
   hr: ['/', '/hr/employees', '/payroll'],
+  owner: ['/site', '/site/new/page', '/front-page', '/news'],
 }
 
 for (const [role, paths] of Object.entries(PAGES)) {

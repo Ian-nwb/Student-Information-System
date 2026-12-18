@@ -1048,11 +1048,11 @@ pub async fn run(app: &App, password: String) -> Result<()> {
                 method: p.method.into(),
                 amount_centavos: p.amount,
                 reference,
-                file: PROOF.to_vec(),
+                file: Some(PROOF.to_vec()),
             };
             let id = billing::submit(app, &parent, p.enrollment_id, upload).await?;
             if !p.pending {
-                billing::post(app, &cashier, id).await?;
+                billing::post(app, &cashier, id, None).await?;
             } else if !rejected_one {
                 rejected_one = true;
                 billing::reject(app, &cashier, id, "The reference number does not match our bank statement. Please check and send it again.").await?;
@@ -1998,7 +1998,7 @@ async fn document_requests(app: &App, registrar: &User, cashier: &User) -> Resul
         method: "qr".into(),
         amount_centavos: fees[3].0,
         reference: "GC-DOC-4471".into(),
-        file: PROOF.to_vec(),
+        file: Some(PROOF.to_vec()),
     };
     documents::submit_payment(app, &parent, to_verify, proof).await?;
     ask(2, 1, "Copy for the family's records").await?;

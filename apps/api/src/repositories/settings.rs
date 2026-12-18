@@ -172,7 +172,8 @@ pub async fn drop_image(db: &PgPool, url: &str) -> sqlx::Result<()> {
     };
     sqlx::query(
         "DELETE FROM public_images WHERE id = $1 AND NOT EXISTS \
-         (SELECT 1 FROM settings WHERE logo_url = $2 OR $2 = ANY(cover_urls))",
+         (SELECT 1 FROM settings WHERE logo_url = $2 OR $2 = ANY(cover_urls)) \
+         AND NOT EXISTS (SELECT 1 FROM site_pages WHERE blocks @> jsonb_build_array(jsonb_build_object('url', $2::text)))",
     )
     .bind(id)
     .bind(url)
@@ -194,7 +195,11 @@ pub async fn remove_cover(db: &PgPool, url: &str) -> sqlx::Result<bool> {
     Ok(done.rows_affected() > 0)
 }
 
-pub async fn set_maintenance(db: &PgPool, on: bool, message: &str) -> sqlx::Result<()> {
+pub async fn set_maintenance(
+    db: impl sqlx::PgExecutor<'_>,
+    on: bool,
+    message: &str,
+) -> sqlx::Result<()> {
     sqlx::query("UPDATE settings SET maintenance_on = $1, maintenance_message = $2")
         .bind(on)
         .bind(message)

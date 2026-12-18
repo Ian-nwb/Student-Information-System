@@ -1,5 +1,5 @@
 import { A } from '@solidjs/router'
-import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-solid'
+import { ChevronLeft, ChevronRight, LogIn, Mail, MapPin, Pause, Play, Phone } from 'lucide-solid'
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import classroom from '../assets/classroom-1024.webp'
 import classroomSmall from '../assets/classroom-640.webp'
@@ -9,7 +9,9 @@ import office from '../assets/school-office-1600.webp'
 import officeSmall from '../assets/school-office-800.webp'
 import yard from '../assets/school-yard-1600.webp'
 import yardSmall from '../assets/school-yard-800.webp'
-import { school } from '../lib/session'
+import { me, school } from '../lib/session'
+import { formatDate } from './ui'
+import { site } from '../lib/site'
 import Seal from './Seal'
 
 // Stand-ins until the school uploads photos of its own campus. See assets/CREDITS.md.
@@ -96,21 +98,79 @@ export function Carousel(props) {
   )
 }
 
-/** The name at the top of the public pages. */
-export function FrontBar(props) {
+/** Home, the school's own pages, and News once there is any. */
+const menuLinks = () => [
+  { href: '/', title: 'Home', end: true },
+  ...site().menu.map((p) => ({ href: `/pages/${p.slug}`, title: p.title, end: true })),
+  ...(site().news.length ? [{ href: '/news', title: 'News', end: false }] : []),
+]
+
+/** The menu: beside the name on wide screens, in a row below it on phones. */
+function SiteMenu(props) {
   return (
-    <header class="bg-deep text-surface">
-      <div class="mx-auto flex min-h-16 max-w-6xl items-center justify-between gap-4 px-4 py-2">
-        <A href="/" class="flex min-w-0 items-center gap-3">
+    <Show when={menuLinks().length > 1}>
+      <nav aria-label="School" class={props.class}>
+        <ul class={`flex gap-1 overflow-x-auto text-sm ${props.wide ? 'h-full items-stretch' : 'mx-auto max-w-6xl px-2'}`}>
+          <For each={menuLinks()}>
+            {(link) => (
+              <li class="flex shrink-0">
+                <A
+                  href={link.href} end={link.end} activeClass="border-second! text-surface!"
+                  class={`flex items-center border-b-2 border-transparent px-2 whitespace-nowrap text-surface/85 hover:text-surface ${props.wide ? 'pt-0.5' : 'py-2.5'}`}
+                >
+                  {link.title}
+                </A>
+              </li>
+            )}
+          </For>
+        </ul>
+      </nav>
+    </Show>
+  )
+}
+
+/** The name at the top of the public pages, the school's pages, and the way to sign in. */
+export function FrontBar() {
+  return (
+    <header class="on-color bg-deep text-surface">
+      <div class="mx-auto flex min-h-16 max-w-6xl items-stretch justify-between gap-6 px-4">
+        <A href="/" class="flex min-w-0 items-center gap-3 py-2">
           <Seal class="size-11" />
           <span class="min-w-0">
             <span class="block leading-tight font-semibold text-balance">{school().school_name}</span>
             <Show when={school().address}><span class="hidden truncate text-sm text-surface/80 sm:block">{school().address}</span></Show>
           </span>
         </A>
-        {props.children}
+        <div class="flex shrink-0 items-stretch gap-4">
+          <SiteMenu wide class="hidden lg:block" />
+          <div class="flex items-center">
+            <Show when={!me()} fallback={<A href="/" class="btn btn-second">My account</A>}>
+              <A href="/login" class="btn btn-second"><LogIn size={16} /> Sign in</A>
+            </Show>
+          </div>
+        </div>
       </div>
+      <SiteMenu class="border-t border-surface/15 lg:hidden" />
     </header>
+  )
+}
+
+/** How to reach the school, at the foot of the public pages. */
+export function FrontFooter() {
+  return (
+    <footer class="on-color bg-deep pb-[env(safe-area-inset-bottom)] text-surface">
+      <div class="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-6 text-sm sm:flex-row sm:flex-wrap sm:gap-x-8">
+        <p class="w-full font-semibold">{school().school_name}</p>
+        <Show when={school().address}><p class="flex gap-2"><MapPin size={17} class="mt-0.5 shrink-0" /> {school().address}</p></Show>
+        <Show when={school().contact_phone}>
+          <a class="flex gap-2 hover:underline" href={`tel:${school().contact_phone.replace(/[^\d+]/g, '')}`}><Phone size={17} class="mt-0.5 shrink-0" /> {school().contact_phone}</a>
+        </Show>
+        <Show when={school().contact_email}>
+          <a class="flex gap-2 break-all hover:underline" href={`mailto:${school().contact_email}`}><Mail size={17} class="mt-0.5 shrink-0" /> {school().contact_email}</a>
+        </Show>
+        <A href="/privacy" class="hover:underline">Privacy notice</A>
+      </div>
+    </footer>
   )
 }
 
@@ -143,5 +203,23 @@ export function FormPage(props) {
         {props.children}
       </main>
     </>
+  )
+}
+
+/** One line of the news: the date, the title and the summary, with its first photo. */
+export function NewsItem(props) {
+  return (
+    <li>
+      <A href={`/news/${props.post.slug}`} class="group flex gap-4 py-4">
+        <div class="min-w-0 flex-1">
+          <p class="text-sm text-muted tabular-nums">{props.post.published_on && formatDate(props.post.published_on)}</p>
+          <h3 class="font-semibold text-balance group-hover:underline">{props.post.title}</h3>
+          <Show when={props.post.summary}><p class="mt-1 line-clamp-2 text-sm text-muted">{props.post.summary}</p></Show>
+        </div>
+        <Show when={props.post.image}>
+          <img src={props.post.image} alt="" loading="lazy" class="h-20 w-28 shrink-0 rounded-md border border-line object-cover sm:h-24 sm:w-36" />
+        </Show>
+      </A>
+    </li>
   )
 }

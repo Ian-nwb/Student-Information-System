@@ -74,10 +74,17 @@ pub async fn maintenance(
     req: ServiceRequest,
     next: Next<impl MessageBody>,
 ) -> std::result::Result<ServiceResponse<EitherBody<impl MessageBody, BoxBody>>, Error> {
+    let app = req
+        .app_data::<web::Data<App>>()
+        .ok_or_else(|| AppError::Internal("no app state".into()))?;
+    // Restoring a backup locks every table, so nothing else waits on them meanwhile.
+    let restoring = app.restoring.lock().expect("restoring lock").is_some();
+    if restoring && req.path() != "/api/public/settings" {
+        return Ok(req
+            .error_response(AppError::Maintenance)
+            .map_into_right_body());
+    }
     if !OPEN_DURING_MAINTENANCE.contains(&req.path()) {
-        let app = req
-            .app_data::<web::Data<App>>()
-            .ok_or_else(|| AppError::Internal("no app state".into()))?;
         if settings::get(&app.db)
             .await
             .map_err(AppError::from)?

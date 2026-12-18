@@ -24,13 +24,23 @@ struct PublicSettings {
 }
 
 pub async fn public(app: web::Data<App>) -> Result<HttpResponse> {
+    // The tables are locked while a backup is restored, so the page gets a copy.
+    if let Some(during) = app.restoring.lock().expect("restoring lock").clone() {
+        return Ok(HttpResponse::Ok().json(during));
+    }
+    Ok(HttpResponse::Ok().json(current(&app).await?))
+}
+
+/// What every page knows about the school.
+pub(super) async fn current(app: &App) -> Result<serde_json::Value> {
     let (settings, periods) =
         try_join!(settings::get(&app.db), settings::current_periods(&app.db))?;
-    Ok(HttpResponse::Ok().json(PublicSettings {
+    serde_json::to_value(PublicSettings {
         settings,
-        can_email: email::enabled(&app),
+        can_email: email::enabled(app),
         periods: periods.unwrap_or(4),
-    }))
+    })
+    .map_err(|e| AppError::Internal(e.to_string()))
 }
 
 #[derive(Serialize)]
@@ -66,7 +76,7 @@ pub async fn branding(
 }
 
 /// The one file of an upload form, up to `max` bytes.
-async fn read_image(mut form: Multipart, max: usize) -> Result<Vec<u8>> {
+pub(super) async fn read_image(mut form: Multipart, max: usize) -> Result<Vec<u8>> {
     let unreadable = || AppError::BadRequest("The file could not be read".into());
     let mut field = form
         .try_next()

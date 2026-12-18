@@ -80,7 +80,8 @@ pub async fn attendance(
     section: web::Path<i64>,
     q: web::Query<dto::Day>,
 ) -> Result<HttpResponse> {
-    Ok(HttpResponse::Ok().json(service::attendance_day(&app, &auth, *section, q.day).await?))
+    Ok(HttpResponse::Ok()
+        .json(service::attendance_day(&app, &auth, service::Roll::Section(*section), q.day).await?))
 }
 
 pub async fn save_attendance(
@@ -90,7 +91,7 @@ pub async fn save_attendance(
     body: web::Json<dto::SaveAttendance>,
 ) -> Result<HttpResponse> {
     check(&body.0)?;
-    service::save_attendance(&app, &auth, *section, body.0).await?;
+    service::save_attendance(&app, &auth, service::Roll::Section(*section), body.0).await?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -101,7 +102,40 @@ pub async fn import(
     body: web::Json<dto::Import>,
 ) -> Result<HttpResponse> {
     check(&body.0)?;
-    Ok(HttpResponse::Ok().json(service::import(&app, &auth, *section, body.0).await?))
+    Ok(HttpResponse::Ok()
+        .json(service::import(&app, &auth, service::Roll::Section(*section), body.0).await?))
+}
+
+pub async fn class_attendance(
+    auth: Auth,
+    app: web::Data<App>,
+    class: web::Path<i64>,
+    q: web::Query<dto::Day>,
+) -> Result<HttpResponse> {
+    let roll = service::Roll::Class(*class);
+    Ok(HttpResponse::Ok().json(service::attendance_day(&app, &auth, roll, q.day).await?))
+}
+
+pub async fn save_class_attendance(
+    auth: Auth,
+    app: web::Data<App>,
+    class: web::Path<i64>,
+    body: web::Json<dto::SaveAttendance>,
+) -> Result<HttpResponse> {
+    check(&body.0)?;
+    service::save_attendance(&app, &auth, service::Roll::Class(*class), body.0).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn import_class(
+    auth: Auth,
+    app: web::Data<App>,
+    class: web::Path<i64>,
+    body: web::Json<dto::Import>,
+) -> Result<HttpResponse> {
+    check(&body.0)?;
+    let roll = service::Roll::Class(*class);
+    Ok(HttpResponse::Ok().json(service::import(&app, &auth, roll, body.0).await?))
 }
 
 pub async fn mapping(_auth: Auth, app: web::Data<App>) -> Result<HttpResponse> {
@@ -150,6 +184,15 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/sections/{id}/attendance", web::get().to(attendance))
         .route("/sections/{id}/attendance", web::put().to(save_attendance))
         .route("/sections/{id}/attendance/import", web::post().to(import))
+        .route("/classes/{id}/attendance", web::get().to(class_attendance))
+        .route(
+            "/classes/{id}/attendance",
+            web::put().to(save_class_attendance),
+        )
+        .route(
+            "/classes/{id}/attendance/import",
+            web::post().to(import_class),
+        )
         .route("/attendance/mapping", web::get().to(mapping))
         .route("/students/{id}/records", web::get().to(records))
         .route("/report-cards/{id}", web::get().to(report_card));

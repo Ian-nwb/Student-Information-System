@@ -1298,7 +1298,7 @@ async fn documents(app: &App, s: &School) -> Result<()> {
                 method: "qr".into(),
                 amount_centavos: *fee,
                 reference: "GC-DOC-5120".into(),
-                file: PROOF.to_vec(),
+                file: Some(PROOF.to_vec()),
             };
             let payment = super::documents::submit_payment(app, &parent, id, proof).await?;
             let reason = "The screenshot shows a different amount";

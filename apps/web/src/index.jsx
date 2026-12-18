@@ -94,10 +94,17 @@ const Privacy = lazy(() => import('./pages/Privacy'))
 const PrivacySettings = lazy(() => import('./pages/PrivacySettings'))
 const Apply = lazy(() => import('./pages/Apply'))
 const ApplyDocuments = lazy(() => import('./pages/ApplyDocuments'))
+const Backup = lazy(() => import('./pages/Backup'))
+const PublicPage = lazy(() => import('./pages/site/PublicPage'))
+const News = lazy(() => import('./pages/site/News'))
+const Site = lazy(() => import('./pages/site/Site'))
+const SiteEditor = lazy(() => import('./pages/site/SiteEditor'))
 
 function Layout(props) {
   const location = useLocation()
-  const open = () => ['/login', '/forgot-password', '/set-password', '/apply', '/apply/documents', '/request-document', '/privacy'].includes(location.pathname)
+  const open = () =>
+    ['/login', '/forgot-password', '/set-password', '/apply', '/apply/documents', '/request-document', '/privacy', '/front-page', '/news'].includes(location.pathname) ||
+    /^\/(pages|news)\//.test(location.pathname)
   const locked = () => school().maintenance_on && !hasRole('superadmin') && location.pathname !== '/login'
   return (
     <Show when={!locked()} fallback={<Maintenance />}>
@@ -154,6 +161,13 @@ function App() {
         <Route path="/apply/documents" component={ApplyDocuments} />
         <Route path="/request-document" component={RequestDocument} />
         <Route path="/privacy" component={Privacy} />
+        <Route path="/front-page" component={Landing} />
+        <Route path="/pages/:slug" component={PublicPage} />
+        <Route path="/news" component={News} />
+        <Route path="/news/:slug" component={PublicPage} />
+        <Route path="/site" component={guard(Site, 'settings.manage')} />
+        <Route path="/site/new/:kind" component={guard(SiteEditor, 'settings.manage')} />
+        <Route path="/site/:id" component={guard(SiteEditor, 'settings.manage')} />
         <Route path="/my/grades" component={guard(MyGrades)} />
         <Route path="/my/bills" component={guard(MyBills)} />
         <Route path="/my/documents" component={guard(MyDocuments)} />
@@ -172,6 +186,7 @@ function App() {
         <Route path="/announcements" component={guard(Announcements)} />
         <Route path="/classes" component={guard(Classes)} />
         <Route path="/classes/:id" component={guard(ClassPage)} />
+        <Route path="/classes/:id/attendance" component={guard(() => <Attendance of="classes" />)} />
         <Route path="/library" component={guard(Library, 'library.view')} />
         <Route path="/library/:id" component={guard(LibraryEntry, 'library.view')} />
         <Route path="/evaluations" component={guard(Evaluations, 'evaluation.manage')} />
@@ -203,6 +218,7 @@ function App() {
         <Route path="/branding" component={guard(Branding, 'settings.manage')} />
         <Route path="/audit-log" component={guard(AuditLog, 'audit.view')} />
         <Route path="/maintenance" component={guard(MaintenanceMode, 'maintenance.manage')} />
+        <Route path="/backup" component={guard(Backup, 'database.manage')} />
         <Route path="/my/schedule" component={guard(MySchedule)} />
         <Route path="/my/classes" component={guard(MyClasses)} />
         <Route path="/class-records/:offering/:quarter" component={guard(ClassRecord)} />

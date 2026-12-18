@@ -163,9 +163,22 @@ pub struct AttendanceRow {
 #[derive(Serialize)]
 pub struct AttendanceDay {
     pub section: SectionInfo,
+    /// The subject, when this is the attendance of one class and not the adviser's daily record.
+    pub subject: Option<String>,
+    pub teacher: Option<String>,
     pub day: NaiveDate,
     pub can_edit: bool,
     pub rows: Vec<AttendanceRow>,
+    /// With the daily record, what the subject teachers marked that day.
+    pub class_marks: Vec<ClassMark>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub struct ClassMark {
+    pub offering_id: i64,
+    pub enrollment_id: i64,
+    pub subject_name: String,
+    pub status: String,
 }
 
 #[derive(Serialize)]

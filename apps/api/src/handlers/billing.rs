@@ -212,9 +212,7 @@ pub async fn read_proof_and(form: Multipart, other: &str) -> Result<(service::Up
                 .parse()
                 .map_err(|_| AppError::BadRequest("Enter the amount paid".into()))?,
             reference: field("reference"),
-            file: file
-                .filter(|f| !f.is_empty())
-                .ok_or_else(|| AppError::BadRequest("Attach the receipt".into()))?,
+            file: file.filter(|f| !f.is_empty()),
         },
         extra,
     ))
@@ -236,9 +234,22 @@ pub async fn onsite(
     Ok(HttpResponse::Created().json(json!({ "id": payment, "receipt_number": receipt })))
 }
 
-pub async fn post(auth: Auth, app: web::Data<App>, id: web::Path<i64>) -> Result<HttpResponse> {
+pub async fn post(
+    auth: Auth,
+    app: web::Data<App>,
+    id: web::Path<i64>,
+    body: web::Bytes,
+) -> Result<HttpResponse> {
     auth.require(MANAGE)?;
-    let receipt = service::post(&app, &auth.user, *id).await?;
+    // No body posts the reported amount. A body that cannot be read must not do the same.
+    let received = if body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice::<dto::Post>(&body)
+            .map_err(|_| AppError::BadRequest("Enter the amount received".into()))?
+            .amount_centavos
+    };
+    let receipt = service::post(&app, &auth.user, *id, received).await?;
     Ok(HttpResponse::Ok().json(json!({ "receipt_number": receipt })))
 }
 
