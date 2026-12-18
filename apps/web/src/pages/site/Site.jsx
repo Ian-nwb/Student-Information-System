@@ -43,7 +43,7 @@ export default function Site() {
                 <div>
                   <p class="font-medium">{home().title}</p>
                   <p class="text-sm text-muted">
-                    Below the photos and the sign-in form. {home().published ? `Updated ${when(home().updated_at)}.` : 'Not shown yet.'}
+                    Below the photos and the enrollment notice. {home().published ? `Updated ${when(home().updated_at)}.` : 'Not shown yet.'}
                   </p>
                 </div>
                 <div class="flex items-center gap-3">
